@@ -18,7 +18,7 @@ dependencies:
   # Choosing where to export and which file to import (Windows and Linux; F7).
   file_selector: ^1.0.3
   # Android share sheet for the "Report Problem" log export (F8).
-  share_plus: ^10.1.4
+  share_plus: ^13.3.1
 
 dev_dependencies:
   flutter_test:
