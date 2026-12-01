@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "cipher-desk-host-service"
-version = "1.0.1"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "rdpv-core",
@@ -2032,9 +2032,9 @@ dependencies = [
 
 [[package]]
 name = "keyring-core"
-version = "1.0.1"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "29fbf4b551298c67925f38cf341a1ada797a75f1837bdf8ae1fc8e2ebc6efb59"
+checksum = "281c851dbae0de36d405299dd463126df4826dc32665c1314e931696b8cdee77"
 dependencies = [
  "log",
 ]
@@ -2887,7 +2887,7 @@ dependencies = [
 
 [[package]]
 name = "rdpv-core"
-version = "1.0.1"
+version = "1.0.3"
 dependencies = [
  "bytes",
  "ironrdp-blocking",
@@ -2920,7 +2920,7 @@ dependencies = [
 
 [[package]]
 name = "rdpv-host"
-version = "1.0.1"
+version = "1.0.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3060,7 +3060,7 @@ dependencies = [
 
 [[package]]
 name = "rust_lib_cipher_desk"
-version = "1.0.1"
+version = "1.0.3"
 dependencies = [
  "flutter_rust_bridge",
  "rdpv-core",
@@ -3609,7 +3609,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
