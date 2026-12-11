@@ -3,27 +3,45 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 27 Nov 2026 (session 2)._
+_Last updated: 12 Dec 2026._
 
 ## Current branch and build
 
-- **main**, commit `c1f051c` (head as of this handoff).
-- **v1.0.2 is PUBLISHED and LIVE** (set as Latest, not a pre-release):
-  https://github.com/Bensalk/cipher-desk/releases/tag/v1.0.2 — tag `v1.0.2`
-  points at commit `2e657be`. Security-only patch over v1.0.1 (one dependency
-  fix — RUSTSEC-2026-0592, `url` crate stack-overflow DoS — nothing else
-  changed). All 14 CI checks passed; Bensal published the draft himself.
-- **Important**: commit `9306cdf` (26 Nov 2026, a *different* session, done
-  together with Hive work) landed **after** v1.0.2 was built, so v1.0.2's
-  actual uploaded asset files still use the **old** CamelCase names
-  (`CipherDesk-1.0.2-android.apk`, etc.) and `SHA256SUMS` (no `.txt`). The new
-  lowercase-hyphenated names + `SHA256SUMS.txt` (see `CLAUDE.md`'s "Asset
-  filenames are a contract with Hive" note) only take effect starting with
-  the **next** release build — not retroactively on v1.0.2. Don't be
-  surprised if v1.0.2's assets don't match the new naming scheme; that's
-  expected, not a bug.
-- v1.0.1 (commit `782e2a1`) and v1.0.0 (commit `5370aec`) are still published
-  too, just no longer "Latest".
+- **main**, commit `d8a1c46`. All CI, Security and CodeQL checks green.
+- Latest published release: **v1.0.3** (28 Nov 2026, Hive install-detection fix).
+  Its assets already use the new Hive file names.
+- **Next release: v1.1.0** (not built yet). Plan agreed with Bensal (12 Dec):
+  3 releases total — v1.1.0 daily use, v1.2.0 security + speed (received-files
+  ACL R-15, R-12/13/14, more fuzz targets, stuttering, resume copy, 4K),
+  v1.3.0 UI polish. **No in-between test builds**: Bensal tests only the final
+  release of each. Cipher Desk is stable — nothing may break.
+
+## Done this session (12 Dec 2026)
+
+- **Android on-screen keyboard button** (`92a4e73`): icon next to Full screen
+  (and in the full-screen controls), Android only. Opens the device keyboard
+  only when tapped. Hidden TextField + diff logic in
+  `app/lib/session/soft_keyboard.dart` (unit tests in
+  `app/test/soft_keyboard_test.dart`; Android live-session test also taps it).
+  Physical keys still go through `_onKey` (no double typing). With Ctrl/Alt/
+  Shift held on the key bar, letters are sent as scancodes so shortcuts work.
+  Needs a real-tablet check by Bensal in v1.1.0.
+- **Security** (`6957789`, `d8a1c46`): serde_json 1.0.157, p521 0.14.1 (+ecdsa
+  0.17.1), curve25519-dalek 5.1.0; yanked serde* 1.0.229 / pin-project-lite
+  0.2.17 replaced. Test-host keeps curve25519-dalek 5.0.0-rc.1 (pinned by
+  picky via ironrdp 0.17) — ignored in its osv-scanner.toml until 31 Mar 2027.
+  `index.crates.io` and `cargo fetch` now work from the sandbox.
+- **CI fix** (`25ba6b5`): Windows runners lost `unzip`; flutter-action failed
+  with exit 127. Added a choco install step in ci.yml and release.yml.
+- Found: the host tray **already** pops up "Connected to this computer: <device>"
+  on every connection (item 6 of the old list) — asked Bensal to confirm.
+- Waiting for Bensal's "yes" on the remaining v1.1.0 items: blocked reason in
+  the Report Problem log (Dart-only, add `_lockoutHint` to export), quieter
+  "Connection ended … not enough bytes" (vendored ironrdp-server line ~1076,
+  downgrade to debug for that case only; update vendored-drift notes), and the
+  CodeQL #9 test literal. Report Problem version string still says 1.0.2 —
+  bump with the release.
+- 5 open Dependabot PRs (#13–#17) not reviewed yet.
 
 ## Done this session (27 Nov 2026)
 
