@@ -69,6 +69,34 @@ void main() {
     await t.tap(find.byType(RawImage), warnIfMissed: false);
     await t.pump();
 
+    // Android only: the keyboard button opens the device's own keyboard, and
+    // typing reaches the session; it never opens by itself, and tapping the
+    // remote picture keeps it open. Tapping the button again closes it.
+    final kbButton = find.byKey(const Key('button-soft-keyboard'));
+    final kbField = find.byKey(const Key('soft-keyboard-input'));
+    expect(kbField, findsNothing);
+    if (Platform.isAndroid) {
+      await t.tap(kbButton);
+      await t.pump();
+      expect(kbField, findsOneWidget);
+      await t.enterText(kbField, '  hello');
+      await t.pump();
+      await t.enterText(kbField, '  hell'); // Backspace
+      await t.pump();
+      await t.enterText(kbField, '  hell\n'); // Enter: the box starts over
+      await t.pump();
+      expect(t.widget<TextField>(kbField).controller!.text, '  ');
+      await t.tap(find.byType(RawImage), warnIfMissed: false);
+      await t.pump();
+      expect(kbField, findsOneWidget);
+      expect(find.text('Connected'), findsOneWidget);
+      await t.tap(kbButton);
+      await t.pump();
+      expect(kbField, findsNothing);
+    } else {
+      expect(kbButton, findsNothing);
+    }
+
     // Disconnect cleanly.
     await t.tap(find.byKey(const Key('button-disconnect')));
     await pumpUntil(t, find.text('Back to connections'), seconds: 30);

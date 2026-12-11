@@ -18,6 +18,7 @@ import '../platform/remote_clipboard.dart';
 import '../platform/secure_window.dart';
 import '../platform/session_service.dart';
 import '../session/scancodes.dart';
+import '../session/soft_keyboard.dart';
 import '../src/rust/api/errors.dart';
 import '../src/rust/api/log.dart' as rust_log;
 import '../src/rust/api/pins.dart';
@@ -112,6 +113,17 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   final RdpSession _session = RdpSession.create();
   StreamSubscription<SessionUpdate>? _sub;
   final FocusNode _focus = FocusNode(debugLabel: 'remote-desktop');
+
+  // Android: the device's own on-screen keyboard, shown only after the
+  // keyboard button is tapped. It types into a hidden text box; each change
+  // there is sent to the remote computer (see soft_keyboard.dart).
+  bool _softKeyboard = false;
+  // Whether the keyboard has appeared on screen since it was turned on, so
+  // closing it with the back button can turn the button off again.
+  bool _softKeyboardSeen = false;
+  final FocusNode _kbFocus = FocusNode(debugLabel: 'soft-keyboard');
+  final TextEditingController _kbText = TextEditingController(text: softKeyboardFiller);
+  String _kbLast = softKeyboardFiller;
 
   RdpConnectionState _state = RdpConnectionState.connecting;
   String _statusLabel = 'Connecting…';
@@ -310,6 +322,22 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   bool get _sessionOpen =>
       _state == RdpConnectionState.connected || _state == RdpConnectionState.reconnecting;
 
+  /// Android: the on-screen keyboard was closed with the back button (or
+  /// otherwise by the system) — turn the keyboard button off to match.
+  @override
+  void didChangeMetrics() {
+    if (!_softKeyboard) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_softKeyboard) return;
+      final shown = View.of(context).viewInsets.bottom > 0;
+      if (shown) {
+        _softKeyboardSeen = true;
+      } else if (_softKeyboardSeen) {
+        _setSoftKeyboard(false);
+      }
+    });
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
@@ -446,7 +474,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             SessionService.start();
           }
           if (_inBackground) _armBackgroundTimer();
-          _focus.requestFocus();
+          _refocus();
           _startClipboardSync();
         }
       case UpdateKind.certificateApproval:
@@ -592,6 +620,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     setState(() {
       _lockoutHint = hint;
       _ended = true;
+      _softKeyboard = false;
       _error = error;
       _state = error == null ? RdpConnectionState.disconnected : RdpConnectionState.failed;
       _statusLabel = _state.label;
@@ -771,6 +800,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _sub?.cancel();
     _image?.dispose();
     _focus.dispose();
+    _kbFocus.dispose();
+    _kbText.dispose();
     super.dispose();
   }
 
@@ -1008,6 +1039,106 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     return KeyEventResult.handled;
   }
 
+  /// Gives keyboard focus back to the remote picture — or, while the
+  /// on-screen keyboard is on, to its hidden text box so it stays open.
+  void _refocus() {
+    if (_softKeyboard && !_ended) {
+      _kbFocus.requestFocus();
+    } else {
+      _focus.requestFocus();
+    }
+  }
+
+  /// Shows or hides the device's on-screen keyboard (Android). It only ever
+  /// opens from the keyboard button, never by itself.
+  void _setSoftKeyboard(bool on) {
+    if (_softKeyboard == on) return;
+    _softKeyboardSeen = false;
+    _kbText.value = const TextEditingValue(
+      text: softKeyboardFiller,
+      selection: TextSelection.collapsed(offset: softKeyboardFiller.length),
+    );
+    _kbLast = softKeyboardFiller;
+    setState(() => _softKeyboard = on);
+    // On: the hidden text box is built with autofocus, which opens the
+    // keyboard. Off: it is removed, which closes the keyboard.
+    if (!on) _focus.requestFocus();
+  }
+
+  /// The hidden text box behind the on-screen keyboard changed: send the
+  /// difference to the remote computer as key presses and typed text.
+  void _onSoftKeyboardText(String value) {
+    if (_ended) return;
+    for (final action in softKeyboardActions(_kbLast, value)) {
+      final code = action.scancode;
+      if (code != null) {
+        _pressKey(code);
+      } else if (_heldModifiers.isNotEmpty) {
+        // Ctrl/Alt/Shift held on the key bar: send letters as keys so
+        // shortcuts such as Ctrl+C work.
+        for (final rune in action.text!.runes) {
+          final ch = String.fromCharCode(rune);
+          final sc = letterScancode(ch);
+          if (sc != null) {
+            _pressKey(sc);
+          } else {
+            _session.typeText(text: ch);
+          }
+        }
+      } else {
+        _session.typeText(text: action.text!);
+      }
+    }
+    if (softKeyboardNeedsReset(value)) {
+      _kbText.value = const TextEditingValue(
+        text: softKeyboardFiller,
+        selection: TextSelection.collapsed(offset: softKeyboardFiller.length),
+      );
+      _kbLast = softKeyboardFiller;
+    } else {
+      _kbLast = value;
+    }
+  }
+
+  /// The hidden text box the on-screen keyboard types into. Keys from a
+  /// physical keyboard still go through [_onKey] (and so are never typed
+  /// twice); only what the on-screen keyboard types arrives as text.
+  Widget _softKeyboardField() => Focus(
+        onKeyEvent: _onKey,
+        skipTraversal: true,
+        child: IgnorePointer(
+          child: Opacity(
+            opacity: 0,
+            child: TextField(
+              key: const Key('soft-keyboard-input'),
+              controller: _kbText,
+              focusNode: _kbFocus,
+              autofocus: true,
+              keyboardType: TextInputType.multiline,
+              maxLines: null,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              textCapitalization: TextCapitalization.none,
+              enableInteractiveSelection: false,
+              showCursor: false,
+              // Tapping the remote picture must not close the keyboard.
+              onTapOutside: (_) {},
+              onChanged: _onSoftKeyboardText,
+            ),
+          ),
+        ),
+      );
+
+  Widget _softKeyboardButton() => IconButton(
+        key: const Key('button-soft-keyboard'),
+        tooltip: _softKeyboard ? 'Hide keyboard' : 'Show keyboard',
+        isSelected: _softKeyboard,
+        icon: const Icon(Icons.keyboard_alt_outlined),
+        selectedIcon: const Icon(Icons.keyboard_hide_outlined),
+        onPressed: () => _setSoftKeyboard(!_softKeyboard),
+      );
+
   /// Ctrl, Alt and Shift from the key bar stay held until tapped again, so key
   /// combinations (Ctrl+C, Alt+Tab, Shift+F10) work on touch screens.
   final Set<int> _heldModifiers = {};
@@ -1016,7 +1147,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final down = !_heldModifiers.contains(code);
     setState(() => down ? _heldModifiers.add(code) : _heldModifiers.remove(code));
     _session.key(scancode: code, extended: false, down: down);
-    _focus.requestFocus();
+    _refocus();
   }
 
   void _releaseModifiers() {
@@ -1053,7 +1184,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     );
     controller.dispose();
     if (text != null && text.isNotEmpty) _session.typeText(text: text);
-    _focus.requestFocus();
+    _refocus();
   }
 
   // ---------------------------------------------------------------- UI
@@ -1098,7 +1229,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
               onPointerHover: (e) => _pointer(e, box),
               onPointerMove: (e) => _pointer(e, box),
               onPointerDown: (e) {
-                _focus.requestFocus();
+                _refocus();
                 if (_touchKinds.contains(e.kind)) _touches++;
                 _pointer(e, box, down: true);
               },
@@ -1161,7 +1292,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     if (_immersive == on) return;
     if (mounted) setState(() => _immersive = on);
     AppWindow.setFullScreen(on);
-    _focus.requestFocus();
+    _refocus();
   }
 
   Widget _viewMenu() => PopupMenuButton<_ViewMode>(
@@ -1173,7 +1304,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           _view = v;
           _zoom = 1;
           _pan = Offset.zero;
-          _focus.requestFocus();
+          _refocus();
         }),
         itemBuilder: (_) => [
           for (final v in _ViewMode.values)
@@ -1406,6 +1537,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             _viewMenu(),
             if (widget.profile.method != ConnectionMethod.vnc && widget.onQualityChanged != null)
               _qualityMenu(),
+            if (_isAndroid) _softKeyboardButton(),
             IconButton(
               key: const Key('button-fullscreen'),
               tooltip: 'Full screen',
@@ -1524,6 +1656,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                   return Stack(
                     children: [
                       Positioned.fill(child: _remoteView()),
+                      if (_isAndroid && _softKeyboard)
+                        Positioned(left: 0, bottom: 0, width: 1, height: 1, child: _softKeyboardField()),
                       // Full-screen controls: a small draggable button so you can
                       // move it off whatever it's covering; tap to show the view
                       // and exit-full-screen buttons, tap again to hide them.
@@ -1544,6 +1678,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     _viewMenu(),
+                                    if (_isAndroid) _softKeyboardButton(),
                                     IconButton(
                                       key: const Key('button-exit-fullscreen'),
                                       tooltip: 'Exit full screen',
