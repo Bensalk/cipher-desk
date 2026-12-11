@@ -123,3 +123,8 @@ reason = "Same as RUSTSEC-2023-0089 path (sspi -> winscard -> iso7816 -> heaples
 id = "RUSTSEC-2026-0582"
 ignoreUntil = 2027-01-31
 reason = "Same as RUSTSEC-2023-0089 path (sspi -> winscard -> iso7816 -> heapless 0.7.17); test-only host, never shipped. Same review as the app (osv-scanner.toml at the root)."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0620"
+ignoreUntil = 2027-03-31
+reason = "curve25519-dalek 5.0.0-rc.1 is pinned exactly by picky 7.0.0-rc.25 (via ironrdp 0.17), so it cannot be updated here without moving the test host to a newer ironrdp. Test-only host, never shipped; the app itself uses the fixed 5.1.0."
