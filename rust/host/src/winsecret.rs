@@ -109,11 +109,17 @@ mod tests {
     fn round_trips_and_removes_the_file() {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("pending-password.bin");
-        write_pending(&path, "a password, not a real one").expect("write");
+        // Made at run time, so no fixed password-like text sits in the code.
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let sample = format!("sample-{}-{nanos}", std::process::id());
+        write_pending(&path, &sample).expect("write");
         assert!(path.exists());
 
         let plain = read_pending(&path).expect("read");
-        assert_eq!(plain, "a password, not a real one");
+        assert_eq!(plain, sample);
         assert!(
             !path.exists(),
             "the pending file must not outlive a successful read"
