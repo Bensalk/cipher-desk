@@ -9,7 +9,8 @@ _Last updated: 12 Dec 2026._
 
 - **main**, commit `73ed866`. v1.1.0 published (12 Dec) and tested OK by Bensal
   (incl. clipboard both ways, tablet typing).
-- **v1.1.1 release build started** (run 48939948679): built-in floating
+- **v1.1.1 DRAFT built and verified** (run 48939948679; APK checksum OK, same
+  signing key). Dependabot alerts: 0 open: built-in floating
   Windows-style keyboard on Android + the real rsa fix below. Draft only —
   Bensal publishes.
 - Plan: v1.2.0 security + speed, v1.3.0 UI polish. No in-between test builds.
@@ -323,6 +324,9 @@ this string as part of every future version bump.~~
   not just drafts — this deleted the live v1.0.0 release by mistake in this
   session. Filter strictly to drafts (check for the "Draft" badge) or delete
   releases one at a time with a screenshot check between each.
+- `loopback::a_resolution_change_resizes_the_viewer` can hit its 45 s limit on
+  a slow Windows runner ("the viewer was not told the new size"); passed on
+  re-run with the same commit (12 Dec). Re-run before suspecting the code.
 - The Android emulator CI job sometimes times out (exit 124); re-run only the
   failed job before suspecting the code.
 - A dispatched workflow run can occasionally get stuck reporting `status:
