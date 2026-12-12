@@ -14,9 +14,18 @@ keywords = ["password", "passwd", "pwd", "secret"]
 # The public "ask to connect" sign-in (rdpv_host::REQUEST_PASSWORD) is not a
 # secret by design: the screen is only shown after someone accepts. The rule's
 # "secret" is the keyword group, so match the whole line here.
-[rules.allowlist]
+[[rules.allowlists]]
 regexTarget = "line"
 regexes = ['''ask-to-connect''']
+
+# Five sample passwords ("test", "secret") inside the unit tests of the copied
+# IronRDP crates (rust/third_party, see their README-CIPHER-DESK.md). Matched
+# only in those files AND only as those exact lines.
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''^rust/third_party/ironrdp-(connector|acceptor)/src/connection(_activation)?\.rs$''']
+regexTarget = "line"
+regexes = ['''^\s*password: "(test|secret)"\.(into|to_owned)\(\),$''']
 
 # Catch passwords passed as command-line flags in scripts/docs, e.g. --password xxx or /p:xxx
 # (a plain "-p" is not matched: it is also cargo's package flag).

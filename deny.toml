@@ -26,6 +26,11 @@ allow = [
   "Unlicense",
 ]
 confidence-threshold = 0.9
+# The Mozilla list of trusted root certificates (data, not code), used by
+# sspi 0.24's HTTPS client (KDC proxy). Allowed for this one crate only.
+exceptions = [
+  { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"
