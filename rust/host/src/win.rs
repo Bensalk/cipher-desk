@@ -265,10 +265,13 @@ fn lock_active(vk: VIRTUAL_KEY) -> bool {
 }
 
 /// Toggles a lock key (press + release) to flip its state.
+///
+/// Sent by its virtual-key code, the documented way to switch a lock key with
+/// SendInput, so Windows always knows which key it is. (Until v1.2.1 Num Lock
+/// was sent as an "extended" scancode, which Windows did not take as Num Lock,
+/// so the host's Num Lock never changed.) Num Lock carries the extended flag
+/// as in Microsoft's own example; Caps and Scroll Lock do not.
 fn toggle_lock(vk: VIRTUAL_KEY) {
-    // VK_CAPITAL  = 0x14 → scancode 0x3A, not extended
-    // VK_NUMLOCK  = 0x90 → scancode 0x45, extended
-    // VK_SCROLL   = 0x91 → scancode 0x46, not extended
     let (scan, extended) = match vk {
         VK_CAPITAL => (0x3A_u16, false),
         VK_NUMLOCK => (0x45_u16, true),
@@ -281,9 +284,24 @@ fn toggle_lock(vk: VIRTUAL_KEY) {
         KEYBD_EVENT_FLAGS(0)
     };
     send(&[
-        key(scan, KEYEVENTF_SCANCODE | ext),
-        key(scan, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP | ext),
+        vk_key(vk, scan, ext),
+        vk_key(vk, scan, KEYEVENTF_KEYUP | ext),
     ]);
+}
+
+fn vk_key(vk: VIRTUAL_KEY, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
 }
 
 /// Syncs one lock key: if `want` differs from the current state, toggle it.
@@ -383,6 +401,21 @@ impl InputSink for SendInputSink {
                 let caps = sync_lock(VK_CAPITAL, caps_lock);
                 let num = sync_lock(VK_NUMLOCK, num_lock);
                 let scroll = sync_lock(VK_SCROLL, scroll_lock);
+                // Read the locks again after a moment, so the log shows
+                // whether a press really changed the lock (diagnostic only;
+                // nothing is pressed again, so a slow read can't flip a lock
+                // twice).
+                let pressed = caps.1 || num.1 || scroll.1;
+                if pressed {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                let now =
+                    |vk, before: (bool, bool)| if pressed { lock_active(vk) } else { before.0 };
+                let (caps_now, num_now, scroll_now) = (
+                    now(VK_CAPITAL, caps),
+                    now(VK_NUMLOCK, num),
+                    now(VK_SCROLL, scroll),
+                );
                 // Only on/off states (no key values), to show in the host log
                 // whether this computer followed the viewer's lock keys.
                 tracing::info!(
@@ -395,6 +428,9 @@ impl InputSink for SendInputSink {
                     scroll_wanted = scroll_lock,
                     scroll_was = scroll.0,
                     scroll_pressed = scroll.1,
+                    caps_now,
+                    num_now,
+                    scroll_now,
                     "host: lock keys synced"
                 );
             }

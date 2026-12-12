@@ -2,6 +2,16 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.2 (12 Dec 2026)
+
+### Fix
+- **The number pad types numbers again** when you connect from a Windows or Linux computer. It now follows the Num Lock light on your own keyboard, like a normal keyboard: light on types numbers, light off gives arrows, Home, End, Page Up and Page Down. The remote computer's Num Lock no longer matters.
+- **Pressing Num Lock, Caps Lock or Scroll Lock changes it on the remote computer again.** Since v1.2.0 these presses were not passed on, so you could not correct a lock that was wrong.
+- **Num Lock follows your keyboard** when connected to Cipher Desk's Share screen on Windows. The shared computer pressed Num Lock in a way Windows ignored, so its Num Lock never changed.
+
+### New
+- **Report Problem while connected**: a bug button at the top saves the session log at any time, not only after a connection fails.
+
 ## v1.2.1 (12 Dec 2026)
 
 ### Fix

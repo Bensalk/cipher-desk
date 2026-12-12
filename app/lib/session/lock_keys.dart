@@ -3,12 +3,15 @@
 // screen.
 //
 // A lock key is a toggle: if the two computers start out different, every
-// press flips both and they stay opposite. So the viewer never forwards the
-// lock keys themselves. Instead it tells the remote computer which locks are
-// on (an RDP "synchronize" message) — before the first key of a session, after
-// the app comes back to the front (a lock may have been pressed in another
-// app), and whenever a lock key here changes a lock. Only a change is sent, so
-// one press never makes the remote computer flip a lock twice.
+// press flips both and they stay opposite. So:
+// - Lock key presses are sent to the remote computer like any other key, so
+//   pressing one always changes the lock there (as before v1.2.0).
+// - Before a normal key, the viewer checks whether the remote computer can be
+//   out of step (start of a session, after the app comes back to the front,
+//   or a lock changed without a press here) and, only then, tells it which
+//   locks are on (an RDP "synchronize" message). The remote computer reads
+//   its own locks and changes only those that differ, so this is never a
+//   second flip of a press that was just sent.
 
 import 'package:flutter/services.dart';
 
@@ -34,6 +37,13 @@ class LockKeysState {
   final bool num;
   final bool scroll;
 
+  /// The state after the lock key [scancode] is pressed once.
+  LockKeysState flipped(int scancode) => LockKeysState(
+        caps: scancode == scCapsLock ? !caps : caps,
+        num: scancode == scNumLock ? !num : num,
+        scroll: scancode == scScrollLock ? !scroll : scroll,
+      );
+
   @override
   bool operator ==(Object other) =>
       other is LockKeysState && other.caps == caps && other.num == num && other.scroll == scroll;
@@ -57,37 +67,33 @@ class LockDecision {
 }
 
 class LockKeySync {
-  bool _pending = true;
-  LockKeysState? _sent;
+  /// What the remote computer's locks should be now; null when unknown (a
+  /// new session, or the app came back to the front).
+  LockKeysState? _remote;
 
-  /// Sync again before the next key (the app came back to the front).
-  void reset() {
-    _pending = true;
-    _sent = null;
-  }
+  /// Check again before the next key (the app came back to the front).
+  void reset() => _remote = null;
 
-  LockKeysState _send(LockKeysState s) {
-    _pending = false;
-    _sent = s;
-    return s;
-  }
-
-  /// Decides what to do with a physical key [scancode] going down, repeating
-  /// or up, given the locks that are on here now ([current]).
+  /// Decides what to do with a physical key [scancode] going [down] (or
+  /// [repeat]ing, or up), given the locks that are on here now ([current]).
   LockDecision onKey(
     int scancode, {
     required bool extended,
+    required bool down,
     required bool repeat,
     required LockKeysState current,
   }) {
     if (isLockKey(scancode, extended: extended)) {
-      // Never forward the lock key: the remote computer follows this one.
-      // Checked on both press and release, so the change is sent whichever
-      // moment this computer updates its own lock state — but only once.
-      if (repeat || (!_pending && current == _sent)) return const LockDecision(forward: false);
-      return LockDecision(sync: _send(current), forward: false);
+      // Holding a lock key does not flip it again on a real keyboard.
+      if (repeat) return const LockDecision(forward: false);
+      // The press flips the lock on the remote computer too.
+      if (down) _remote = _remote?.flipped(scancode);
+      return const LockDecision(forward: true);
     }
-    if (_pending) return LockDecision(sync: _send(current), forward: true);
+    if (down && !repeat && _remote != current) {
+      _remote = current;
+      return LockDecision(sync: current, forward: true);
+    }
     return const LockDecision(forward: true);
   }
 }

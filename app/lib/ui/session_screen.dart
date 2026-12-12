@@ -19,6 +19,7 @@ import '../platform/secure_window.dart';
 import '../platform/session_service.dart';
 import '../session/keyboard_layout.dart';
 import '../session/lock_keys.dart';
+import '../session/numpad_keys.dart';
 import '../session/scancodes.dart';
 import '../session/soft_keyboard.dart';
 import '../session/touch_taps.dart';
@@ -134,6 +135,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   /// Keeps Caps/Num/Scroll Lock the same on both computers (Windows, Linux).
   final LockKeySync _locks = LockKeySync();
+  final NumpadKeys _numpad = NumpadKeys();
 
   /// Makes a finger double-tap a real double-click on the remote computer.
   final DoubleTapSnap _taps = DoubleTapSnap();
@@ -1096,24 +1098,35 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final sc = scancodeFor(e.physicalKey);
     if (sc == null) return KeyEventResult.ignored;
     final down = e is KeyDownEvent || e is KeyRepeatEvent;
+    var code = sc.code;
+    var extended = sc.extended;
     if (!_isAndroid) {
+      final locks = LockKeysState.from(HardwareKeyboard.instance.lockModesEnabled);
       final d = _locks.onKey(
         sc.code,
         extended: sc.extended,
+        down: down,
         repeat: e is KeyRepeatEvent,
-        current: LockKeysState.from(HardwareKeyboard.instance.lockModesEnabled),
+        current: locks,
       );
       final sync = d.sync;
       if (sync != null) {
         _session.syncLockKeys(capsLock: sync.caps, numLock: sync.num, scrollLock: sync.scroll);
         String on(bool v) => v ? 'on' : 'off';
         _diag('lock keys sent to the remote computer: Caps ${on(sync.caps)}, '
-            'Num ${on(sync.num)}, Scroll ${on(sync.scroll)}'
-            '${isLockKey(sc.code, extended: sc.extended) ? ' (lock key pressed here)' : ' (before the first key)'}');
+            'Num ${on(sync.num)}, Scroll ${on(sync.scroll)}');
       }
       if (!d.forward) return KeyEventResult.handled;
+      if (isLockKey(sc.code, extended: sc.extended) && e is KeyDownEvent) {
+        _diag('lock key pressed and sent (0x${sc.code.toRadixString(16)})');
+      }
+      // The number pad follows this computer's Num Lock, not the remote's.
+      final k = _numpad.map(sc.code, extended: sc.extended, down: down, numLock: locks.num);
+      if (k == null) return KeyEventResult.handled;
+      code = k.code;
+      extended = k.extended;
     }
-    _session.key(scancode: sc.code, extended: sc.extended, down: down);
+    _session.key(scancode: code, extended: extended, down: down);
     return KeyEventResult.handled;
   }
 
@@ -1664,6 +1677,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             if (widget.profile.method != ConnectionMethod.vnc && widget.onQualityChanged != null)
               _qualityMenu(),
             if (_isAndroid) _softKeyboardButton(),
+            IconButton(
+              key: const Key('button-report-problem-live'),
+              tooltip: 'Report Problem (save the log)',
+              icon: const Icon(Icons.bug_report_outlined),
+              onPressed: _reportProblem,
+            ),
             IconButton(
               key: const Key('button-fullscreen'),
               tooltip: 'Full screen',

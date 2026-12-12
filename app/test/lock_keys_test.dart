@@ -5,6 +5,12 @@ import 'package:cipher_desk/session/lock_keys.dart';
 void main() {
   const numOn = LockKeysState(caps: false, num: true, scroll: false);
   const allOff = LockKeysState(caps: false, num: false, scroll: false);
+  const capsOn = LockKeysState(caps: true, num: false, scroll: false);
+
+  LockDecision press(LockKeySync s, int code, LockKeysState now) =>
+      s.onKey(code, extended: false, down: true, repeat: false, current: now);
+  LockDecision release(LockKeySync s, int code, LockKeysState now) =>
+      s.onKey(code, extended: false, down: false, repeat: false, current: now);
 
   test('reads the lock state from the keyboard', () {
     expect(LockKeysState.from({KeyboardLockMode.numLock}), numOn);
@@ -25,52 +31,61 @@ void main() {
 
   test('syncs once before the first key, then forwards keys as usual', () {
     final s = LockKeySync();
-    final first = s.onKey(0x1E, extended: false, repeat: false, current: numOn);
+    final first = press(s, 0x1E, numOn);
     expect(first.sync, numOn);
     expect(first.forward, isTrue);
-    final next = s.onKey(0x1E, extended: false, repeat: false, current: numOn);
+    expect(release(s, 0x1E, numOn).sync, isNull);
+    final next = press(s, 0x1E, numOn);
     expect(next.sync, isNull);
     expect(next.forward, isTrue);
   });
 
-  test('a lock key is never forwarded; the state is sent instead', () {
+  test('a lock key press is sent to the remote computer, and no sync follows it', () {
     final s = LockKeySync();
-    s.onKey(0x1E, extended: false, repeat: false, current: numOn);
-    final down = s.onKey(0x45, extended: false, repeat: false, current: allOff);
-    expect(down.forward, isFalse);
-    expect(down.sync, allOff);
-    final repeat = s.onKey(0x45, extended: false, repeat: true, current: allOff);
-    expect(repeat.forward, isFalse);
-    expect(repeat.sync, isNull);
-    // Already sent: the release sends nothing more.
-    final up = s.onKey(0x45, extended: false, repeat: false, current: allOff);
-    expect(up.forward, isFalse);
-    expect(up.sync, isNull);
-  });
-
-  test('if the lock changes only at release, it is sent then', () {
-    final s = LockKeySync();
-    s.onKey(0x1E, extended: false, repeat: false, current: allOff);
-    final down = s.onKey(0x45, extended: false, repeat: false, current: allOff);
+    press(s, 0x1E, allOff); // first key: synced to all off
+    final down = press(s, 0x45, numOn);
+    expect(down.forward, isTrue);
     expect(down.sync, isNull);
-    expect(down.forward, isFalse);
-    final up = s.onKey(0x45, extended: false, repeat: false, current: numOn);
-    expect(up.sync, numOn);
+    expect(release(s, 0x45, numOn).forward, isTrue);
+    // The press already turned Num Lock on there: the next key sends nothing.
+    expect(press(s, 0x1E, numOn).sync, isNull);
+    // And off again.
+    press(s, 0x45, allOff);
+    release(s, 0x45, allOff);
+    expect(press(s, 0x1E, allOff).sync, isNull);
   });
 
-  test('a lock key as the very first key still syncs', () {
+  test('holding a lock key does not flip it again', () {
     final s = LockKeySync();
-    final d = s.onKey(0x3A, extended: false, repeat: false, current: allOff);
-    expect(d.sync, allOff);
-    expect(d.forward, isFalse);
+    press(s, 0x1E, allOff);
+    press(s, 0x3A, capsOn);
+    final repeat = s.onKey(0x3A, extended: false, down: true, repeat: true, current: capsOn);
+    expect(repeat.forward, isFalse);
+    expect(press(s, 0x1E, capsOn).sync, isNull);
+  });
+
+  test('a lock key as the very first key is sent, then the next key syncs', () {
+    final s = LockKeySync();
+    final d = press(s, 0x45, numOn);
+    expect(d.forward, isTrue);
+    expect(d.sync, isNull);
+    release(s, 0x45, numOn);
+    // Unknown how the remote computer started: make sure now.
+    expect(press(s, 0x1E, numOn).sync, numOn);
+  });
+
+  test('a lock changed without a press here is corrected at the next key', () {
+    final s = LockKeySync();
+    press(s, 0x1E, allOff);
+    expect(press(s, 0x1E, capsOn).sync, capsOn);
   });
 
   test('syncs again after reset (the app came back to the front)', () {
     final s = LockKeySync();
-    s.onKey(0x1E, extended: false, repeat: false, current: numOn);
+    press(s, 0x1E, numOn);
     s.reset();
-    final d = s.onKey(0x1E, extended: false, repeat: false, current: allOff);
-    expect(d.sync, allOff);
+    final d = press(s, 0x1E, numOn);
+    expect(d.sync, numOn);
     expect(d.forward, isTrue);
   });
 }

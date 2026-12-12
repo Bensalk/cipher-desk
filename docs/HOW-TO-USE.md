@@ -104,9 +104,14 @@ computer itself.
   Backspace and the arrows repeat while held. For other languages, voice or emoji,
   the globe button switches to your phone's own keyboard. Tap the keyboard icon again
   to close any keyboard. In full screen, the icon is in the controls button.
-- **Caps Lock, Num Lock and Scroll Lock** (Windows and Linux): the remote computer
-  follows the lights on your keyboard from the first key you press, so the two never
-  get out of step.
+- **Caps Lock, Num Lock and Scroll Lock** (Windows and Linux): pressing them changes
+  them on the remote computer too, and from the first key you press the remote
+  computer follows the lights on your keyboard, so the two stay in step.
+- **Number pad** (Windows and Linux): follows the Num Lock light on **your** keyboard,
+  like a normal keyboard. Light on: it types numbers. Light off: it works as arrows,
+  Home, End, Page Up and Page Down.
+- **Report Problem** (the bug button at the top, while connected): saves a log of
+  this session to send to the developer. Never contains passwords or typed text.
 - **Touch screens:** tap to click, **double-tap to double-click** (open a file or folder),
   long-press to right-click, drag to drag, and move **two fingers up or down to scroll**.
   Tap **Pointer** (first button in the bar at the bottom) to move a mouse pointer like on
