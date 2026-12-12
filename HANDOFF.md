@@ -3,16 +3,28 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 12 Dec 2026 (v1.2.2 draft)._
+_Last updated: 12 Dec 2026 (v1.2.3 draft)._
 
 ## Current branch and build
 
-- **main**, commit `04797c0`. v1.1.1 published. v1.2.0 and v1.2.1 drafts were
-  never published (Bensal tested v1.2.1: double-tap with the Pointer, Pointer
-  button, keyboard size all OK; Num Lock broken: numpad gave arrows and the
-  Num Lock key did nothing). Delete both old drafts once v1.2.2 is published
-  (Chrome on GitHub; ask first; drafts only).
-- **v1.2.2 DRAFT built and verified** (release run 48981979807; APK checksum
+- **main**: v1.2.0, v1.2.1, v1.2.2 all published (v1.2.2 = Latest).
+- **v1.2.3 DRAFT built and verified** (release run 48991549320; APK checksum
+  OK, same signing key). Waiting for Bensal's test. Cause found from his
+  v1.2.2 viewer log: every sync said "Caps off, Num off" while his lights were
+  on — Flutter's `HardwareKeyboard.lockModesEnabled` on Windows reads "off"
+  until a lock key is pressed in the app. Host side was fine (worker.log shows
+  it matched what it was told). Fix: `app/lib/session/windows_locks.dart`
+  reads GetKeyState via dart:ffi, attached (AttachThreadInput) to the
+  foreground window's thread; falls back to Flutter's state if not readable.
+  Used for syncs and the number pad. Log lines: "connected; lock keys here:
+  Windows says …, Flutter says …" and per lock press. No bridge change (CI
+  regenerates FRB Rust code and rejects hand edits — avoid adding bridge
+  functions by hand). Linux viewer unchanged.
+- **Test for Bensal:** viewer PC with Caps Lock and Num Lock ON before
+  connecting; connect; numpad types numbers, host Caps matches; toggle both;
+  then Report Problem (bug button) and send the log + host worker.log.
+
+- **v1.2.2 (published)** (release run 48981979807; APK checksum
   OK, same signing key as v1.1.1). Waiting for Bensal's test. Contents:
   - Root cause from the host `worker.log` (C:\ProgramData\Cipher Desk\host-service\worker.log;
     tray.log is in %LOCALAPPDATA%\Cipher Desk): viewer sent the right states;
