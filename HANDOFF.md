@@ -3,17 +3,34 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 12 Dec 2026._
+_Last updated: 12 Dec 2026 (v1.2.0 draft)._
 
 ## Current branch and build
 
-- **main**, commit `73ed866`. v1.1.0 published (12 Dec) and tested OK by Bensal
-  (incl. clipboard both ways, tablet typing).
-- **v1.1.1 DRAFT built and verified** (run 48939948679; APK checksum OK, same
-  signing key). Dependabot alerts: 0 open: built-in floating
-  Windows-style keyboard on Android + the real rsa fix below. Draft only —
-  Bensal publishes.
-- Plan: v1.2.0 security + speed, v1.3.0 UI polish. No in-between test builds.
+- **main**, commit `c61be68`. v1.1.1 is published and tested OK by Bensal
+  (Windows steps 1-6 and the tablet keyboard steps 7-15 all passed).
+- **v1.2.0 DRAFT built and verified** (release run 48961393244; APK checksum
+  OK, same signing key as v1.1.1). Waiting for Bensal to install and test, then
+  publish. Contents: number-pad button on the built-in Android keyboard, a
+  fourth (extra small) keyboard size, Num Lock / Caps Lock sync fix for
+  Windows/Linux viewers (`app/lib/session/lock_keys.dart`; the Windows host now
+  reads lock state on a fresh thread in `rust/host/src/win.rs`), zeroize 1.9.2.
+- **Test for Bensal (two Windows PCs + tablet):** (1) set Num Lock different
+  on the two PCs, connect, press Num Lock on the viewer: the host must follow
+  it. (2) Alt-tab away from Cipher Desk, change Num Lock, return: still in step.
+  (3) Tablet: number pad button shows/hides the pad; digits type numbers even
+  with host Num Lock off; four sizes cycle; pad never goes off screen.
+- Left out of v1.2.0 on purpose: "someone is already connected" message (the
+  host serves one viewer at a time inside the vendored server accept loop, so a
+  clear message needs a change there), Dependabot action-pin bumps (#13, #14:
+  could not verify the new SHAs against their tags here), share_plus 13 (#17,
+  major bump), keyring-core (#15).
+- Later ideas: several viewers at once (Bensal: fine to wait); stuttering fix
+  (needs his answers), resume broken file copy, 4K picture, received-files
+  folder ACL, notes out of the public repo.
+- Branches: `rsa-fix` and `keyboard-numpad` are merged and can be deleted;
+  Dependabot branches are closed by closing their PRs. `gh api` cannot delete
+  branches, so this needs the GitHub web page.
 
 ## Temporary IronRDP copies (rsa fix) — REMOVE when upstream releases
 
