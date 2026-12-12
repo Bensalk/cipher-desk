@@ -162,7 +162,7 @@ void main() {
       expect(closed, isTrue);
     });
 
-    testWidgets('size button cycles through four sizes, smallest first after large', (t) async {
+    testWidgets('starts small; the size button cycles through four sizes', (t) async {
       await t.binding.setSurfaceSize(const Size(800, 600));
       await t.pumpWidget(host());
       double width() => t.getSize(find.byKey(const Key('built-in-keyboard'))).width;
@@ -172,12 +172,31 @@ void main() {
         await t.pump();
         widths.add(width());
       }
-      // large → extra small → small → medium → large again
+      // small → medium → large → extra small → small again
+      expect(widths[0], lessThan(widths[1]));
       expect(widths[1], lessThan(widths[2]));
-      expect(widths[2], lessThan(widths[3]));
       expect(widths[3], lessThan(widths[0]));
       expect(widths[4], widths[0]);
+      // Starts at 55% of the room it has.
+      expect(widths[0], closeTo((800 - 8) * 0.55, 1));
       expect(t.takeException(), isNull);
+    });
+
+    testWidgets('dragging keeps up with the finger', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 600));
+      await t.pumpWidget(host());
+      final before = t.getTopLeft(find.byKey(const Key('built-in-keyboard')));
+      final g = await t.startGesture(t.getCenter(find.byKey(const Key('keyboard-drag-handle'))));
+      // Several moves between two frames must all count.
+      for (var i = 0; i < 5; i++) {
+        await g.moveBy(const Offset(-20, -20));
+      }
+      await t.pump();
+      await g.up();
+      await t.pump();
+      final after = t.getTopLeft(find.byKey(const Key('built-in-keyboard')));
+      expect(before.dx - after.dx, closeTo(100, 1));
+      expect(before.dy - after.dy, closeTo(100, 1));
     });
 
     testWidgets('number pad shows and hides, and its keys type', (t) async {
@@ -206,8 +225,10 @@ void main() {
     testWidgets('number pad makes a small keyboard wider, never off screen', (t) async {
       await t.binding.setSurfaceSize(const Size(800, 600));
       await t.pumpWidget(host());
-      await t.tap(find.byKey(const Key('button-keyboard-size'))); // extra small
-      await t.pump();
+      for (var i = 0; i < 3; i++) {
+        await t.tap(find.byKey(const Key('button-keyboard-size'))); // → extra small
+        await t.pump();
+      }
       final w1 = t.getSize(find.byKey(const Key('built-in-keyboard'))).width;
       await t.tap(find.byKey(const Key('button-numpad')));
       await t.pump();

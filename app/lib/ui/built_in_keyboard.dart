@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 
 import '../session/keyboard_layout.dart';
@@ -51,7 +52,7 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
   /// Share of the available width the keyboard uses: extra small, small,
   /// medium, large.
   static const _sizes = [0.4, 0.55, 0.75, 1.0];
-  int _size = 3;
+  int _size = 1; // starts small; the size button goes up from here
   bool _numpad = false;
   Offset? _pos;
 
@@ -96,32 +97,35 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
       left: pos.dx,
       top: pos.dy,
       width: _width,
-      child: Material(
-        key: const Key('built-in-keyboard'),
-        elevation: 8,
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.94),
-        borderRadius: BorderRadius.circular(10),
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.all(_pad),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _header(pos),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _keys(keyboardRows, keyboardUnits, 'key', shift),
-                  if (_numpad) ...[
-                    SizedBox(width: numpadGap * _unit),
-                    KeyedSubtree(
-                      key: const Key('keyboard-numpad'),
-                      child: _keys(numpadRows, numpadUnits, 'numpad', shift),
-                    ),
+      // Moving the keyboard only moves this picture; the keys are not redrawn.
+      child: RepaintBoundary(
+        child: Material(
+          key: const Key('built-in-keyboard'),
+          elevation: 8,
+          color: scheme.surfaceContainerHighest.withValues(alpha: 0.94),
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.all(_pad),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _header(pos),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _keys(keyboardRows, keyboardUnits, 'key', shift),
+                    if (_numpad) ...[
+                      SizedBox(width: numpadGap * _unit),
+                      KeyedSubtree(
+                        key: const Key('keyboard-numpad'),
+                        child: _keys(numpadRows, numpadUnits, 'numpad', shift),
+                      ),
+                    ],
                   ],
-                ],
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -193,7 +197,10 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
           GestureDetector(
             key: const Key('keyboard-drag-handle'),
             behavior: HitTestBehavior.opaque,
-            onPanUpdate: (d) => setState(() => _pos = _clamp(pos + d.delta)),
+            // Starts moving from where the finger first touched, and adds
+            // every move to the latest position, so it keeps up with the finger.
+            dragStartBehavior: DragStartBehavior.down,
+            onPanUpdate: (d) => setState(() => _pos = _clamp(_clamp(_pos ?? _defaultPos) + d.delta)),
             child: const Padding(
               padding: EdgeInsets.symmetric(horizontal: 6),
               child: Icon(Icons.drag_indicator, size: 20),
