@@ -2,6 +2,15 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.1.0 (12 Dec 2026)
+
+### New
+- **On-screen keyboard on Android.** A keyboard icon next to *Full screen* (and in the full-screen controls) opens your phone's or tablet's own keyboard. Letters, Backspace and Enter go straight to the remote computer. With Ctrl, Alt or Shift held on the key bar, letters work as shortcuts (for example Ctrl+C). The keyboard only opens when you tap the icon; tap it again or press Back to close it. A physical keyboard keeps working as before.
+- **Report Problem log says why a connection was blocked** (for example after too many wrong passwords), and always shows the right app version.
+
+### Security
+- **Several built-in helper libraries are updated** after newly published flaws, including the one that reads settings and messages and two used for encryption. Some library versions withdrawn by their makers were replaced too. Found by routine automated scanning, not by any report of misuse.
+
 ## v1.0.3 (28 Nov 2026)
 
 ### Fix
