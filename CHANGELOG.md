@@ -2,6 +2,12 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.3 (12 Dec 2026)
+
+### Fix
+- **Caps Lock, Num Lock and the number pad now match your keyboard's lights on a Windows viewer.** The app took the lights from a copy that could say "off" until a lock key was pressed inside the app, so if Caps Lock or Num Lock was already on when you connected, the remote computer was set the opposite way and the number pad did the opposite. The app now asks Windows for the real lights.
+- **Report Problem's log shows the lock lights** at connect and at each lock key, as Windows and as the app saw them (on/off only).
+
 ## v1.2.2 (12 Dec 2026)
 
 ### Fix

@@ -20,6 +20,7 @@ import '../platform/session_service.dart';
 import '../session/keyboard_layout.dart';
 import '../session/lock_keys.dart';
 import '../session/numpad_keys.dart';
+import '../session/windows_locks.dart';
 import '../session/scancodes.dart';
 import '../session/soft_keyboard.dart';
 import '../session/touch_taps.dart';
@@ -498,7 +499,15 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                   : RdpConnectionState.connecting);
         });
         if (u.connected) {
-          _diag('connected');
+          if (_isAndroid) {
+            _diag('connected');
+          } else {
+            String on(bool v) => v ? 'on' : 'off';
+            String show(LockKeysState? l) =>
+                l == null ? 'not readable' : 'Caps ${on(l.caps)}, Num ${on(l.num)}, Scroll ${on(l.scroll)}';
+            _diag('connected; lock keys here: Windows says ${show(readWindowsLockKeys())}, '
+                'Flutter says ${show(LockKeysState.from(HardwareKeyboard.instance.lockModesEnabled))}');
+          }
           _wasConnected = true;
           _locks.reset(); // new (or reconnected) session: sync before the first key
           _connectedAt ??= DateTime.now();
@@ -1101,7 +1110,19 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     var code = sc.code;
     var extended = sc.extended;
     if (!_isAndroid) {
-      final locks = LockKeysState.from(HardwareKeyboard.instance.lockModesEnabled);
+      // Windows knows the real lock lights; Flutter's copy can be wrong there
+      // until a lock key is pressed in the app.
+      final flutterLocks = LockKeysState.from(HardwareKeyboard.instance.lockModesEnabled);
+      final windowsLocks = readWindowsLockKeys();
+      final locks = windowsLocks ?? flutterLocks;
+      String on(bool v) => v ? 'on' : 'off';
+      String show(LockKeysState l) => 'Caps ${on(l.caps)}, Num ${on(l.num)}, Scroll ${on(l.scroll)}';
+      // Which source was used, and whether they disagreed (on/off only).
+      String source() => windowsLocks == null
+          ? ' [from Flutter; Windows not readable]'
+          : windowsLocks == flutterLocks
+              ? ''
+              : ' [Windows; Flutter said ${show(flutterLocks)}]';
       final d = _locks.onKey(
         sc.code,
         extended: sc.extended,
@@ -1112,13 +1133,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       final sync = d.sync;
       if (sync != null) {
         _session.syncLockKeys(capsLock: sync.caps, numLock: sync.num, scrollLock: sync.scroll);
-        String on(bool v) => v ? 'on' : 'off';
-        _diag('lock keys sent to the remote computer: Caps ${on(sync.caps)}, '
-            'Num ${on(sync.num)}, Scroll ${on(sync.scroll)}');
+        _diag('lock keys sent to the remote computer: ${show(sync)}${source()}');
       }
       if (!d.forward) return KeyEventResult.handled;
       if (isLockKey(sc.code, extended: sc.extended) && e is KeyDownEvent) {
-        _diag('lock key pressed and sent (0x${sc.code.toRadixString(16)})');
+        _diag('lock key pressed and sent (0x${sc.code.toRadixString(16)}); now ${show(locks)}${source()}');
       }
       // The number pad follows this computer's Num Lock, not the remote's.
       final k = _numpad.map(sc.code, extended: sc.extended, down: down, numLock: locks.num);
