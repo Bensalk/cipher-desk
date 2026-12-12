@@ -1060,7 +1060,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         sc.code,
         extended: sc.extended,
         repeat: e is KeyRepeatEvent,
-        current: LockState.from(HardwareKeyboard.instance.lockModesEnabled),
+        current: LockKeysState.from(HardwareKeyboard.instance.lockModesEnabled),
       );
       final sync = d.sync;
       if (sync != null) {

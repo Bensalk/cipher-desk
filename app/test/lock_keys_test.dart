@@ -3,15 +3,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:cipher_desk/session/lock_keys.dart';
 
 void main() {
-  const numOn = LockState(caps: false, num: true, scroll: false);
-  const allOff = LockState(caps: false, num: false, scroll: false);
+  const numOn = LockKeysState(caps: false, num: true, scroll: false);
+  const allOff = LockKeysState(caps: false, num: false, scroll: false);
 
   test('reads the lock state from the keyboard', () {
-    expect(LockState.from({KeyboardLockMode.numLock}), numOn);
-    expect(LockState.from({}), allOff);
+    expect(LockKeysState.from({KeyboardLockMode.numLock}), numOn);
+    expect(LockKeysState.from({}), allOff);
     expect(
-      LockState.from({KeyboardLockMode.capsLock, KeyboardLockMode.scrollLock}),
-      const LockState(caps: true, num: false, scroll: true),
+      LockKeysState.from({KeyboardLockMode.capsLock, KeyboardLockMode.scrollLock}),
+      const LockKeysState(caps: true, num: false, scroll: true),
     );
   });
 

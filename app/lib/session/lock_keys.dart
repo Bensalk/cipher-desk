@@ -21,10 +21,10 @@ bool isLockKey(int scancode, {required bool extended}) =>
     !extended && (scancode == scCapsLock || scancode == scNumLock || scancode == scScrollLock);
 
 /// Which locks are on.
-class LockState {
-  const LockState({required this.caps, required this.num, required this.scroll});
+class LockKeysState {
+  const LockKeysState({required this.caps, required this.num, required this.scroll});
 
-  factory LockState.from(Set<KeyboardLockMode> modes) => LockState(
+  factory LockKeysState.from(Set<KeyboardLockMode> modes) => LockKeysState(
         caps: modes.contains(KeyboardLockMode.capsLock),
         num: modes.contains(KeyboardLockMode.numLock),
         scroll: modes.contains(KeyboardLockMode.scrollLock),
@@ -36,13 +36,13 @@ class LockState {
 
   @override
   bool operator ==(Object other) =>
-      other is LockState && other.caps == caps && other.num == num && other.scroll == scroll;
+      other is LockKeysState && other.caps == caps && other.num == num && other.scroll == scroll;
 
   @override
   int get hashCode => Object.hash(caps, num, scroll);
 
   @override
-  String toString() => 'LockState(caps: $caps, num: $num, scroll: $scroll)';
+  String toString() => 'LockKeysState(caps: $caps, num: $num, scroll: $scroll)';
 }
 
 /// What to do with one physical key event.
@@ -50,7 +50,7 @@ class LockDecision {
   const LockDecision({this.sync, required this.forward});
 
   /// Send this lock state to the remote computer first (null: nothing to send).
-  final LockState? sync;
+  final LockKeysState? sync;
 
   /// Whether to send the key itself to the remote computer.
   final bool forward;
@@ -58,7 +58,7 @@ class LockDecision {
 
 class LockKeySync {
   bool _pending = true;
-  LockState? _sent;
+  LockKeysState? _sent;
 
   /// Sync again before the next key (the app came back to the front).
   void reset() {
@@ -66,7 +66,7 @@ class LockKeySync {
     _sent = null;
   }
 
-  LockState _send(LockState s) {
+  LockKeysState _send(LockKeysState s) {
     _pending = false;
     _sent = s;
     return s;
@@ -78,7 +78,7 @@ class LockKeySync {
     int scancode, {
     required bool extended,
     required bool repeat,
-    required LockState current,
+    required LockKeysState current,
   }) {
     if (isLockKey(scancode, extended: extended)) {
       // Never forward the lock key: the remote computer follows this one.
