@@ -1,0 +1,299 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../session/keyboard_layout.dart';
+
+/// Cipher Desk's own floating Windows-style keyboard (used on Android).
+///
+/// It floats over the remote picture instead of pushing it up, so the
+/// picture never gets smaller; drag it by its top strip. It sends PC key
+/// presses directly, so it needs no phone keyboard at all.
+///
+/// Must be placed inside a [Stack] that fills [bounds].
+class BuiltInKeyboard extends StatefulWidget {
+  const BuiltInKeyboard({
+    super.key,
+    required this.bounds,
+    required this.held,
+    required this.onKeyDown,
+    required this.onKeyUp,
+    required this.onModifier,
+    required this.onCtrlAltDel,
+    required this.onClose,
+    this.onDeviceKeyboard,
+  });
+
+  final Size bounds;
+
+  /// Modifier scancodes currently held (Ctrl, Alt, Shift, Win).
+  final Set<int> held;
+
+  final void Function(KeyDef key) onKeyDown;
+  final void Function(KeyDef key) onKeyUp;
+  final void Function(KeyDef key) onModifier;
+  final VoidCallback onCtrlAltDel;
+  final VoidCallback onClose;
+
+  /// Switches to the phone's own keyboard (for other languages, voice or
+  /// emoji). Null hides that button.
+  final VoidCallback? onDeviceKeyboard;
+
+  @override
+  State<BuiltInKeyboard> createState() => _BuiltInKeyboardState();
+}
+
+class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
+  static const _headerHeight = 34.0;
+  static const _pad = 4.0;
+
+  /// Share of the available width the keyboard uses: small, medium, large.
+  static const _sizes = [0.55, 0.75, 1.0];
+  int _size = 2;
+  Offset? _pos;
+
+  double get _width {
+    final avail = (widget.bounds.width - 8).clamp(200.0, double.infinity);
+    return (avail * _sizes[_size]).clamp(200.0, 1100.0);
+  }
+
+  double get _unit => (_width - 2 * _pad) / keyboardUnits;
+
+  // Keys are a little shorter than wide, and never too tall on a big screen.
+  double get _keyHeight => (_unit * 0.85).clamp(22.0, 56.0);
+
+  double get _height => _headerHeight + keyboardRows.length * _keyHeight + 2 * _pad;
+
+  Offset _clamp(Offset p) {
+    final maxX = (widget.bounds.width - _width).clamp(0.0, double.infinity);
+    final maxY = (widget.bounds.height - _height).clamp(0.0, double.infinity);
+    return Offset(p.dx.clamp(0.0, maxX), p.dy.clamp(0.0, maxY));
+  }
+
+  Offset get _defaultPos => Offset(
+        (widget.bounds.width - _width) / 2,
+        widget.bounds.height - _height - 8,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final pos = _clamp(_pos ?? _defaultPos);
+    final scheme = Theme.of(context).colorScheme;
+    final shift = widget.held.contains(scShift);
+    return Positioned(
+      left: pos.dx,
+      top: pos.dy,
+      width: _width,
+      child: Material(
+        key: const Key('built-in-keyboard'),
+        elevation: 8,
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.all(_pad),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _header(pos),
+              for (final row in keyboardRows)
+                SizedBox(
+                  height: _keyHeight,
+                  child: Row(
+                    children: [
+                      for (final k in row)
+                        SizedBox(
+                          width: k.width * _unit,
+                          child: _Key(
+                            def: k,
+                            label: k.labelFor(shift: shift),
+                            held: k.kind == KeyKind.modifier && widget.held.contains(k.scancode),
+                            fontSize: (_keyHeight * 0.36).clamp(10.0, 18.0),
+                            onDown: widget.onKeyDown,
+                            onUp: widget.onKeyUp,
+                            onModifier: widget.onModifier,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _header(Offset pos) {
+    final small = (_keyHeight * 0.32).clamp(10.0, 14.0);
+    Widget strip(String label, VoidCallback onTap, {Key? key}) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: TextButton(
+            key: key,
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: const Size(0, 28),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle: TextStyle(fontSize: small),
+            ),
+            onPressed: onTap,
+            child: Text(label),
+          ),
+        );
+    Widget icon(IconData i, String tip, VoidCallback onTap, {Key? key}) => IconButton(
+          key: key,
+          tooltip: tip,
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          iconSize: 18,
+          icon: Icon(i),
+          onPressed: onTap,
+        );
+    return SizedBox(
+      height: _headerHeight,
+      child: Row(
+        children: [
+          // Drag here to move the keyboard.
+          GestureDetector(
+            key: const Key('keyboard-drag-handle'),
+            behavior: HitTestBehavior.opaque,
+            onPanUpdate: (d) => setState(() => _pos = _clamp(pos + d.delta)),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 6),
+              child: Icon(Icons.drag_indicator, size: 20),
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  strip('Ctrl+Alt+Del', widget.onCtrlAltDel, key: const Key('key-ctrl-alt-del')),
+                  for (final k in navigationKeys)
+                    strip(k.label, () {
+                      widget.onKeyDown(k);
+                      widget.onKeyUp(k);
+                    }),
+                ],
+              ),
+            ),
+          ),
+          if (widget.onDeviceKeyboard != null)
+            icon(Icons.language, 'Use the phone keyboard (other languages, voice)',
+                widget.onDeviceKeyboard!,
+                key: const Key('button-device-keyboard')),
+          icon(Icons.photo_size_select_large, 'Keyboard size', () {
+            setState(() => _size = (_size + 1) % _sizes.length);
+          }, key: const Key('button-keyboard-size')),
+          icon(Icons.close, 'Close keyboard', widget.onClose, key: const Key('button-close-keyboard')),
+        ],
+      ),
+    );
+  }
+}
+
+/// One key. Ordinary keys go down when touched and up when let go, and
+/// repeat while held (like Backspace or the arrows on a real keyboard).
+class _Key extends StatefulWidget {
+  const _Key({
+    required this.def,
+    required this.label,
+    required this.held,
+    required this.fontSize,
+    required this.onDown,
+    required this.onUp,
+    required this.onModifier,
+  });
+
+  final KeyDef def;
+  final String label;
+  final bool held;
+  final double fontSize;
+  final void Function(KeyDef) onDown;
+  final void Function(KeyDef) onUp;
+  final void Function(KeyDef) onModifier;
+
+  @override
+  State<_Key> createState() => _KeyState();
+}
+
+class _KeyState extends State<_Key> {
+  static const _repeatDelay = Duration(milliseconds: 450);
+  static const _repeatEvery = Duration(milliseconds: 60);
+
+  bool _pressed = false;
+  Timer? _repeat;
+
+  void _down() {
+    if (widget.def.kind == KeyKind.modifier) {
+      widget.onModifier(widget.def);
+      return;
+    }
+    if (_pressed) return;
+    setState(() => _pressed = true);
+    widget.onDown(widget.def);
+    _repeat = Timer(_repeatDelay, () {
+      _repeat = Timer.periodic(_repeatEvery, (_) {
+        if (_pressed) widget.onDown(widget.def);
+      });
+    });
+  }
+
+  void _up() {
+    _repeat?.cancel();
+    _repeat = null;
+    if (!_pressed) return;
+    if (mounted) setState(() => _pressed = false);
+    widget.onUp(widget.def);
+  }
+
+  @override
+  void dispose() {
+    // Never leave a key held down on the remote computer.
+    _repeat?.cancel();
+    if (_pressed) {
+      _pressed = false;
+      widget.onUp(widget.def);
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final active = _pressed || widget.held;
+    return Padding(
+      padding: const EdgeInsets.all(1.5),
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) => _down(),
+        onPointerUp: (_) => _up(),
+        onPointerCancel: (_) => _up(),
+        child: DecoratedBox(
+          key: Key('key-${widget.def.label}-${widget.def.scancode}'),
+          decoration: BoxDecoration(
+            color: active ? scheme.primary : scheme.surface,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: scheme.outlineVariant),
+          ),
+          child: Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Text(
+                  widget.label,
+                  style: TextStyle(
+                    fontSize: widget.fontSize,
+                    color: active ? scheme.onPrimary : scheme.onSurface,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

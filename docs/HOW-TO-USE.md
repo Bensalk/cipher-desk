@@ -93,11 +93,15 @@ computer itself.
 - **Keyboard and mouse** work as usual on a computer. The bar at the bottom has
   **Ctrl, Alt and Shift** (they stay held until you tap them again, so you can do
   Ctrl+C or Alt+Tab), Esc, Tab, Windows, **Ctrl+Alt+Del**, arrows, F1–F12 and **Type text**.
-- **On-screen keyboard (Android):** tap the keyboard icon next to *Full screen* to open
-  your phone's or tablet's own keyboard; what you type, Backspace and Enter go straight to
-  the remote computer. Tap the icon again (or press Back) to close it. It never opens by
-  itself, and a physical keyboard keeps working as before. In full screen, the icon is
-  in the controls button.
+- **Keyboard (Android):** tap the keyboard icon next to *Full screen* to open Cipher Desk's
+  own Windows-style keyboard. It floats over the picture (so the picture never gets
+  smaller): drag it by the dots on its top strip, and change its size with the size
+  button. It has every PC key: Esc, F1–F12, Tab, Caps, Ctrl, Win, Alt, arrows, Del, and
+  Ins/Home/End/PgUp/PgDn and Ctrl+Alt+Del on the top strip. Ctrl, Alt, Shift and Win
+  stay held until the next key (tap one again to let go), so Ctrl+C or Alt+Tab work.
+  Backspace and the arrows repeat while held. For other languages, voice or emoji,
+  the globe button switches to your phone's own keyboard. Tap the keyboard icon again
+  to close any keyboard. In full screen, the icon is in the controls button.
 - **Touch screens:** tap to click, long-press to right-click, drag to drag, and move
   **two fingers up or down to scroll**. Turn on **trackpad mode** (hand icon) to move a
   pointer like on a laptop trackpad. Pinch to zoom up to 4×; the zoom button shows the

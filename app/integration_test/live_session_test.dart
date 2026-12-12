@@ -75,9 +75,26 @@ void main() {
     final kbButton = find.byKey(const Key('button-soft-keyboard'));
     final kbField = find.byKey(const Key('soft-keyboard-input'));
     expect(kbField, findsNothing);
+    final builtIn = find.byKey(const Key('built-in-keyboard'));
+    expect(builtIn, findsNothing);
     if (Platform.isAndroid) {
+      // The keyboard button opens Cipher Desk's own keyboard; its keys reach
+      // the session (Ctrl is held, then let go after the next key).
       await t.tap(kbButton);
       await t.pump();
+      expect(builtIn, findsOneWidget);
+      expect(kbField, findsNothing);
+      await t.tap(find.byKey(const Key('key-Ctrl-29')).first);
+      await t.pump();
+      await t.tap(find.byKey(const Key('key-a-30')));
+      await t.pump();
+      await t.tap(find.byKey(const Key('key-⌫-14')));
+      await t.pump();
+      expect(find.text('Connected'), findsOneWidget);
+      // From there, the phone's own keyboard is one tap away.
+      await t.tap(find.byKey(const Key('button-device-keyboard')));
+      await t.pump();
+      expect(builtIn, findsNothing);
       expect(kbField, findsOneWidget);
       await t.enterText(kbField, '  hello');
       await t.pump();
@@ -93,6 +110,7 @@ void main() {
       await t.tap(kbButton);
       await t.pump();
       expect(kbField, findsNothing);
+      expect(builtIn, findsNothing);
     } else {
       expect(kbButton, findsNothing);
     }

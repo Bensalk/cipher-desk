@@ -1,0 +1,147 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:cipher_desk/session/keyboard_layout.dart';
+import 'package:cipher_desk/ui/built_in_keyboard.dart';
+
+void main() {
+  group('keyboard layout', () {
+    test('every row is exactly 15 key units wide', () {
+      for (final row in keyboardRows) {
+        final w = row.fold<double>(0, (sum, k) => sum + k.width);
+        expect(w, keyboardUnits, reason: row.map((k) => k.label).join(' '));
+      }
+    });
+
+    test('has every letter, digit and the keys a Windows PC needs', () {
+      final labels = keyboardRows.expand((r) => r).map((k) => k.label).toSet()
+        ..addAll(navigationKeys.map((k) => k.label));
+      for (final c in 'abcdefghijklmnopqrstuvwxyz0123456789'.split('')) {
+        expect(labels, contains(c));
+      }
+      for (final name in [
+        'Esc', 'Tab', 'Caps', 'Shift', 'Ctrl', 'Win', 'Alt', 'Space', 'Enter', '⌫', 'Del',
+        '←', '↑', '↓', '→', 'Home', 'End', 'PgUp', 'PgDn', 'Ins',
+        for (var i = 1; i <= 12; i++) 'F$i',
+      ]) {
+        expect(labels, contains(name));
+      }
+    });
+
+    test('letters use the right PC scancodes', () {
+      final byLabel = {for (final k in keyboardRows.expand((r) => r)) k.label: k};
+      expect(byLabel['a']!.scancode, 0x1E);
+      expect(byLabel['c']!.scancode, 0x2E);
+      expect(byLabel['z']!.scancode, 0x2C);
+      expect(byLabel['F12']!.scancode, 0x58);
+      expect(byLabel['Win']!.extended, isTrue);
+      expect(byLabel['←']!.extended, isTrue);
+      expect(byLabel['a']!.extended, isFalse);
+    });
+
+    test('Ctrl, Alt, Shift and Win are held keys, nothing else is', () {
+      for (final k in keyboardRows.expand((r) => r)) {
+        final isMod = {scCtrl, scAlt, scShift, scWin}.contains(k.scancode) &&
+            ['Ctrl', 'Alt', 'Shift', 'Win'].contains(k.label);
+        expect(k.kind == KeyKind.modifier, isMod, reason: k.label);
+      }
+    });
+
+    test('Shift shows the shifted character', () {
+      final one = keyboardRows[1][1];
+      expect(one.labelFor(shift: false), '1');
+      expect(one.labelFor(shift: true), '!');
+      expect(keyboardRows[2][1].labelFor(shift: true), 'Q');
+      expect(keyboardRows[0][0].labelFor(shift: true), 'Esc');
+    });
+  });
+
+  group('BuiltInKeyboard', () {
+    late List<String> events;
+    late Set<int> held;
+    var closed = false;
+
+    Widget host() => MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => Stack(
+                children: [
+                  BuiltInKeyboard(
+                    bounds: const Size(800, 600),
+                    held: held,
+                    onKeyDown: (k) => events.add('down ${k.label}'),
+                    onKeyUp: (k) => events.add('up ${k.label}'),
+                    onModifier: (k) => setState(() {
+                      events.add('mod ${k.label}');
+                      held.contains(k.scancode) ? held.remove(k.scancode) : held.add(k.scancode);
+                    }),
+                    onCtrlAltDel: () => events.add('cad'),
+                    onClose: () => closed = true,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+    setUp(() {
+      events = [];
+      held = {};
+      closed = false;
+    });
+
+    testWidgets('a tapped key goes down then up', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 600));
+      await t.pumpWidget(host());
+      await t.tap(find.byKey(const Key('key-a-30')));
+      await t.pump();
+      expect(events, ['down a', 'up a']);
+    });
+
+    testWidgets('a held key repeats, and goes up when let go', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 600));
+      await t.pumpWidget(host());
+      final g = await t.startGesture(t.getCenter(find.byKey(const Key('key-⌫-14'))));
+      await t.pump(const Duration(milliseconds: 700));
+      await g.up();
+      await t.pump();
+      final downs = events.where((e) => e == 'down ⌫').length;
+      expect(downs, greaterThan(2));
+      expect(events.last, 'up ⌫');
+    });
+
+    testWidgets('Shift is a held key and changes the labels', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 600));
+      await t.pumpWidget(host());
+      expect(find.text('!'), findsNothing);
+      await t.tap(find.byKey(const Key('key-Shift-42')).first);
+      await t.pump();
+      expect(events, ['mod Shift']);
+      expect(find.text('!'), findsOneWidget);
+      expect(find.text('Q'), findsOneWidget);
+    });
+
+    testWidgets('Ctrl+Alt+Del, close and drag work', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 600));
+      await t.pumpWidget(host());
+      await t.tap(find.byKey(const Key('key-ctrl-alt-del')));
+      expect(events, ['cad']);
+      final before = t.getTopLeft(find.byKey(const Key('built-in-keyboard')));
+      await t.drag(find.byKey(const Key('keyboard-drag-handle')), const Offset(0, -200));
+      await t.pump();
+      final after = t.getTopLeft(find.byKey(const Key('built-in-keyboard')));
+      expect(after.dy, lessThan(before.dy));
+      await t.tap(find.byKey(const Key('button-close-keyboard')));
+      expect(closed, isTrue);
+    });
+
+    testWidgets('size button changes the keyboard width', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 600));
+      await t.pumpWidget(host());
+      final w1 = t.getSize(find.byKey(const Key('built-in-keyboard'))).width;
+      await t.tap(find.byKey(const Key('button-keyboard-size')));
+      await t.pump();
+      final w2 = t.getSize(find.byKey(const Key('built-in-keyboard'))).width;
+      expect(w2, isNot(w1));
+    });
+  });
+}

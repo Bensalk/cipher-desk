@@ -17,6 +17,7 @@ import '../platform/file_clipboard.dart';
 import '../platform/remote_clipboard.dart';
 import '../platform/secure_window.dart';
 import '../platform/session_service.dart';
+import '../session/keyboard_layout.dart';
 import '../session/scancodes.dart';
 import '../session/soft_keyboard.dart';
 import '../src/rust/api/errors.dart';
@@ -27,6 +28,7 @@ import '../src/rust/api/session.dart';
 import '../src/rust/api/store.dart' show ConnectionMethod;
 import '../state/lockout_tracker.dart';
 import '../state/profiles.dart';
+import 'built_in_keyboard.dart';
 import 'connection_methods.dart';
 import 'error_banner.dart';
 import 'picture_quality.dart';
@@ -119,6 +121,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   // keyboard button is tapped. It types into a hidden text box; each change
   // there is sent to the remote computer (see soft_keyboard.dart).
   bool _softKeyboard = false;
+  // Android: Cipher Desk's own floating Windows-style keyboard.
+  bool _builtInKeyboard = false;
   // Whether the keyboard has appeared on screen since it was turned on, so
   // closing it with the back button can turn the button off again.
   bool _softKeyboardSeen = false;
@@ -622,6 +626,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       _lockoutHint = hint;
       _ended = true;
       _softKeyboard = false;
+      _builtInKeyboard = false;
       _error = error;
       _state = error == null ? RdpConnectionState.disconnected : RdpConnectionState.failed;
       _statusLabel = _state.label;
@@ -1138,13 +1143,56 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         ),
       );
 
+  /// The keyboard button: opens Cipher Desk's own keyboard; if any keyboard
+  /// is open, closes it.
   Widget _softKeyboardButton() => IconButton(
         key: const Key('button-soft-keyboard'),
-        tooltip: _softKeyboard ? 'Hide keyboard' : 'Show keyboard',
-        isSelected: _softKeyboard,
+        tooltip: (_softKeyboard || _builtInKeyboard) ? 'Hide keyboard' : 'Show keyboard',
+        isSelected: _softKeyboard || _builtInKeyboard,
         icon: const Icon(Icons.keyboard_alt_outlined),
         selectedIcon: const Icon(Icons.keyboard_hide_outlined),
-        onPressed: () => _setSoftKeyboard(!_softKeyboard),
+        onPressed: () {
+          if (_softKeyboard || _builtInKeyboard) {
+            _closeBuiltInKeyboard();
+            _setSoftKeyboard(false);
+          } else {
+            setState(() => _builtInKeyboard = true);
+          }
+        },
+      );
+
+  void _closeBuiltInKeyboard() {
+    if (!_builtInKeyboard) return;
+    // Nothing stays held on the remote computer once the keyboard is gone.
+    _releaseModifiers();
+    setState(() => _builtInKeyboard = false);
+    _refocus();
+  }
+
+  Widget _builtInKeyboardPanel(Size bounds) => BuiltInKeyboard(
+        bounds: bounds,
+        held: _heldModifiers,
+        onKeyDown: (k) => _session.key(scancode: k.scancode, extended: k.extended, down: true),
+        onKeyUp: (k) {
+          _session.key(scancode: k.scancode, extended: k.extended, down: false);
+          // Like the Windows on-screen keyboard: Ctrl, Alt, Shift and Win
+          // let go after the next ordinary key.
+          // (Redrawn after this frame: a key can also be let go while the
+          // keyboard itself is being removed.)
+          if (_heldModifiers.isNotEmpty) {
+            _releaseModifiers();
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) setState(() {});
+            });
+          }
+        },
+        onModifier: (k) => _toggleModifier(k.scancode),
+        onCtrlAltDel: _session.ctrlAltDel,
+        onClose: _closeBuiltInKeyboard,
+        onDeviceKeyboard: () {
+          _closeBuiltInKeyboard();
+          _setSoftKeyboard(true);
+        },
       );
 
   /// Ctrl, Alt and Shift from the key bar stay held until tapped again, so key
@@ -1154,13 +1202,13 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   void _toggleModifier(int code) {
     final down = !_heldModifiers.contains(code);
     setState(() => down ? _heldModifiers.add(code) : _heldModifiers.remove(code));
-    _session.key(scancode: code, extended: false, down: down);
+    _session.key(scancode: code, extended: isExtendedModifier(code), down: down);
     _refocus();
   }
 
   void _releaseModifiers() {
     for (final code in _heldModifiers) {
-      _session.key(scancode: code, extended: false, down: false);
+      _session.key(scancode: code, extended: isExtendedModifier(code), down: false);
     }
     _heldModifiers.clear();
   }
@@ -1718,6 +1766,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                             child: _keysBar(),
                           ),
                         ),
+                      if (_isAndroid && _builtInKeyboard && _state == RdpConnectionState.connected)
+                        _builtInKeyboardPanel(bounds),
                     ],
                   );
                 },
