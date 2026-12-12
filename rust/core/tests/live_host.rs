@@ -330,7 +330,12 @@ fn utf16_hex(s: &str) -> String {
         .collect()
 }
 
-fn logs_for_connection(filter: tracing_subscriber::EnvFilter) -> Result<String, String> {
+/// Logs of one connection. `planted` is written as an `sspi` debug event
+/// during it, standing in for a library that logs credential buffers.
+fn logs_for_connection(
+    filter: tracing_subscriber::EnvFilter,
+    planted: &str,
+) -> Result<String, String> {
     let e = env()?;
     let cap = Capture::default();
     let subscriber = tracing_subscriber::fmt()
@@ -340,6 +345,7 @@ fn logs_for_connection(filter: tracing_subscriber::EnvFilter) -> Result<String, 
         .finish();
     tracing::subscriber::with_default(subscriber, || -> TestResult {
         let mut s = open(&e, 1280, 800)?;
+        tracing::debug!(target: "sspi::credssp", "credentials buffer: {planted}");
         poll_until(&mut s, 2, |_| false);
         s.disconnect();
         Ok(())
@@ -363,7 +369,7 @@ fn t7_password_never_reaches_the_logs() -> TestResult {
     let hex = utf16_hex(&e.password);
 
     // Our policy at the most detailed level this build allows.
-    let ours = logs_for_connection(rdpv_core::logging::env_filter("trace"))?;
+    let ours = logs_for_connection(rdpv_core::logging::env_filter("trace"), &hex)?;
     assert!(
         !ours.is_empty(),
         "no logs captured; the test would prove nothing"
@@ -374,15 +380,17 @@ fn t7_password_never_reaches_the_logs() -> TestResult {
     );
     assert!(!ours.contains(&hex), "password found in logs (UTF-16 hex)");
 
-    // Control: without the sspi rule, debug logs DO contain the password (SF-2).
-    // This proves the check above is able to detect a leak. Only meaningful in
-    // debug builds (release builds compile out debug logging entirely).
+    // Control: without our sspi rule, the planted credential event IS logged.
+    // This proves the check above can detect a leak, so it does not depend on
+    // sspi itself leaking (SF-2: sspi up to 0.23 logged the password at debug
+    // level; 0.24 redacts it, but our rule stays). Only meaningful in debug
+    // builds (release builds compile out debug logging entirely).
     if cfg!(debug_assertions) {
         let unsafe_filter = tracing_subscriber::EnvFilter::new("debug");
-        let leaky = logs_for_connection(unsafe_filter)?;
+        let leaky = logs_for_connection(unsafe_filter, &hex)?;
         assert!(
-            leaky.contains(&hex) || leaky.contains(&plain),
-            "control failed: expected the unfiltered sspi logs to contain the password"
+            leaky.contains(&hex),
+            "control failed: the unfiltered logs should contain the planted credential"
         );
     }
     Ok(())
