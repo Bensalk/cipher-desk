@@ -224,9 +224,19 @@ fn key(scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
 }
 
 /// Returns `true` when a toggle key is currently on (low bit of `GetKeyState`).
+///
+/// A thread's key state only changes as that thread reads its own keyboard
+/// messages, and the input thread reads none, so after the first look it
+/// would keep reporting an old state. A brand-new thread starts from the
+/// computer's current state, so the question is asked on one.
 fn lock_active(vk: VIRTUAL_KEY) -> bool {
-    // SAFETY: GetKeyState is always safe to call.
-    (unsafe { GetKeyState(i32::from(vk.0)) } & 1) != 0
+    fn read(vk: VIRTUAL_KEY) -> bool {
+        // SAFETY: GetKeyState is always safe to call.
+        (unsafe { GetKeyState(i32::from(vk.0)) } & 1) != 0
+    }
+    std::thread::spawn(move || read(vk))
+        .join()
+        .unwrap_or_else(|_| read(vk))
 }
 
 /// Toggles a lock key (press + release) to flip its state.

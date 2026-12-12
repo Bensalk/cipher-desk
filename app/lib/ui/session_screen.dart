@@ -18,6 +18,7 @@ import '../platform/remote_clipboard.dart';
 import '../platform/secure_window.dart';
 import '../platform/session_service.dart';
 import '../session/keyboard_layout.dart';
+import '../session/lock_keys.dart';
 import '../session/scancodes.dart';
 import '../session/soft_keyboard.dart';
 import '../src/rust/api/errors.dart';
@@ -129,6 +130,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   final FocusNode _kbFocus = FocusNode(debugLabel: 'soft-keyboard');
   final TextEditingController _kbText = TextEditingController(text: softKeyboardFiller);
   String _kbLast = softKeyboardFiller;
+
+  /// Keeps Caps/Num/Scroll Lock the same on both computers (Windows, Linux).
+  final LockKeySync _locks = LockKeySync();
 
   RdpConnectionState _state = RdpConnectionState.connecting;
   String _statusLabel = 'Connecting…';
@@ -349,6 +353,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       case AppLifecycleState.resumed:
         _backgroundTimer?.cancel();
         _backgroundTimer = null;
+        // A lock key may have been pressed in another app meanwhile.
+        _locks.reset();
         if (_state == RdpConnectionState.connected) _offerLocalClipboard();
       case AppLifecycleState.paused:
       case AppLifecycleState.hidden:
@@ -473,6 +479,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         });
         if (u.connected) {
           _wasConnected = true;
+          _locks.reset(); // new (or reconnected) session: sync before the first key
           _connectedAt ??= DateTime.now();
           if (!_serviceStarted) {
             _serviceStarted = true;
@@ -1048,6 +1055,19 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final sc = scancodeFor(e.physicalKey);
     if (sc == null) return KeyEventResult.ignored;
     final down = e is KeyDownEvent || e is KeyRepeatEvent;
+    if (!_isAndroid) {
+      final d = _locks.onKey(
+        sc.code,
+        extended: sc.extended,
+        repeat: e is KeyRepeatEvent,
+        current: LockState.from(HardwareKeyboard.instance.lockModesEnabled),
+      );
+      final sync = d.sync;
+      if (sync != null) {
+        _session.syncLockKeys(capsLock: sync.caps, numLock: sync.num, scrollLock: sync.scroll);
+      }
+      if (!d.forward) return KeyEventResult.handled;
+    }
     _session.key(scancode: sc.code, extended: sc.extended, down: down);
     return KeyEventResult.handled;
   }
