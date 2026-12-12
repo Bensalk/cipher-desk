@@ -3,13 +3,22 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 12 Dec 2026 (v1.2.3 draft)._
+_Last updated: 12 Dec 2026 (v1.2.3 published; Dependabot review done)._
 
 ## Current branch and build
 
-- **main**: v1.2.0, v1.2.1, v1.2.2 all published (v1.2.2 = Latest).
-- **v1.2.3 DRAFT built and verified** (release run 48991549320; APK checksum
-  OK, same signing key). Waiting for Bensal's test. Cause found from his
+- **main**: v1.2.0 to v1.2.3 all published (v1.2.3 = Latest). Bensal tested v1.2.3:
+  Num/Caps Lock lights, number pad and Caps match on PC to PC. He also
+  confirmed the Android keyboard now moves freely (no more bit-by-bit drag).
+  He asked for no new Cipher Desk build for 2 to 3 days (from 12 Dec).
+- **Dependabot (12 Dec):** CodeQL 4.39.5 (init + analyze together; #13 alone
+  would have broken CodeQL), setup-java 6.3.0 (#14) and keyring-core 1.1.0 (#15)
+  were applied on `deps-update` and merged to main after CI, Security and
+  CodeQL were all green. share_plus 13 (#17) is **held**: needs code moved from
+  `Share.shareXFiles` to `SharePlus.instance.share`, win32 5 to 6 and newer
+  Android build tools; do it in a planned release with a tablet test.
+- **v1.2.3 (published)** (release run 48991549320; APK checksum
+  OK, same signing key). Tested OK by Bensal. Cause found from his
   v1.2.2 viewer log: every sync said "Caps off, Num off" while his lights were
   on — Flutter's `HardwareKeyboard.lockModesEnabled` on Windows reads "off"
   until a lock key is pressed in the app. Host side was fine (worker.log shows
@@ -20,7 +29,7 @@ _Last updated: 12 Dec 2026 (v1.2.3 draft)._
   Windows says …, Flutter says …" and per lock press. No bridge change (CI
   regenerates FRB Rust code and rejects hand edits — avoid adding bridge
   functions by hand). Linux viewer unchanged.
-- **Test for Bensal:** viewer PC with Caps Lock and Num Lock ON before
+- **Test (passed):** viewer PC with Caps Lock and Num Lock ON before
   connecting; connect; numpad types numbers, host Caps matches; toggle both;
   then Report Problem (bug button) and send the log + host worker.log.
 
@@ -51,15 +60,15 @@ _Last updated: 12 Dec 2026 (v1.2.3 draft)._
 
 - Left out of v1.2.x on purpose: "someone is already connected" message (the
   host serves one viewer at a time inside the vendored server accept loop, so a
-  clear message needs a change there), Dependabot action-pin bumps (#13, #14:
-  could not verify the new SHAs against their tags here), share_plus 13 (#17,
-  major bump), keyring-core (#15).
+  clear message needs a change there), share_plus 13 (#17, held, see
+  the Dependabot note above).
 - Later ideas: several viewers at once (Bensal: fine to wait); stuttering fix
   (needs his answers), resume broken file copy, 4K picture, received-files
   folder ACL, notes out of the public repo.
-- Branches: `rsa-fix` and `keyboard-numpad` are merged and can be deleted;
-  Dependabot branches are closed by closing their PRs. `gh api` cannot delete
-  branches, so this needs the GitHub web page.
+- Branches: the merged branches are deleted. `deps-update` is merged and can be
+  deleted; Dependabot closes #13, #14 and #15 itself (change already in main),
+  #17 should be closed by hand. `gh api` cannot delete branches or close PRs,
+  so this needs the GitHub web page.
 
 ## Temporary IronRDP copies (rsa fix) — REMOVE when upstream releases
 
