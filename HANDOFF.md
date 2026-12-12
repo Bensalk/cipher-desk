@@ -7,22 +7,39 @@ _Last updated: 12 Dec 2026._
 
 ## Current branch and build
 
-- **main**, commit `7481d93` ("release: v1.1.0"). All CI, Security, CodeQL green.
-- **v1.1.0 DRAFT is built** (release run 48923997443, all jobs green, APK
-  checksum verified, same Android signing certificate as v1.0.3). Waiting for
-  Bensal to publish it (set as Latest) and do the one test pass.
-- Latest published: v1.0.3.
-- Plan agreed (12 Dec): v1.1.0 daily use → v1.2.0 security + speed → v1.3.0
-  UI polish. No in-between test builds; Bensal tests only the final release.
+- **main**, commit `73ed866`. v1.1.0 published (12 Dec) and tested OK by Bensal
+  (incl. clipboard both ways, tablet typing).
+- **v1.1.1 release build started** (run 48939948679): built-in floating
+  Windows-style keyboard on Android + the real rsa fix below. Draft only —
+  Bensal publishes.
+- Plan: v1.2.0 security + speed, v1.3.0 UI polish. No in-between test builds.
 
-## Open: 3 Dependabot alerts (rsa, GHSA-c38w-74pg-36hr / RUSTSEC-2023-0071)
+## Temporary IronRDP copies (rsa fix) — REMOVE when upstream releases
 
-Same Marvin timing issue in root, fuzz and test-host locks. rsa 0.10.0 is
-fixed, but picky 7.0.0-rc.26 / sspi 0.23 / winscard 0.4 pin `=0.10.0-rc.18`;
-only sspi 0.24 + picky rc.31 use `^0.10`, and no ironrdp-connector release
-accepts sspi 0.24 yet (0.12.0 needs ^0.23). App does no RSA private-key ops
-(already ignored in deny.toml / osv-scanner.toml). Asked Bensal whether to
-dismiss the 3 alerts as "risk is tolerable" via Chrome. Re-check each release.
+- RUSTSEC-2023-0071 (rsa Marvin, the 3 Dependabot alerts) is **fixed**, not
+  ignored: `rust/third_party/ironrdp-connector` and `ironrdp-acceptor` are
+  crates.io 0.12.0 patched to sspi 0.24 / picky rc.31 (→ rsa 0.10.0) with the
+  same changes as upstream Devolutions/IronRDP#2699 (64e7e5a). Used via
+  `[patch.crates-io]` in `Cargo.toml`, `rust/fuzz/Cargo.toml` and
+  `tools/rdp-test-host/Cargo.toml`. Every change listed in their
+  README-CIPHER-DESK.md.
+- `scripts/check-ironrdp-copies.sh` (Security workflow, weekly + every push)
+  **fails** once a published ironrdp-connector uses sspi ≥ 0.24. Then: delete
+  both copies and the 3 patch sections, bump ironrdp-* to that release, rerun
+  everything. Bensal was told GitHub will email him when it turns red.
+- Test host moved from `ironrdp` 0.17 to the app's own vendored server parts
+  (own PEM loader in `tools/rdp-test-host/src/tls.rs`; vendored server's
+  `helper` stays off).
+- sspi 0.24 redacts secrets from its logs, so live_host t7's control now plants
+  a credential event on the `sspi` target instead of relying on the leak.
+- rustls 0.23.49 (needed by sspi 0.24) deprecates `ring::default_provider`;
+  same provider kept, 3 calls marked `#[allow(deprecated)]`. Moving to
+  aws-lc-rs (post-quantum) is a possible v1.2.0 item — ask Bensal.
+- cargo-deny: `webpki-root-certs` allowed CDLA-Permissive-2.0 (that crate only).
+  gitleaks: 5 upstream test sample lines allowed by exact path AND line.
+- Remaining accepted (pre-existing, not rsa) advisories: heapless/atomic-polyfill
+  via winscard, zbus 5 unmaintained crates, pin-utils — re-review by 31 Jan 2027
+  (v1.2.0 item 17). Branch `rsa-fix` on GitHub can be deleted (merged).
 
 ## Done this session (12 Dec 2026)
 
