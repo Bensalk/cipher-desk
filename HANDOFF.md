@@ -3,24 +3,38 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 12 Dec 2026 (v1.2.0 draft)._
+_Last updated: 12 Dec 2026 (v1.2.1 draft)._
 
 ## Current branch and build
 
-- **main**, commit `c61be68`. v1.1.1 is published and tested OK by Bensal
-  (Windows steps 1-6 and the tablet keyboard steps 7-15 all passed).
-- **v1.2.0 DRAFT built and verified** (release run 48961393244; APK checksum
-  OK, same signing key as v1.1.1). Waiting for Bensal to install and test, then
-  publish. Contents: number-pad button on the built-in Android keyboard, a
-  fourth (extra small) keyboard size, Num Lock / Caps Lock sync fix for
-  Windows/Linux viewers (`app/lib/session/lock_keys.dart`; the Windows host now
-  reads lock state on a fresh thread in `rust/host/src/win.rs`), zeroize 1.9.2.
-- **Test for Bensal (two Windows PCs + tablet):** (1) set Num Lock different
-  on the two PCs, connect, press Num Lock on the viewer: the host must follow
-  it. (2) Alt-tab away from Cipher Desk, change Num Lock, return: still in step.
-  (3) Tablet: number pad button shows/hides the pad; digits type numbers even
-  with host Num Lock off; four sizes cycle; pad never goes off screen.
-- Left out of v1.2.0 on purpose: "someone is already connected" message (the
+- **main**, commit `d4eefbc`. v1.1.1 published. **v1.2.0** draft was tested by
+  Bensal: tablet keyboard + number pad OK; Num Lock / Caps Lock still wrong on
+  the host (host always "off") — so v1.2.0 was not published.
+- **v1.2.1 DRAFT built and verified** (release run 48970522644; APK checksum OK,
+  same signing key). Waiting for Bensal's test, then he publishes (delete the
+  unpublished v1.2.0 draft afterwards). Contents:
+  - Finger double-tap = real double-click: quick second tap (500 ms, 40 px)
+    sent at the first tap's spot (`app/lib/session/touch_taps.dart`). Cause:
+    Windows needs both clicks within ~4 px; finger taps land 5–20 px apart.
+  - Host lock-key read: `AttachThreadInput` to the foreground window's thread
+    for `GetKeyState` (fallback: fresh thread); each sync logged on the host
+    ("host: lock keys synced", wanted/was/pressed). NOT verified on a real PC.
+  - Viewer syncs locks before the first key (not at connect) — tell Bensal to
+    press any key before comparing lights.
+  - Report Problem log now has a "Touch and lock keys on this device" section.
+  - Keyboard starts at the second smallest size; drag adds every move to the
+    latest position (it lost moves between frames).
+  - "Pointer" (trackpad) button moved to the start of the key bar with a label
+    (it was hidden at the far end of the scrolling bar).
+- **If Num Lock still fails in v1.2.1:** get the viewer's Report Problem log
+  and the host service log line "host: lock keys synced" to see which side is
+  wrong.
+- **Test for Bensal:** double-tap a folder with a finger (opens, no rename);
+  Pointer button visible first; keyboard starts small and drags smoothly;
+  Num Lock/Caps Lock: connect, press any key, host lights must match; toggle
+  Num Lock in the session; alt-tab away, change it, come back and press a key.
+
+- Left out of v1.2.x on purpose: "someone is already connected" message (the
   host serves one viewer at a time inside the vendored server accept loop, so a
   clear message needs a change there), Dependabot action-pin bumps (#13, #14:
   could not verify the new SHAs against their tags here), share_plus 13 (#17,
