@@ -17,6 +17,12 @@ _Last updated: 12 Dec 2026 (v1.2.3 published; Dependabot review done)._
   CodeQL were all green. share_plus 13 (#17) is **held**: needs code moved from
   `Share.shareXFiles` to `SharePlus.instance.share`, win32 5 to 6 and newer
   Android build tools; do it in a planned release with a tablet test.
+- **Dependabot group (12 Dec, `fa4deba`):** `dependabot.yml` now groups
+  `github/codeql-action/*`, so `init` and `analyze` always update together (a
+  single-step bump breaks CodeQL). Both are on v4.39.6. New Dependabot PRs seen
+  after that and NOT reviewed yet: anyhow 1.0.105, sha2 0.11.3, cargo-deny-action
+  2.1.5. Check each one's own CI and that its pin matches the real tag
+  (`git ls-remote`) before merging; apply on today's main like #15.
 - **v1.2.3 (published)** (release run 48991549320; APK checksum
   OK, same signing key). Tested OK by Bensal. Cause found from his
   v1.2.2 viewer log: every sync said "Caps off, Num off" while his lights were
@@ -65,8 +71,7 @@ _Last updated: 12 Dec 2026 (v1.2.3 published; Dependabot review done)._
 - Later ideas: several viewers at once (Bensal: fine to wait); stuttering fix
   (needs his answers), resume broken file copy, 4K picture, received-files
   folder ACL, notes out of the public repo.
-- Branches: the merged branches are deleted. `deps-update` is merged and can be
-  deleted; Dependabot closes #13, #14 and #15 itself (change already in main),
+- Branches: the merged branches are deleted (`deps-update` too); Dependabot closes #13, #14 and #15 itself (change already in main),
   #17 should be closed by hand. `gh api` cannot delete branches or close PRs,
   so this needs the GitHub web page.
 
