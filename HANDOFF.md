@@ -7,14 +7,22 @@ _Last updated: 12 Dec 2026._
 
 ## Current branch and build
 
-- **main**, commit `d8a1c46`. All CI, Security and CodeQL checks green.
-- Latest published release: **v1.0.3** (28 Nov 2026, Hive install-detection fix).
-  Its assets already use the new Hive file names.
-- **Next release: v1.1.0** (not built yet). Plan agreed with Bensal (12 Dec):
-  3 releases total — v1.1.0 daily use, v1.2.0 security + speed (received-files
-  ACL R-15, R-12/13/14, more fuzz targets, stuttering, resume copy, 4K),
-  v1.3.0 UI polish. **No in-between test builds**: Bensal tests only the final
-  release of each. Cipher Desk is stable — nothing may break.
+- **main**, commit `7481d93` ("release: v1.1.0"). All CI, Security, CodeQL green.
+- **v1.1.0 DRAFT is built** (release run 48923997443, all jobs green, APK
+  checksum verified, same Android signing certificate as v1.0.3). Waiting for
+  Bensal to publish it (set as Latest) and do the one test pass.
+- Latest published: v1.0.3.
+- Plan agreed (12 Dec): v1.1.0 daily use → v1.2.0 security + speed → v1.3.0
+  UI polish. No in-between test builds; Bensal tests only the final release.
+
+## Open: 3 Dependabot alerts (rsa, GHSA-c38w-74pg-36hr / RUSTSEC-2023-0071)
+
+Same Marvin timing issue in root, fuzz and test-host locks. rsa 0.10.0 is
+fixed, but picky 7.0.0-rc.26 / sspi 0.23 / winscard 0.4 pin `=0.10.0-rc.18`;
+only sspi 0.24 + picky rc.31 use `^0.10`, and no ironrdp-connector release
+accepts sspi 0.24 yet (0.12.0 needs ^0.23). App does no RSA private-key ops
+(already ignored in deny.toml / osv-scanner.toml). Asked Bensal whether to
+dismiss the 3 alerts as "risk is tolerable" via Chrome. Re-check each release.
 
 ## Done this session (12 Dec 2026)
 
@@ -35,12 +43,12 @@ _Last updated: 12 Dec 2026._
   with exit 127. Added a choco install step in ci.yml and release.yml.
 - Found: the host tray **already** pops up "Connected to this computer: <device>"
   on every connection (item 6 of the old list) — asked Bensal to confirm.
-- Waiting for Bensal's "yes" on the remaining v1.1.0 items: blocked reason in
-  the Report Problem log (Dart-only, add `_lockoutHint` to export), quieter
-  "Connection ended … not enough bytes" (vendored ironrdp-server line ~1076,
-  downgrade to debug for that case only; update vendored-drift notes), and the
-  CodeQL #9 test literal. Report Problem version string still says 1.0.2 —
-  bump with the release.
+- Report Problem log now appends the viewer's lockout hint, and reads the
+  version from `coreSummary()` (no more hand-updated string) (`d9549d3`).
+- CodeQL #9 pattern: winsecret test password made at run time (`5221dba`).
+- Log-noise item needed no change: online checks that connect and close are
+  `FirstBytes::Closed` → debug only (since the 17 Nov silent-connection fix).
+- README's AppImage link had the wrong version under v1.0.3; fixed in v1.1.0.
 - 5 open Dependabot PRs (#13–#17) not reviewed yet.
 
 ## Done this session (27 Nov 2026)
