@@ -3,36 +3,39 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 12 Dec 2026 (v1.2.1 draft)._
+_Last updated: 12 Dec 2026 (v1.2.2 draft)._
 
 ## Current branch and build
 
-- **main**, commit `d4eefbc`. v1.1.1 published. **v1.2.0** draft was tested by
-  Bensal: tablet keyboard + number pad OK; Num Lock / Caps Lock still wrong on
-  the host (host always "off") — so v1.2.0 was not published.
-- **v1.2.1 DRAFT built and verified** (release run 48970522644; APK checksum OK,
-  same signing key). Waiting for Bensal's test, then he publishes (delete the
-  unpublished v1.2.0 draft afterwards). Contents:
-  - Finger double-tap = real double-click: quick second tap (500 ms, 40 px)
-    sent at the first tap's spot (`app/lib/session/touch_taps.dart`). Cause:
-    Windows needs both clicks within ~4 px; finger taps land 5–20 px apart.
-  - Host lock-key read: `AttachThreadInput` to the foreground window's thread
-    for `GetKeyState` (fallback: fresh thread); each sync logged on the host
-    ("host: lock keys synced", wanted/was/pressed). NOT verified on a real PC.
-  - Viewer syncs locks before the first key (not at connect) — tell Bensal to
-    press any key before comparing lights.
-  - Report Problem log now has a "Touch and lock keys on this device" section.
-  - Keyboard starts at the second smallest size; drag adds every move to the
-    latest position (it lost moves between frames).
-  - "Pointer" (trackpad) button moved to the start of the key bar with a label
-    (it was hidden at the far end of the scrolling bar).
-- **If Num Lock still fails in v1.2.1:** get the viewer's Report Problem log
-  and the host service log line "host: lock keys synced" to see which side is
-  wrong.
-- **Test for Bensal:** double-tap a folder with a finger (opens, no rename);
-  Pointer button visible first; keyboard starts small and drags smoothly;
-  Num Lock/Caps Lock: connect, press any key, host lights must match; toggle
-  Num Lock in the session; alt-tab away, change it, come back and press a key.
+- **main**, commit `04797c0`. v1.1.1 published. v1.2.0 and v1.2.1 drafts were
+  never published (Bensal tested v1.2.1: double-tap with the Pointer, Pointer
+  button, keyboard size all OK; Num Lock broken: numpad gave arrows and the
+  Num Lock key did nothing). Delete both old drafts once v1.2.2 is published
+  (Chrome on GitHub; ask first; drafts only).
+- **v1.2.2 DRAFT built and verified** (release run 48981979807; APK checksum
+  OK, same signing key as v1.1.1). Waiting for Bensal's test. Contents:
+  - Root cause from the host `worker.log` (C:\ProgramData\Cipher Desk\host-service\worker.log;
+    tray.log is in %LOCALAPPDATA%\Cipher Desk): viewer sent the right states;
+    Caps sync worked; Num Lock press had no effect because `toggle_lock` sent
+    scancode 0x45 with KEYEVENTF_SCANCODE|EXTENDEDKEY (E0 45 is not Num Lock).
+    Now sent by virtual key (wVk=VK_NUMLOCK, scan 0x45, EXTENDEDKEY, as in
+    Microsoft's keybd_event sample); the log line adds caps_now/num_now/scroll_now
+    read 100 ms later (diagnostic only, no retry, to avoid a double flip).
+  - Viewer forwards lock key presses again (v1.2.0 had stopped that — the
+    regression). Sync only before a normal key when the remote state is
+    unknown or differs from the model (`LockKeySync`, flips its model on each
+    forwarded press).
+  - Number pad follows THIS keyboard's Num Lock (`app/lib/session/numpad_keys.dart`):
+    on → main digits/'.', off → extended nav keys, 5 → nothing; release matches
+    press. Bensal asked for exactly this ("when numlock disabled it should not work, same as the keyboard").
+  - Report Problem while connected: top bar on Windows/Linux; end of the keys
+    bar (full-screen keys panel) on all devices. (A top-bar button on Android
+    overflowed the phone emulator test, so it is desktop-only there.)
+- **Test for Bensal (PC to PC):** install on both PCs, press Update on the
+  host's Share screen; with Num Lock ON before connecting, connect, numpad types
+  numbers; press Num Lock (light off) → numpad gives arrows, host light follows;
+  same with Caps Lock; try also with Caps Lock on before connecting. If wrong:
+  Report Problem on the viewer + host worker.log.
 
 - Left out of v1.2.x on purpose: "someone is already connected" message (the
   host serves one viewer at a time inside the vendored server accept loop, so a
