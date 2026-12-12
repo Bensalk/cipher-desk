@@ -21,6 +21,7 @@ import '../session/keyboard_layout.dart';
 import '../session/lock_keys.dart';
 import '../session/scancodes.dart';
 import '../session/soft_keyboard.dart';
+import '../session/touch_taps.dart';
 import '../src/rust/api/errors.dart';
 import '../src/rust/api/info.dart' show coreSummary;
 import '../src/rust/api/log.dart' as rust_log;
@@ -133,6 +134,23 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   /// Keeps Caps/Num/Scroll Lock the same on both computers (Windows, Linux).
   final LockKeySync _locks = LockKeySync();
+
+  /// Makes a finger double-tap a real double-click on the remote computer.
+  final DoubleTapSnap _taps = DoubleTapSnap();
+  final Stopwatch _clock = Stopwatch()..start();
+
+  /// Recent taps and lock-key syncs, added to Report Problem's log so a touch
+  /// or lock-key problem can be seen. Positions and on/off states only: never
+  /// typed text.
+  final List<String> _diagLines = [];
+
+  void _diag(String line) {
+    final t = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final ms = t.millisecond.toString().padLeft(3, '0');
+    _diagLines.add('${two(t.hour)}:${two(t.minute)}:${two(t.second)}.$ms $line');
+    if (_diagLines.length > 80) _diagLines.removeAt(0);
+  }
 
   RdpConnectionState _state = RdpConnectionState.connecting;
   String _statusLabel = 'Connecting…';
@@ -478,6 +496,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                   : RdpConnectionState.connecting);
         });
         if (u.connected) {
+          _diag('connected');
           _wasConnected = true;
           _locks.reset(); // new (or reconnected) session: sync before the first key
           _connectedAt ??= DateTime.now();
@@ -692,6 +711,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     if (hint != null) {
       if (!content.endsWith('\n')) content += '\n';
       content += 'Viewer: $hint\n';
+    }
+    if (_diagLines.isNotEmpty) {
+      if (!content.endsWith('\n')) content += '\n';
+      content += '\nTouch and lock keys on this device (newest last):\n';
+      content += '${_diagLines.join('\n')}\n';
     }
     final fileName = 'cipher-desk-log-${DateTime.now().millisecondsSinceEpoch}.txt';
 
@@ -921,9 +945,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _startOrigin = _origin(box);
     _dragging = false;
     if (d.pointerCount >= 2) _pinched = true;
+    _taps.reset();
     if (d.pointerCount == 1 && !_trackpad && !_pinched) {
       final p = _toRemote(d.localFocalPoint, box);
       if (p != null) {
+        _diag('drag started at ${p.$1},${p.$2}');
         _session.mouseButton(x: p.$1, y: p.$2, button: 0, down: true);
         _dragging = true;
       }
@@ -1044,8 +1070,23 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   }
 
   void _touchClick(Offset local, Size box, int button) {
-    final p = _trackpad ? _cursorInt : _toRemote(local, box);
+    var p = _trackpad ? _cursorInt : _toRemote(local, box);
     if (p == null) return;
+    if (button == 0) {
+      final t = _taps.place(
+        localX: local.dx,
+        localY: local.dy,
+        x: p.$1,
+        y: p.$2,
+        now: _clock.elapsed,
+      );
+      p = (t.x, t.y);
+      final since = t.sinceLast == null ? '' : ' +${t.sinceLast!.inMilliseconds} ms';
+      _diag('tap at ${t.x},${t.y}$since${t.snapped ? ' (same spot as last tap: double-click)' : ''}');
+    } else {
+      _taps.reset();
+      _diag('long press: right-click at ${p.$1},${p.$2}');
+    }
     _session.mouseButton(x: p.$1, y: p.$2, button: button, down: true);
     _session.mouseButton(x: p.$1, y: p.$2, button: button, down: false);
   }
@@ -1065,6 +1106,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       final sync = d.sync;
       if (sync != null) {
         _session.syncLockKeys(capsLock: sync.caps, numLock: sync.num, scrollLock: sync.scroll);
+        String on(bool v) => v ? 'on' : 'off';
+        _diag('lock keys sent to the remote computer: Caps ${on(sync.caps)}, '
+            'Num ${on(sync.num)}, Scroll ${on(sync.scroll)}'
+            '${isLockKey(sc.code, extended: sc.extended) ? ' (lock key pressed here)' : ' (before the first key)'}');
       }
       if (!d.forward) return KeyEventResult.handled;
     }
@@ -1519,6 +1564,19 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         child: Row(
           children: [
+            // First in the bar so it is easy to find: a mouse pointer moved
+            // like a laptop trackpad, instead of tapping where you click.
+            TextButton.icon(
+              key: const Key('button-trackpad'),
+              style: _trackpad
+                  ? TextButton.styleFrom(
+                      backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+                    )
+                  : null,
+              icon: Icon(_trackpad ? Icons.mouse : Icons.mouse_outlined),
+              label: Text(_trackpad ? 'Pointer on' : 'Pointer'),
+              onPressed: () => setState(() => _trackpad = !_trackpad),
+            ),
             for (final (label, code) in const [('Ctrl', 0x1D), ('Alt', 0x38), ('Shift', 0x2A)])
               _ModifierButton(
                 label,
@@ -1536,14 +1594,6 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             _KeyButton('→', () => _pressKey(0x4D, extended: true)),
             for (var i = 1; i <= 12; i++)
               _KeyButton('F$i', () => _pressKey(i <= 10 ? 0x3A + i : 0x56 + (i - 10))),
-            IconButton(
-              key: const Key('button-trackpad'),
-              tooltip: _trackpad ? 'Touch: tap where you want to click' : 'Touch: trackpad mode',
-              isSelected: _trackpad,
-              icon: const Icon(Icons.touch_app_outlined),
-              selectedIcon: const Icon(Icons.mouse_outlined),
-              onPressed: () => setState(() => _trackpad = !_trackpad),
-            ),
             if (_zoom > 1)
               IconButton(
                 tooltip: 'Show the whole screen',
