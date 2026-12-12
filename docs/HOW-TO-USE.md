@@ -96,7 +96,7 @@ computer itself.
 - **Keyboard (Android):** tap the keyboard icon next to *Full screen* to open Cipher Desk's
   own Windows-style keyboard. It floats over the picture (so the picture never gets
   smaller): drag it by the dots on its top strip, and change its size with the size
-  button (four sizes). The number-pad button adds a number pad beside it (digits,
+  button (four sizes; it starts at the second smallest). The number-pad button adds a number pad beside it (digits,
   + − * /, =, Tab, Enter and arrows); tap it again to hide it. The number pad always
   types numbers, whatever Num Lock is set to. It has every PC key: Esc, F1–F12, Tab, Caps, Ctrl, Win, Alt, arrows, Del, and
   Ins/Home/End/PgUp/PgDn and Ctrl+Alt+Del on the top strip. Ctrl, Alt, Shift and Win
@@ -105,10 +105,12 @@ computer itself.
   the globe button switches to your phone's own keyboard. Tap the keyboard icon again
   to close any keyboard. In full screen, the icon is in the controls button.
 - **Caps Lock, Num Lock and Scroll Lock** (Windows and Linux): the remote computer
-  follows the lights on your keyboard, so the two never get out of step.
-- **Touch screens:** tap to click, long-press to right-click, drag to drag, and move
-  **two fingers up or down to scroll**. Turn on **trackpad mode** (hand icon) to move a
-  pointer like on a laptop trackpad. Pinch to zoom up to 4×; the zoom button shows the
+  follows the lights on your keyboard from the first key you press, so the two never
+  get out of step.
+- **Touch screens:** tap to click, **double-tap to double-click** (open a file or folder),
+  long-press to right-click, drag to drag, and move **two fingers up or down to scroll**.
+  Tap **Pointer** (first button in the bar at the bottom) to move a mouse pointer like on
+  a laptop trackpad; tap it again to tap where you click. Pinch to zoom up to 4×; the zoom button shows the
   whole screen again.
 - **Phones and tablets** get a landscape desktop (up to 1920×1080); turn the device
   sideways for the biggest view.

@@ -2,6 +2,18 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.1 (12 Dec 2026)
+
+### Fix
+- **Double-tap now opens files and folders** on touch screens. Two finger taps never land on exactly the same spot, and Windows only counts a double-click when both clicks are within a few pixels, so it saw two single clicks (and sometimes started renaming the file). A quick second tap near the first now goes to exactly the same spot.
+- **Caps Lock and Num Lock follow your keyboard again** when connected to Cipher Desk's Share screen on Windows. The shared computer read its own lock state wrongly, so it could stay opposite to your keyboard.
+- **Moving the built-in keyboard keeps up with your finger** instead of lagging behind.
+
+### Changed
+- **The built-in keyboard starts at the second smallest size.**
+- **The Pointer button** (trackpad mode on touch screens) is now the first button in the bar at the bottom, with a label, so it is easy to find.
+- **Report Problem's log lists recent taps and lock-key changes** on this device (screen positions and on/off only, never typed text), to help find touch and keyboard problems.
+
 ## v1.2.0 (12 Dec 2026)
 
 ### New
