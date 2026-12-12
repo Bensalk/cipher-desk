@@ -20,6 +20,7 @@ import '../platform/session_service.dart';
 import '../session/scancodes.dart';
 import '../session/soft_keyboard.dart';
 import '../src/rust/api/errors.dart';
+import '../src/rust/api/info.dart' show coreSummary;
 import '../src/rust/api/log.dart' as rust_log;
 import '../src/rust/api/pins.dart';
 import '../src/rust/api/session.dart';
@@ -669,10 +670,17 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// Android: share sheet.  Windows/Linux: file-save dialog → Desktop.
   Future<void> _reportProblem() async {
     if (!mounted) return;
-    // TODO(next-bump): update this when pubspec version changes.
-    // Adding package_info_plus would let us read it at runtime.
-    const version = '1.0.2';
-    final content = rust_log.sessionLogExport(appVersion: version);
+    // The app's own version, from the build summary ("Cipher Desk 1.1.0 …"),
+    // so it never goes out of date.
+    final version = RegExp(r'\d+\.\d+\.\d+').firstMatch(coreSummary())?.group(0) ?? 'unknown';
+    var content = rust_log.sessionLogExport(appVersion: version);
+    // Why the last attempt was blocked, as the viewer showed it (only what the
+    // viewer already knows; nothing extra from the host).
+    final hint = _lockoutHint;
+    if (hint != null) {
+      if (!content.endsWith('\n')) content += '\n';
+      content += 'Viewer: $hint\n';
+    }
     final fileName = 'cipher-desk-log-${DateTime.now().millisecondsSinceEpoch}.txt';
 
     if (_isAndroid) {
