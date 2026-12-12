@@ -3,11 +3,6 @@
 # exceptions apply here too.
 
 [[IgnoredVulns]]
-id = "RUSTSEC-2023-0071"
-reason = "rsa Marvin timing attack (private-key operations). Same review as the app: no RSA private-key operations (see deny.toml and docs/SECURITY_REVIEW.md)."
-
-
-[[IgnoredVulns]]
 id = "RUSTSEC-2023-0089"
 ignoreUntil = 2027-01-31
 reason = "atomic-polyfill is unmaintained (no vulnerability). Pulled in by sspi -> winscard (smart-card emulation, never used by this app); sspi 0.23.1 is the latest release. Re-review 2027-01-31."

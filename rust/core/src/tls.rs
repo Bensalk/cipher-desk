@@ -112,6 +112,9 @@ impl ServerCertVerifier for PinnedCertVerifier {
 /// The crypto provider used for RDP TLS (explicit, so it never depends on
 /// which provider another library installed as the process default).
 pub fn provider() -> Arc<CryptoProvider> {
+    // The same ring provider (and the same algorithms) as before; rustls 0.23.48
+    // marked it deprecated only to point towards post-quantum key exchange.
+    #[allow(deprecated)]
     Arc::new(rustls::crypto::ring::default_provider())
 }
 

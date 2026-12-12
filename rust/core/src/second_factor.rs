@@ -159,6 +159,9 @@ fn read_file_id(path: &Path) -> std::io::Result<Option<DeviceId>> {
 
 fn random_id() -> std::io::Result<DeviceId> {
     let mut id = [0u8; DEVICE_ID_LEN];
+    // The same ring provider (and the same algorithms) as before; rustls 0.23.48
+    // marked it deprecated only to point towards post-quantum key exchange.
+    #[allow(deprecated)]
     rustls::crypto::ring::default_provider()
         .secure_random
         .fill(&mut id)

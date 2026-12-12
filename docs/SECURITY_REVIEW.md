@@ -91,7 +91,7 @@ the SA-5 independent review** before it ships in a release.
 | clippy with `-D warnings` (project lints: no `unwrap`/`expect`/print/`dbg`) | ✅ clean |
 | clippy `pedantic` (review only) | Only style notes in our code; all 24 integer-cast warnings are in generated FFI glue (list lengths), not reachable with real data |
 | `unsafe` code | None in our crates (`forbid`); only the generated FFI module, explicitly allowed |
-| cargo-deny (advisories, bans, licences, sources) | ✅ clean (RUSTSEC-2023-0071 `rsa` ignored with a reason: the app performs no RSA private-key operations; re-checked for sspi 0.23.0, the comment in `deny.toml` was out of date) |
+| cargo-deny (advisories, bans, licences, sources) | ✅ clean, no ignored advisories. RUSTSEC-2023-0071 (`rsa` timing attack) is fixed since v1.1.1: the sign-in libraries were moved to sspi 0.24 / picky 7.0.0-rc.31, which use the fixed rsa 0.10.0 (see `rust/third_party/ironrdp-connector`) |
 | OSV-Scanner | CI only (could not be installed here) |
 | CodeQL (Rust, Actions) | CI only |
 | Licences | Rust: allow-list enforced by cargo-deny. Dart packages used: flutter_rust_bridge (MIT), path_provider, local_auth, file_selector (BSD-3-Clause); full list shown in the app's licence page. Android: androidx.biometric (Apache-2.0). Test/dev tools (not shipped): tree-sitter checker (MIT, Unlicense), libFuzzer (Apache-2.0 with LLVM exception) |

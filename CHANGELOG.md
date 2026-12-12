@@ -7,6 +7,9 @@ Download any version from the [Releases page](https://github.com/Bensalk/cipher-
 ### New
 - **Built-in Windows-style keyboard on Android.** The keyboard icon next to *Full screen* now opens Cipher Desk's own floating keyboard with every PC key (Esc, F1–F12, Ctrl, Win, Alt, arrows, Del, Home, End, PgUp, PgDn, Ctrl+Alt+Del). It floats over the picture instead of shrinking it; drag it anywhere and change its size. Ctrl, Alt, Shift and Win stay held until the next key, like the Windows on-screen keyboard. Some phones show a "secure keyboard" for Cipher Desk because the app blocks screenshots; this keyboard avoids that. The phone's own keyboard is still one tap away for other languages, voice or emoji.
 
+### Security
+- **The sign-in libraries are updated** so the app no longer includes a version of an encryption helper with a known timing weakness (RUSTSEC-2023-0071). Cipher Desk never used the affected part, so it was not exploitable, but it is now removed rather than just noted. Password sign-in, wrong-password blocking, two-step verification and "Ask to connect" are unchanged.
+
 ## v1.1.0 (12 Dec 2026)
 
 ### New

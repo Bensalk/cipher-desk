@@ -2,77 +2,10 @@
 # This program never ships; it runs only in CI, talking to our own client.
 
 [[IgnoredVulns]]
-id = "RUSTSEC-2023-0071"
-reason = "rsa Marvin timing attack (private-key operations). Test-only host; same review as the app (docs/SECURITY_REVIEW.md)."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0398"
-reason = "zstd-safe 7.x pinned by ironrdp-server 0.13 (fix needs 8.2). Test-only host, never shipped; decompresses only data from our own client in CI. The app does not depend on zstd. Remove when ironrdp-server allows zstd-safe >= 8.2."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0403"
-reason = "Same as RUSTSEC-2026-0398 (zstd-safe 7.x via ironrdp-server 0.13); test-only host, never shipped."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0395"
-ignoreUntil = 2027-01-31
-reason = "Same as RUSTSEC-2026-0398 (zstd-safe 7.x via ironrdp-server 0.13, fixed in 8.2); test-only host, never shipped. Re-review 2027-01-31."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0396"
-ignoreUntil = 2027-01-31
-reason = "Same as RUSTSEC-2026-0398 (zstd-safe 7.x via ironrdp-server 0.13, fixed in 8.2); test-only host, never shipped. Re-review 2027-01-31."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0397"
-ignoreUntil = 2027-01-31
-reason = "Same as RUSTSEC-2026-0398 (zstd-safe 7.x via ironrdp-server 0.13, fixed in 8.2); test-only host, never shipped. Re-review 2027-01-31."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0399"
-ignoreUntil = 2027-01-31
-reason = "Same as RUSTSEC-2026-0398 (zstd-safe 7.x via ironrdp-server 0.13, fixed in 8.2); test-only host, never shipped. Re-review 2027-01-31."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0400"
-ignoreUntil = 2027-01-31
-reason = "Same as RUSTSEC-2026-0398 (zstd-safe 7.x via ironrdp-server 0.13, fixed in 8.2); test-only host, never shipped. Re-review 2027-01-31."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0401"
-ignoreUntil = 2027-01-31
-reason = "Same as RUSTSEC-2026-0398 (zstd-safe 7.x via ironrdp-server 0.13, fixed in 8.2); test-only host, never shipped. Re-review 2027-01-31."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0402"
-ignoreUntil = 2027-01-31
-reason = "Same as RUSTSEC-2026-0398 (zstd-safe 7.x via ironrdp-server 0.13, fixed in 8.2); test-only host, never shipped. Re-review 2027-01-31."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2025-0134"
-ignoreUntil = 2027-01-31
-reason = "rustls-pemfile is unmaintained (no vulnerability); pulled in by ironrdp-server 0.13. Test-only host, never shipped."
-
-[[IgnoredVulns]]
 id = "RUSTSEC-2023-0089"
 ignoreUntil = 2027-01-31
 reason = "atomic-polyfill is unmaintained (no vulnerability); via sspi -> winscard. Test-only host; same review as the app (osv-scanner.toml at the root)."
 
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0404"
-ignoreUntil = 2027-01-31
-reason = "Same as RUSTSEC-2026-0398 (zstd-safe 7.x via ironrdp-server 0.13); test-only host, never shipped."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0405"
-ignoreUntil = 2027-01-31
-reason = "Same as RUSTSEC-2026-0398 (zstd-safe 7.x via ironrdp-server 0.13); test-only host, never shipped."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0406"
-ignoreUntil = 2027-01-31
-reason = "Same as RUSTSEC-2026-0398 (zstd-safe 7.x via ironrdp-server 0.13); test-only host, never shipped."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0441"
@@ -123,8 +56,3 @@ reason = "Same as RUSTSEC-2023-0089 path (sspi -> winscard -> iso7816 -> heaples
 id = "RUSTSEC-2026-0582"
 ignoreUntil = 2027-01-31
 reason = "Same as RUSTSEC-2023-0089 path (sspi -> winscard -> iso7816 -> heapless 0.7.17); test-only host, never shipped. Same review as the app (osv-scanner.toml at the root)."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0620"
-ignoreUntil = 2027-03-31
-reason = "curve25519-dalek 5.0.0-rc.1 is pinned exactly by picky 7.0.0-rc.25 (via ironrdp 0.17), so it cannot be updated here without moving the test host to a newer ironrdp. Test-only host, never shipped; the app itself uses the fixed 5.1.0."

@@ -1,5 +1,6 @@
 //! Test-only RDP host with NLA and a scriptable clipboard, for the live
-//! clipboard tests (Stage 6). Based on the `ironrdp` 0.17 server example
+//! clipboard tests (Stage 6). Based on the `ironrdp` 0.17 server example, now built on the app's own IronRDP
+//! server parts
 //! (MIT OR Apache-2.0, Devolutions). Not part of the app; never shipped.
 //!
 //! Configuration comes from environment variables, so no secret ever appears
@@ -18,19 +19,22 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Context as _;
-use ironrdp::cliprdr::backend::{ClipboardMessage, CliprdrBackend, CliprdrBackendFactory};
-use ironrdp::cliprdr::pdu::{
+use ironrdp_cliprdr::backend::{ClipboardMessage, CliprdrBackend, CliprdrBackendFactory};
+use ironrdp_cliprdr::pdu::{
     ClipboardFormat, ClipboardFormatId, ClipboardGeneralCapabilityFlags, FileContentsRequest,
-    FileContentsResponse, FormatDataRequest, FormatDataResponse, LockDataId, OwnedFormatDataResponse,
+    FileContentsResponse, FormatDataRequest, FormatDataResponse, LockDataId,
+    OwnedFormatDataResponse,
 };
-use ironrdp::connector::DesktopSize;
-use ironrdp::server::tokio::sync::mpsc::UnboundedSender;
-use ironrdp::server::tokio::time::{sleep, Duration};
-use ironrdp::server::{
+use ironrdp_connector::DesktopSize;
+use ironrdp_server::tokio::sync::mpsc::UnboundedSender;
+use ironrdp_server::tokio::time::{sleep, Duration};
+use ironrdp_server::{
     BitmapUpdate, CliprdrServerFactory, Credentials, DisplayUpdate, KeyboardEvent, MouseEvent,
     PixelFormat, RdpServer, RdpServerDisplay, RdpServerDisplayUpdates, RdpServerInputHandler,
-    ServerEvent, ServerEventSender, TlsIdentityCtx,
+    ServerEvent, ServerEventSender,
 };
+
+mod tls;
 
 const WIDTH: u16 = 1024;
 const HEIGHT: u16 = 768;
@@ -44,12 +48,12 @@ async fn main() -> anyhow::Result<()> {
     let bind: SocketAddr = std::env::var("RDPV_HOST_BIND")
         .unwrap_or_else(|_| "127.0.0.1:3391".into())
         .parse()?;
-    let identity = TlsIdentityCtx::init_from_paths(
+    let identity = tls::Identity::from_pem_files(
         &PathBuf::from(env("RDPV_HOST_CERT")?),
         &PathBuf::from(env("RDPV_HOST_KEY")?),
     )
     .context("TLS identity")?;
-    let acceptor = identity.make_acceptor().context("TLS acceptor")?;
+    let acceptor = identity.acceptor().context("TLS acceptor")?;
 
     let clip = Arc::new(ClipShared {
         host_text: std::env::var("RDPV_HOST_CLIP_TEXT").unwrap_or_default(),
@@ -148,14 +152,20 @@ impl CliprdrBackend for ClipBackend {
     fn on_process_negotiated_capabilities(&mut self, _: ClipboardGeneralCapabilityFlags) {}
 
     fn on_remote_copy(&mut self, formats: &[ClipboardFormat]) {
-        if formats.iter().any(|f| f.id() == ClipboardFormatId::CF_UNICODETEXT) {
-            self.0
-                .send(ClipboardMessage::SendInitiatePaste(ClipboardFormatId::CF_UNICODETEXT));
+        if formats
+            .iter()
+            .any(|f| f.id() == ClipboardFormatId::CF_UNICODETEXT)
+        {
+            self.0.send(ClipboardMessage::SendInitiatePaste(
+                ClipboardFormatId::CF_UNICODETEXT,
+            ));
         }
     }
 
     fn on_format_data_request(&mut self, request: FormatDataRequest) {
-        let response = if request.format == ClipboardFormatId::CF_UNICODETEXT && !self.0.host_text.is_empty() {
+        let response = if request.format == ClipboardFormatId::CF_UNICODETEXT
+            && !self.0.host_text.is_empty()
+        {
             OwnedFormatDataResponse::new_unicode_string(&self.0.host_text)
         } else {
             OwnedFormatDataResponse::new_error()
@@ -171,7 +181,11 @@ impl CliprdrBackend for ClipBackend {
             return;
         };
         if let Some(path) = &self.0.out {
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+            {
                 let _ = writeln!(f, "{text}");
             }
         }
@@ -204,7 +218,10 @@ impl RdpServerDisplayUpdates for Updates {
             sleep(Duration::from_millis(500)).await;
         }
         self.sent = true;
-        let (w, h) = (NonZeroU16::new(WIDTH).context("w")?, NonZeroU16::new(HEIGHT).context("h")?);
+        let (w, h) = (
+            NonZeroU16::new(WIDTH).context("w")?,
+            NonZeroU16::new(HEIGHT).context("h")?,
+        );
         let stride = NonZeroUsize::new(usize::from(WIDTH) * 4).context("stride")?;
         let data = vec![0x80u8; usize::from(WIDTH) * usize::from(HEIGHT) * 4];
         Ok(Some(DisplayUpdate::Bitmap(BitmapUpdate {

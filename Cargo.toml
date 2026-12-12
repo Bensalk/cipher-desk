@@ -21,7 +21,7 @@ ironrdp-blocking = "0.12"
 ironrdp-input = "0.9"
 ironrdp-cliprdr = "0.9"
 ironrdp-svc = "0.10"
-sspi = { version = "0.23", features = ["network_client"] }
+sspi = { version = "0.24", features = ["network_client"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 x509-cert = { version = "0.3", default-features = false, features = ["std"] }
 sha2 = "0.11"
@@ -49,3 +49,7 @@ print_stderr = "deny"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[patch.crates-io]
+ironrdp-connector = { path = "rust/third_party/ironrdp-connector" }
+ironrdp-acceptor = { path = "rust/third_party/ironrdp-acceptor" }

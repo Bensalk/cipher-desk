@@ -33,6 +33,9 @@ impl Identity {
 
     /// TLS acceptor with an explicit crypto provider and no key log.
     pub fn acceptor(&self) -> anyhow::Result<TlsAcceptor> {
+        // The same ring provider (and the same algorithms) as before; rustls 0.23.48
+        // marked it deprecated only to point towards post-quantum key exchange.
+        #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
