@@ -125,3 +125,42 @@ const navigationKeys = <KeyDef>[
 
 /// Width of every row, in key units.
 const keyboardUnits = 15.0;
+
+/// The number pad, shown beside the keyboard when asked for. Same number of
+/// rows as the keyboard; every row is [numpadUnits] wide.
+///
+/// The digits and the point send the main-row keys, so they always type
+/// numbers whatever Num Lock is set to on the remote computer. The operators
+/// and Enter are the real number-pad keys, which never depend on Num Lock.
+const numpadRows = <List<KeyDef>>[
+  [
+    KeyDef('/', 0x35, extended: true), KeyDef('*', 0x37), KeyDef('-', 0x4A),
+    KeyDef('⌫', 0x0E),
+  ],
+  [
+    KeyDef('7', 0x08, shifted: '&'), KeyDef('8', 0x09, shifted: '*'),
+    KeyDef('9', 0x0A, shifted: '('), KeyDef('+', 0x4E),
+  ],
+  [
+    KeyDef('4', 0x05, shifted: r'$'), KeyDef('5', 0x06, shifted: '%'),
+    KeyDef('6', 0x07, shifted: '^'), KeyDef('=', 0x0D, shifted: '+'),
+  ],
+  [
+    KeyDef('1', 0x02, shifted: '!'), KeyDef('2', 0x03, shifted: '@'),
+    KeyDef('3', 0x04, shifted: '#'), KeyDef('Tab', 0x0F),
+  ],
+  [
+    KeyDef('0', 0x0B, shifted: ')', width: 2), KeyDef('.', 0x34, shifted: '>'),
+    KeyDef('Enter', 0x1C, extended: true),
+  ],
+  [
+    KeyDef('←', 0x4B, extended: true), KeyDef('↑', 0x48, extended: true),
+    KeyDef('↓', 0x50, extended: true), KeyDef('→', 0x4D, extended: true),
+  ],
+];
+
+/// Width of every number-pad row, in key units.
+const numpadUnits = 4.0;
+
+/// Space between the keyboard and the number pad, in key units.
+const numpadGap = 0.25;

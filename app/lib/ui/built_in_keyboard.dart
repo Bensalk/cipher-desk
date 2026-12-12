@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -47,17 +48,28 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
   static const _headerHeight = 34.0;
   static const _pad = 4.0;
 
-  /// Share of the available width the keyboard uses: small, medium, large.
-  static const _sizes = [0.55, 0.75, 1.0];
-  int _size = 2;
+  /// Share of the available width the keyboard uses: extra small, small,
+  /// medium, large.
+  static const _sizes = [0.4, 0.55, 0.75, 1.0];
+  int _size = 3;
+  bool _numpad = false;
   Offset? _pos;
 
-  double get _width {
-    final avail = (widget.bounds.width - 8).clamp(200.0, double.infinity);
-    return (avail * _sizes[_size]).clamp(200.0, 1100.0);
-  }
+  double get _avail => (widget.bounds.width - 8).clamp(200.0, double.infinity);
 
-  double get _unit => (_width - 2 * _pad) / keyboardUnits;
+  /// Width of the letter keys' part at the chosen size.
+  double get _mainWidth => (_avail * _sizes[_size]).clamp(200.0, 1100.0);
+
+  double get _units => keyboardUnits + (_numpad ? numpadGap + numpadUnits : 0);
+
+  // The number pad makes the keyboard wider, never the keys bigger; on a
+  // narrow screen the keys get smaller so everything still fits.
+  double get _unit => math.min(
+        (_mainWidth - 2 * _pad) / keyboardUnits,
+        (_avail - 2 * _pad) / _units,
+      );
+
+  double get _width => _unit * _units + 2 * _pad;
 
   // Keys are a little shorter than wide, and never too tall on a big screen.
   double get _keyHeight => (_unit * 0.85).clamp(22.0, 56.0);
@@ -96,33 +108,56 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
             mainAxisSize: MainAxisSize.min,
             children: [
               _header(pos),
-              for (final row in keyboardRows)
-                SizedBox(
-                  height: _keyHeight,
-                  child: Row(
-                    children: [
-                      for (final k in row)
-                        SizedBox(
-                          width: k.width * _unit,
-                          child: _Key(
-                            def: k,
-                            label: k.labelFor(shift: shift),
-                            held: k.kind == KeyKind.modifier && widget.held.contains(k.scancode),
-                            fontSize: (_keyHeight * 0.36).clamp(10.0, 18.0),
-                            onDown: widget.onKeyDown,
-                            onUp: widget.onKeyUp,
-                            onModifier: widget.onModifier,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _keys(keyboardRows, keyboardUnits, 'key', shift),
+                  if (_numpad) ...[
+                    SizedBox(width: numpadGap * _unit),
+                    KeyedSubtree(
+                      key: const Key('keyboard-numpad'),
+                      child: _keys(numpadRows, numpadUnits, 'numpad', shift),
+                    ),
+                  ],
+                ],
+              ),
             ],
           ),
         ),
       ),
     );
   }
+
+  Widget _keys(List<List<KeyDef>> rows, double units, String prefix, bool shift) => SizedBox(
+        width: units * _unit,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final row in rows)
+              SizedBox(
+                height: _keyHeight,
+                child: Row(
+                  children: [
+                    for (final k in row)
+                      SizedBox(
+                        width: k.width * _unit,
+                        child: _Key(
+                          def: k,
+                          keyPrefix: prefix,
+                          label: k.labelFor(shift: shift),
+                          held: k.kind == KeyKind.modifier && widget.held.contains(k.scancode),
+                          fontSize: (_keyHeight * 0.36).clamp(10.0, 18.0),
+                          onDown: widget.onKeyDown,
+                          onUp: widget.onKeyUp,
+                          onModifier: widget.onModifier,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      );
 
   Widget _header(Offset pos) {
     final small = (_keyHeight * 0.32).clamp(10.0, 14.0);
@@ -183,6 +218,17 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
             icon(Icons.language, 'Use the phone keyboard (other languages, voice)',
                 widget.onDeviceKeyboard!,
                 key: const Key('button-device-keyboard')),
+          IconButton(
+            key: const Key('button-numpad'),
+            tooltip: _numpad ? 'Hide number pad' : 'Show number pad',
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            iconSize: 18,
+            isSelected: _numpad,
+            icon: const Icon(Icons.dialpad),
+            onPressed: () => setState(() => _numpad = !_numpad),
+          ),
           icon(Icons.photo_size_select_large, 'Keyboard size', () {
             setState(() => _size = (_size + 1) % _sizes.length);
           }, key: const Key('button-keyboard-size')),
@@ -198,6 +244,7 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
 class _Key extends StatefulWidget {
   const _Key({
     required this.def,
+    this.keyPrefix = 'key',
     required this.label,
     required this.held,
     required this.fontSize,
@@ -207,6 +254,10 @@ class _Key extends StatefulWidget {
   });
 
   final KeyDef def;
+
+  /// Start of the widget key used to find it in tests: 'key' for the
+  /// keyboard, 'numpad' for the number pad.
+  final String keyPrefix;
   final String label;
   final bool held;
   final double fontSize;
@@ -271,7 +322,7 @@ class _KeyState extends State<_Key> {
         onPointerUp: (_) => _up(),
         onPointerCancel: (_) => _up(),
         child: DecoratedBox(
-          key: Key('key-${widget.def.label}-${widget.def.scancode}'),
+          key: Key('${widget.keyPrefix}-${widget.def.label}-${widget.def.scancode}'),
           decoration: BoxDecoration(
             color: active ? scheme.primary : scheme.surface,
             borderRadius: BorderRadius.circular(6),

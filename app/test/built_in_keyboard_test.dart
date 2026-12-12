@@ -46,6 +46,34 @@ void main() {
       }
     });
 
+    test('every number-pad row is exactly 4 key units wide, same rows as the keyboard', () {
+      expect(numpadRows.length, keyboardRows.length);
+      for (final row in numpadRows) {
+        final w = row.fold<double>(0, (sum, k) => sum + k.width);
+        expect(w, numpadUnits, reason: row.map((k) => k.label).join(' '));
+      }
+    });
+
+    test('number-pad digits type numbers whatever Num Lock is set to', () {
+      final byLabel = {for (final k in numpadRows.expand((r) => r)) k.label: k};
+      // Main-row digit and point keys, not the Num Lock-dependent pad keys.
+      for (var d = 1; d <= 9; d++) {
+        expect(byLabel['$d']!.scancode, 0x01 + d, reason: '$d');
+        expect(byLabel['$d']!.extended, isFalse);
+      }
+      expect(byLabel['0']!.scancode, 0x0B);
+      expect(byLabel['.']!.scancode, 0x34);
+      // Operators and Enter are pad keys (they never depend on Num Lock).
+      expect(byLabel['+']!.scancode, 0x4E);
+      expect(byLabel['-']!.scancode, 0x4A);
+      expect(byLabel['*']!.scancode, 0x37);
+      expect(byLabel['*']!.extended, isFalse); // extended 0x37 is Print Screen
+      expect(byLabel['/']!.scancode, 0x35);
+      expect(byLabel['/']!.extended, isTrue);
+      expect(byLabel['Enter']!.extended, isTrue);
+      expect(numpadRows.expand((r) => r).any((k) => k.kind == KeyKind.modifier), isFalse);
+    });
+
     test('Shift shows the shifted character', () {
       final one = keyboardRows[1][1];
       expect(one.labelFor(shift: false), '1');
@@ -134,14 +162,59 @@ void main() {
       expect(closed, isTrue);
     });
 
-    testWidgets('size button changes the keyboard width', (t) async {
+    testWidgets('size button cycles through four sizes, smallest first after large', (t) async {
       await t.binding.setSurfaceSize(const Size(800, 600));
       await t.pumpWidget(host());
-      final w1 = t.getSize(find.byKey(const Key('built-in-keyboard'))).width;
-      await t.tap(find.byKey(const Key('button-keyboard-size')));
+      double width() => t.getSize(find.byKey(const Key('built-in-keyboard'))).width;
+      final widths = [width()];
+      for (var i = 0; i < 4; i++) {
+        await t.tap(find.byKey(const Key('button-keyboard-size')));
+        await t.pump();
+        widths.add(width());
+      }
+      // large → extra small → small → medium → large again
+      expect(widths[1], lessThan(widths[2]));
+      expect(widths[2], lessThan(widths[3]));
+      expect(widths[3], lessThan(widths[0]));
+      expect(widths[4], widths[0]);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('number pad shows and hides, and its keys type', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 600));
+      await t.pumpWidget(host());
+      expect(find.byKey(const Key('keyboard-numpad')), findsNothing);
+      await t.tap(find.byKey(const Key('button-numpad')));
       await t.pump();
-      final w2 = t.getSize(find.byKey(const Key('built-in-keyboard'))).width;
-      expect(w2, isNot(w1));
+      expect(find.byKey(const Key('keyboard-numpad')), findsOneWidget);
+      // Still fits on the screen at the largest size.
+      final box = t.getRect(find.byKey(const Key('built-in-keyboard')));
+      expect(box.left, greaterThanOrEqualTo(0));
+      expect(box.right, lessThanOrEqualTo(800));
+      expect(t.takeException(), isNull);
+
+      await t.tap(find.byKey(const Key('numpad-7-8')));
+      await t.tap(find.byKey(const Key('numpad-+-78')));
+      await t.pump();
+      expect(events, ['down 7', 'up 7', 'down +', 'up +']);
+
+      await t.tap(find.byKey(const Key('button-numpad')));
+      await t.pump();
+      expect(find.byKey(const Key('keyboard-numpad')), findsNothing);
+    });
+
+    testWidgets('number pad makes a small keyboard wider, never off screen', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 600));
+      await t.pumpWidget(host());
+      await t.tap(find.byKey(const Key('button-keyboard-size'))); // extra small
+      await t.pump();
+      final w1 = t.getSize(find.byKey(const Key('built-in-keyboard'))).width;
+      await t.tap(find.byKey(const Key('button-numpad')));
+      await t.pump();
+      final box = t.getRect(find.byKey(const Key('built-in-keyboard')));
+      expect(box.width, greaterThan(w1));
+      expect(box.right, lessThanOrEqualTo(800));
+      expect(t.takeException(), isNull);
     });
   });
 }
