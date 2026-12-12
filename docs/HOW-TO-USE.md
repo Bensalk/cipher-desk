@@ -110,7 +110,8 @@ computer itself.
 - **Number pad** (Windows and Linux): follows the Num Lock light on **your** keyboard,
   like a normal keyboard. Light on: it types numbers. Light off: it works as arrows,
   Home, End, Page Up and Page Down.
-- **Report Problem** (the bug button at the top, while connected): saves a log of
+- **Report Problem** (the bug button, while connected: at the top on Windows and
+  Linux, and at the end of the keys bar in full screen everywhere): saves a log of
   this session to send to the developer. Never contains passwords or typed text.
 - **Touch screens:** tap to click, **double-tap to double-click** (open a file or folder),
   long-press to right-click, drag to drag, and move **two fingers up or down to scroll**.

@@ -1631,6 +1631,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                 icon: const Icon(Icons.upload_file_outlined),
                 onPressed: _sendFiles,
               ),
+            IconButton(
+              key: const Key('button-report-problem-keys'),
+              tooltip: 'Report Problem (save the log)',
+              icon: const Icon(Icons.bug_report_outlined),
+              onPressed: _reportProblem,
+            ),
           ],
         ),
       ),
@@ -1677,12 +1683,14 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             if (widget.profile.method != ConnectionMethod.vnc && widget.onQualityChanged != null)
               _qualityMenu(),
             if (_isAndroid) _softKeyboardButton(),
-            IconButton(
-              key: const Key('button-report-problem-live'),
-              tooltip: 'Report Problem (save the log)',
-              icon: const Icon(Icons.bug_report_outlined),
-              onPressed: _reportProblem,
-            ),
+            // Phones have no room in the top bar; there it is in the keys panel.
+            if (!_isAndroid)
+              IconButton(
+                key: const Key('button-report-problem-live'),
+                tooltip: 'Report Problem (save the log)',
+                icon: const Icon(Icons.bug_report_outlined),
+                onPressed: _reportProblem,
+              ),
             IconButton(
               key: const Key('button-fullscreen'),
               tooltip: 'Full screen',

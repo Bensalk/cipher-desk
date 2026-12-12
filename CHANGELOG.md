@@ -10,7 +10,7 @@ Download any version from the [Releases page](https://github.com/Bensalk/cipher-
 - **Num Lock follows your keyboard** when connected to Cipher Desk's Share screen on Windows. The shared computer pressed Num Lock in a way Windows ignored, so its Num Lock never changed.
 
 ### New
-- **Report Problem while connected**: a bug button at the top saves the session log at any time, not only after a connection fails.
+- **Report Problem while connected**: a bug button saves the session log at any time, not only after a connection fails. It is at the top on Windows and Linux, and at the end of the keys bar in full screen on every device.
 
 ## v1.2.1 (12 Dec 2026)
 
