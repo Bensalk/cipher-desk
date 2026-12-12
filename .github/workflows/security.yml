@@ -73,6 +73,8 @@ jobs:
           persist-credentials: false
       - name: Diff our copy against the real crates.io release
         run: bash scripts/check-vendored-ironrdp.sh
+      - name: Reminder - have the temporary IronRDP copies been released upstream?
+        run: bash scripts/check-ironrdp-copies.sh
 
   osv:
     name: Known vulnerabilities (OSV-Scanner, all ecosystems)
