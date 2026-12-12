@@ -19,10 +19,12 @@ _Last updated: 12 Dec 2026 (v1.2.3 published; Dependabot review done)._
   Android build tools; do it in a planned release with a tablet test.
 - **Dependabot group (12 Dec, `fa4deba`):** `dependabot.yml` now groups
   `github/codeql-action/*`, so `init` and `analyze` always update together (a
-  single-step bump breaks CodeQL). Both are on v4.39.6. New Dependabot PRs seen
-  after that and NOT reviewed yet: anyhow 1.0.105, sha2 0.11.3, cargo-deny-action
-  2.1.5. Check each one's own CI and that its pin matches the real tag
-  (`git ls-remote`) before merging; apply on today's main like #15.
+  single-step bump breaks CodeQL). Both are on v4.39.6. Next three Dependabot PRs (anyhow 1.0.105, sha2 0.11.3,
+  cargo-deny-action 2.1.5) were applied on main as `1d27c53` after a full green CI,
+  Security and CodeQL run (Dependabot closes #18 to #20 itself). Method for any
+  Dependabot PR: check its own CI, confirm the pin against the real tag with
+  `git ls-remote`, apply on today's main on a branch, run CI/Security/CodeQL, then
+  fast-forward main.
 - **v1.2.3 (published)** (release run 48991549320; APK checksum
   OK, same signing key). Tested OK by Bensal. Cause found from his
   v1.2.2 viewer log: every sync said "Caps off, Num off" while his lights were
