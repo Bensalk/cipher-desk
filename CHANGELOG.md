@@ -2,7 +2,7 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
-## v1.2.0 (unreleased)
+## v1.2.0 (12 Dec 2026)
 
 ### New
 - **Number pad on the built-in keyboard (Android).** A new button next to the size button shows a number pad beside the keyboard: digits, + − * /, =, Tab, Enter and arrows, handy for spreadsheets. Tap it again to hide it. The number pad always types numbers, whatever Num Lock is set to on the remote computer.
@@ -10,6 +10,9 @@ Download any version from the [Releases page](https://github.com/Bensalk/cipher-
 
 ### Fix
 - **Num Lock and Caps Lock stay in step** (Windows and Linux). If the two computers started with a different Num Lock or Caps Lock, every press flipped both and they stayed opposite. The remote computer now follows your keyboard's lights, including after you switch to another app and back.
+
+### Security
+- **A memory-clearing helper library is updated** (zeroize 1.9.2) to its latest release.
 
 ## v1.1.1 (12 Dec 2026)
 
