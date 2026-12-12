@@ -15,6 +15,7 @@ use windows::Win32::Graphics::Gdi::{
     ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC,
     SRCCOPY,
 };
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -27,8 +28,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_NUMLOCK, VK_SCROLL,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DrawIconEx, GetCursorInfo, GetIconInfo, GetSystemMetrics, CURSORINFO, CURSOR_SHOWING,
-    DI_NORMAL, ICONINFO, SM_CXSCREEN, SM_CYSCREEN,
+    DrawIconEx, GetCursorInfo, GetForegroundWindow, GetIconInfo, GetSystemMetrics,
+    GetWindowThreadProcessId, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, ICONINFO, SM_CXSCREEN,
+    SM_CYSCREEN,
 };
 
 use crate::frames::{Frame, FrameSource};
@@ -226,13 +228,36 @@ fn key(scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
 /// Returns `true` when a toggle key is currently on (low bit of `GetKeyState`).
 ///
 /// A thread's key state only changes as that thread reads its own keyboard
-/// messages, and the input thread reads none, so after the first look it
-/// would keep reporting an old state. A brand-new thread starts from the
-/// computer's current state, so the question is asked on one.
+/// messages, and the input thread reads none, so on its own it reports an old
+/// state. The thread that owns the window in front does read the keyboard, so
+/// this thread borrows its key state for a moment (`AttachThreadInput`). If
+/// that is not possible (no window in front, e.g. the sign-in screen), a
+/// brand-new thread is asked instead, which starts from the current state.
 fn lock_active(vk: VIRTUAL_KEY) -> bool {
     fn read(vk: VIRTUAL_KEY) -> bool {
         // SAFETY: GetKeyState is always safe to call.
         (unsafe { GetKeyState(i32::from(vk.0)) } & 1) != 0
+    }
+    // SAFETY: plain Win32 queries; a null window gives thread id 0, checked.
+    let (me, front) = unsafe {
+        let me = GetCurrentThreadId();
+        let window = GetForegroundWindow();
+        let front = if window.is_invalid() {
+            0
+        } else {
+            GetWindowThreadProcessId(window, None)
+        };
+        (me, front)
+    };
+    // SAFETY: attaching to another thread's input only shares key state; it
+    // is undone straight after the read.
+    if front != 0 && front != me && unsafe { AttachThreadInput(me, front, true) }.as_bool() {
+        let on = read(vk);
+        // SAFETY: as above.
+        unsafe {
+            let _ = AttachThreadInput(me, front, false);
+        }
+        return on;
     }
     std::thread::spawn(move || read(vk))
         .join()
@@ -262,10 +287,13 @@ fn toggle_lock(vk: VIRTUAL_KEY) {
 }
 
 /// Syncs one lock key: if `want` differs from the current state, toggle it.
-fn sync_lock(vk: VIRTUAL_KEY, want: bool) {
-    if lock_active(vk) != want {
+/// Returns what it found (on/off) and whether it pressed the key.
+fn sync_lock(vk: VIRTUAL_KEY, want: bool) -> (bool, bool) {
+    let was = lock_active(vk);
+    if was != want {
         toggle_lock(vk);
     }
+    (was, was != want)
 }
 
 fn mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
@@ -352,9 +380,23 @@ impl InputSink for SendInputSink {
                 num_lock,
                 scroll_lock,
             } => {
-                sync_lock(VK_CAPITAL, caps_lock);
-                sync_lock(VK_NUMLOCK, num_lock);
-                sync_lock(VK_SCROLL, scroll_lock);
+                let caps = sync_lock(VK_CAPITAL, caps_lock);
+                let num = sync_lock(VK_NUMLOCK, num_lock);
+                let scroll = sync_lock(VK_SCROLL, scroll_lock);
+                // Only on/off states (no key values), to show in the host log
+                // whether this computer followed the viewer's lock keys.
+                tracing::info!(
+                    caps_wanted = caps_lock,
+                    caps_was = caps.0,
+                    caps_pressed = caps.1,
+                    num_wanted = num_lock,
+                    num_was = num.0,
+                    num_pressed = num.1,
+                    scroll_wanted = scroll_lock,
+                    scroll_was = scroll.0,
+                    scroll_pressed = scroll.1,
+                    "host: lock keys synced"
+                );
             }
         }
     }
