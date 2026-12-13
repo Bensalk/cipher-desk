@@ -3,20 +3,22 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 13 Dec 2026 (v1.2.6 draft waiting for Bensal to publish; v1.2.5 is Latest)._
+_Last updated: 13 Dec 2026 (v1.2.7 draft waiting for Bensal to publish; v1.2.6 published)._
 
 ## Current branch and build
 
-- **v1.2.6 DRAFT (waiting for Bensal to publish)** (release run 49104353748 on
-  main `a045846`; 10 assets; APK, MSI and ZIP checksums OK; same signing key as
-  v1.2.5, SHA-256 `b330e486...414ce`). Android tablet only (no host change).
-  New: a small arrow shows exactly where a finger touches or taps while Pointer
-  mode is off, and goes about 1 s after lifting (about 5 s if the finger rests);
-  `app/lib/session/touch_spot.dart`, drawn in `session_screen.dart`; click
-  sending is unchanged. Changed: the built-in keyboard opens with the number pad
-  showing (size 2 as before); its button steps both, number pad only (floating,
-  draggable), keyboard only, both. Tablet test: see the CHANGELOG v1.2.6 entry.
-  Branch `touch-pointer` merged; delete it in Chrome if it still exists.
+- **v1.2.7 DRAFT (waiting for Bensal to publish)** (release run 49111483406 on
+  main `257e034`; 10 assets; APK, MSI and ZIP checksums OK; same signing key,
+  SHA-256 `b330e486...414ce`). Tablet only. The touch pointer is now the
+  Windows arrow shape (12 x 19 grid, white fill, black outline) and its size
+  follows the picture scale, so it matches the Windows pointer in the picture
+  (never below half size). Settings → Touch pointer: Normal (default) or
+  Larger (1.5x), saved in `touch_pointer.json` in the app data folder (pure
+  Dart, `app/lib/state/touch_pointer_setting.dart`; kept out of the Rust
+  settings file to avoid a bridge change). Branch `pointer-look` merged.
+- **v1.2.6 published** (13 Dec). Bensal tested: app, keyboard (number pad shown
+  by default, 3-step button) and touch pointer all work; he then asked for the
+  Windows look (v1.2.7).
 - **v1.2.5 published (Latest)** (13 Dec). Fix: with "Ask to connect", a screen
   resolution change while a viewer was connected made the Host ask "Allow the
   connection?" a second time; the viewer stayed black and No or 30 s ended the
