@@ -3,11 +3,30 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 13 Dec 2026 (v1.2.7 draft waiting for Bensal to publish; v1.2.6 published)._
+_Last updated: 13 Dec 2026 (v1.2.8 draft waiting for Bensal to publish; v1.2.7 published)._
 
 ## Current branch and build
 
-- **v1.2.7 DRAFT (waiting for Bensal to publish)** (release run 49111483406 on
+- **v1.2.8 DRAFT (waiting for Bensal to publish)** (release run 49124921320 on
+  main `57f92af`; 10 assets; APK, MSI and ZIP checksums OK; same signing key).
+  Changes: Settings → Touch pointer is now Off / Normal / Larger
+  (`TouchPointerSize` in `touch_pointer_setting.dart`; reads v1.2.7's file).
+  Pointer (trackpad) mode, its button and its white arrow are removed. The
+  built-in keyboard now opens on Windows and Linux too (keyboard icon in the
+  top bar and in the full-screen controls; wrapped in `ExcludeFocus` so the
+  real keyboard keeps typing into the session; no "device keyboard" button off
+  Android). The floating panel's key row (Ctrl/Alt/Shift, Esc, Tab, Win,
+  Ctrl+Alt+Del, arrows, F-keys) and Type text are removed everywhere; it keeps
+  Send clipboard (Android), Send a file and Report Problem. Bensal asked to
+  keep the floating button (needed in full screen). Needs a Windows PC test:
+  keyboard icon opens the built-in keyboard, Ctrl+Alt+Del from it, real
+  keyboard still types. CI #306 emulator job failed once on a Maven 429
+  ("Too Many Requests") before building; re-run passed.
+- **Double pointer (13 Dec):** the host's own pointer is visible again in the
+  picture, so with the tablet arrow on you see two. Cause of the host pointer
+  coming and going is unproven (no host-side change since v1.2.1). "Off" is
+  the workaround; revisit the default if the host pointer is always visible.
+- **v1.2.7 published** (release run 49111483406 on
   main `257e034`; 10 assets; APK, MSI and ZIP checksums OK; same signing key,
   SHA-256 `b330e486...414ce`). Tablet only. The touch pointer is now the
   Windows arrow shape (12 x 19 grid, white fill, black outline) and its size
