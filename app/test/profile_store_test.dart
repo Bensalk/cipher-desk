@@ -152,6 +152,20 @@ void main() {
       expect(s.clipboardDefault, isTrue);
       expect(s.confirmSavedPassword, isTrue);
       expect(s.idleMinutes, 30);
+      expect(s.largerTouchPointer, isFalse);
+    });
+
+    test('touch pointer size: loading does not notify, changing does', () {
+      final s = AppSettings();
+      var notified = 0;
+      s.addListener(() => notified++);
+      s.loadTouchPointer(larger: true);
+      expect(s.largerTouchPointer, isTrue);
+      expect(notified, 0);
+      s.largerTouchPointer = true;
+      expect(notified, 0);
+      s.largerTouchPointer = false;
+      expect(notified, 1);
     });
 
     test('load does not notify; setters do, and ignore invalid values', () {

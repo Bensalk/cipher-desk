@@ -7,6 +7,7 @@ import '../platform/password_vault.dart';
 import '../src/rust/api/store.dart';
 import 'profiles.dart';
 import 'settings.dart';
+import 'touch_pointer_setting.dart';
 
 /// Where the app keeps its private files (no passwords in any of them).
 class AppPaths {
@@ -21,6 +22,7 @@ class AppPaths {
   String get connections => '$dir${Platform.pathSeparator}connections.json';
   String get settings => '$dir${Platform.pathSeparator}settings.json';
   String get pins => '$dir${Platform.pathSeparator}certificate_pins.json';
+  String get touchPointer => '$dir${Platform.pathSeparator}touch_pointer.json';
 
   static Future<AppPaths> resolve() async {
     final portableDir = portableDataDir();
@@ -167,12 +169,26 @@ class SettingsPersistence {
       confirmSavedPassword: s.confirmSavedPassword,
       idleMinutes: s.idleMinutes,
     );
+    settings.loadTouchPointer(larger: loadLargerTouchPointer(paths.touchPointer));
+    _savedLarger = settings.largerTouchPointer;
     settings.addListener(() {
       if (!save()) onSaveFailed?.call();
     });
   }
 
-  bool save() => settingsSave(
+  bool _savedLarger = false;
+
+  bool save() => _saveTouchPointer() && _saveMain();
+
+  /// Writes the touch pointer file only when that setting changed.
+  bool _saveTouchPointer() {
+    if (settings.largerTouchPointer == _savedLarger) return true;
+    if (!saveLargerTouchPointer(paths.touchPointer, larger: settings.largerTouchPointer)) return false;
+    _savedLarger = settings.largerTouchPointer;
+    return true;
+  }
+
+  bool _saveMain() => settingsSave(
         path: paths.settings,
         data: SettingsData(
           theme: switch (settings.themeMode) {

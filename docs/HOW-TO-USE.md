@@ -116,8 +116,10 @@ computer itself.
   this session to send to the developer. Never contains passwords or typed text.
 - **Touch screens:** tap to click, **double-tap to double-click** (open a file or folder),
   long-press to right-click, drag to drag, and move **two fingers up or down to scroll**.
-  While you touch, a small mouse pointer shows exactly where your finger is (its tip is
-  where the click goes); it goes about a second after you lift your finger.
+  While you touch, a small Windows-style pointer shows exactly where your finger is (its
+  tip is where the click goes); it goes about a second after you lift your finger. It is
+  the size of the Windows pointer in the picture; **Settings → Touch pointer → Larger**
+  makes it 1.5 times bigger.
   Tap **Pointer** (first button in the bar at the bottom) to move a mouse pointer like on
   a laptop trackpad; tap it again to tap where you click. Pinch to zoom up to 4×; the zoom button shows the
   whole screen again.
@@ -139,7 +141,7 @@ computer itself.
 
 ## 5. Settings
 
-Theme · block screenshots (Android and Windows, on by default) · share clipboard for new
+Theme · touch pointer size (Normal or Larger) · block screenshots (Android and Windows, on by default) · share clipboard for new
 connections · Windows Hello confirmation (Windows) · idle disconnect · **trusted
 computers** (view or forget fingerprints) · **remove all saved passwords** ·
 connection history · export / import · what each error message means.

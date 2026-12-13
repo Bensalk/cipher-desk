@@ -8,12 +8,20 @@ class AppSettings extends ChangeNotifier {
   bool _clipboardDefault = true; // S3/S6: on by default for new connections
   bool _confirmSavedPassword = true; // S5/S13: on by default
   int _idleMinutes = 30; // S7; 0 = never
+  bool _largerTouchPointer = false; // normal Windows size by default
 
   ThemeMode get themeMode => _themeMode;
   bool get blockScreenshots => _blockScreenshots;
   bool get clipboardDefault => _clipboardDefault;
   bool get confirmSavedPassword => _confirmSavedPassword;
   int get idleMinutes => _idleMinutes;
+
+  /// The touch pointer is drawn 1.5 times the Windows pointer size.
+  bool get largerTouchPointer => _largerTouchPointer;
+
+  /// Sets the touch pointer size without notifying (used when loading from
+  /// disk; it is kept in its own file, see `touch_pointer_setting.dart`).
+  void loadTouchPointer({required bool larger}) => _largerTouchPointer = larger;
 
   /// Sets every value at once without notifying (used when loading from disk).
   void load({
@@ -57,6 +65,12 @@ class AppSettings extends ChangeNotifier {
   set idleMinutes(int value) {
     if (value == _idleMinutes || value < 0) return;
     _idleMinutes = value;
+    notifyListeners();
+  }
+
+  set largerTouchPointer(bool value) {
+    if (value == _largerTouchPointer) return;
+    _largerTouchPointer = value;
     notifyListeners();
   }
 }

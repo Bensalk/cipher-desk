@@ -71,6 +71,7 @@ class SessionScreen extends StatefulWidget {
     this.password,
     this.useSavedPassword = false,
     this.idleMinutes = 30,
+    this.largerTouchPointer = false,
     this.onOutcome,
     this.onQualityChanged,
     this.onClipboardModeChanged,
@@ -85,6 +86,9 @@ class SessionScreen extends StatefulWidget {
 
   /// Disconnect after this many idle minutes (0 = never).
   final int idleMinutes;
+
+  /// Draw the touch pointer 1.5 times the Windows pointer size (Settings).
+  final bool largerTouchPointer;
 
   /// Called once when the session ends, with "connected" (it was used and
   /// then closed), "cancelled" (closed before connecting) or an error id.
@@ -1650,8 +1654,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
               Positioned(
                 left: o.dx + spot.x * sx,
                 top: o.dy + spot.y * sy,
-                child: const IgnorePointer(
-                  child: TouchPointerArrow(key: Key('touch-pointer')),
+                child: IgnorePointer(
+                  child: TouchPointerArrow(
+                    key: const Key('touch-pointer'),
+                    scale: TouchPointerArrow.scaleFor(sx, largerSize: widget.largerTouchPointer),
+                  ),
                 ),
               ),
           ],

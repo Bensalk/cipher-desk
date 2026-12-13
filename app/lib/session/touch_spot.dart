@@ -68,35 +68,56 @@ class TouchSpot {
   Duration? get hideAt => _at == null ? null : _hideAt;
 }
 
-/// A classic arrow mouse pointer whose tip is at the top-left corner (0, 0),
-/// so placing the widget's corner on a point puts the tip exactly there.
+/// The Windows arrow pointer, with its tip at the top-left corner (0, 0), so
+/// placing the widget's corner on a point puts the tip exactly there.
+///
+/// [scale] 1 is the Windows pointer at normal size (12 x 19 pixels).
 class TouchPointerArrow extends StatelessWidget {
-  const TouchPointerArrow({super.key});
+  const TouchPointerArrow({super.key, this.scale = 1});
 
-  static const size = Size(14, 21);
+  final double scale;
+
+  /// The size at [scale] 1, the size of the normal Windows pointer.
+  static const baseSize = Size(12, 19);
+
+  /// How much bigger the "Larger" setting makes it.
+  static const larger = 1.5;
+
+  /// Never drawn smaller than this, so it stays visible on a small picture.
+  static const smallest = 0.5;
+
+  /// The scale for a picture drawn [pictureScale] screen points per remote
+  /// pixel: the same size as the Windows pointer in the picture, 1.5 times
+  /// that for the "Larger" setting.
+  static double scaleFor(double pictureScale, {required bool largerSize}) =>
+      (pictureScale < smallest ? smallest : pictureScale) * (largerSize ? larger : 1);
+
+  Size get size => baseSize * scale;
 
   @override
   Widget build(BuildContext context) =>
-      const CustomPaint(size: size, painter: _ArrowPainter());
+      CustomPaint(size: size, painter: _ArrowPainter(scale));
 }
 
 class _ArrowPainter extends CustomPainter {
-  const _ArrowPainter();
+  const _ArrowPainter(this.scale);
+
+  final double scale;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    // Outline of the usual pointer: tip, down the left edge, the tail, back up.
+    // The Windows arrow on its 12 x 19 grid: tip, down the left edge, in to
+    // the notch, down the tail and back up, out to the right point.
     final path = Path()
       ..moveTo(0, 0)
-      ..lineTo(0, h * 0.80)
-      ..lineTo(w * 0.30, h * 0.62)
-      ..lineTo(w * 0.52, h)
-      ..lineTo(w * 0.70, h * 0.92)
-      ..lineTo(w * 0.48, h * 0.56)
-      ..lineTo(w, h * 0.56)
+      ..lineTo(0, 16)
+      ..lineTo(4, 12)
+      ..lineTo(7, 18)
+      ..lineTo(9, 17)
+      ..lineTo(6, 11)
+      ..lineTo(11, 11)
       ..close();
+    canvas.scale(scale);
     canvas.drawPath(
       path,
       Paint()
@@ -108,11 +129,11 @@ class _ArrowPainter extends CustomPainter {
       Paint()
         ..color = const Color(0xFF000000)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2
-        ..strokeJoin = StrokeJoin.round,
+        ..strokeWidth = 1
+        ..strokeJoin = StrokeJoin.miter,
     );
   }
 
   @override
-  bool shouldRepaint(_ArrowPainter oldDelegate) => false;
+  bool shouldRepaint(_ArrowPainter oldDelegate) => oldDelegate.scale != scale;
 }

@@ -84,6 +84,30 @@ void main() {
     );
     final box = t.getRect(find.byKey(const Key('p')));
     expect(box.topLeft, const Offset(40, 30));
-    expect(box.size, TouchPointerArrow.size);
+    expect(box.size, TouchPointerArrow.baseSize);
+  });
+
+  testWidgets('a larger scale makes a larger pointer, tip still in the corner', (t) async {
+    await t.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Stack(
+          children: [
+            Positioned(left: 40, top: 30, child: TouchPointerArrow(key: Key('p'), scale: 1.5)),
+          ],
+        ),
+      ),
+    );
+    final box = t.getRect(find.byKey(const Key('p')));
+    expect(box.topLeft, const Offset(40, 30));
+    expect(box.size, const Size(18, 28.5));
+  });
+
+  test('normal size follows the picture; Larger is 1.5 times; never tiny', () {
+    expect(TouchPointerArrow.scaleFor(1, largerSize: false), 1);
+    expect(TouchPointerArrow.scaleFor(0.8, largerSize: false), 0.8);
+    expect(TouchPointerArrow.scaleFor(0.8, largerSize: true), closeTo(1.2, 1e-9));
+    expect(TouchPointerArrow.scaleFor(0.2, largerSize: false), TouchPointerArrow.smallest);
+    expect(TouchPointerArrow.scaleFor(2, largerSize: true), 3);
   });
 }

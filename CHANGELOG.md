@@ -2,6 +2,14 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.7 (13 Dec 2026)
+
+### Changed
+- **The touch pointer now looks like the Windows pointer** (white arrow with a black outline and a tail) and is the same size as the Windows pointer in the picture. Zooming in makes it bigger, like the real one.
+
+### New
+- **Settings → Touch pointer: Normal or Larger (1.5×).** The app remembers your choice.
+
 ## v1.2.6 (13 Dec 2026)
 
 ### New

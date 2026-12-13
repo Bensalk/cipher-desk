@@ -171,6 +171,23 @@ class SettingsScreen extends StatelessWidget {
               onSelectionChanged: (s) => settings.themeMode = s.first,
             ),
           ),
+          const _Header('Touch pointer'),
+          const ListTile(
+            title: Text('Size of the arrow that shows where you touch'),
+            subtitle: Text('Normal is the same size as the Windows pointer in the picture.'),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: SegmentedButton<bool>(
+              key: const Key('setting-touch-pointer'),
+              segments: const [
+                ButtonSegment(value: false, label: Text('Normal')),
+                ButtonSegment(value: true, label: Text('Larger (1.5\u00d7)')),
+              ],
+              selected: {settings.largerTouchPointer},
+              onSelectionChanged: (s) => settings.largerTouchPointer = s.first,
+            ),
+          ),
           const _Header('Privacy & security'),
           if (isAndroid || _isWindows)
             SwitchListTile(
