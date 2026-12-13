@@ -389,8 +389,16 @@ this string as part of every future version bump.~~
 - `loopback::a_resolution_change_resizes_the_viewer` can hit its 45 s limit on
   a slow Windows runner ("the viewer was not told the new size"); passed on
   re-run with the same commit (12 Dec). Re-run before suspecting the code.
-- The Android emulator CI job sometimes times out (exit 124); re-run only the
-  failed job before suspecting the code.
+- The Android emulator CI job sometimes hangs before any test starts (exit 124,
+  "No tests ran", "Failed to start Dart Development Service"). Since 13 Dec the
+  emulator tests run through `scripts/ci-flutter-test.sh`: it retries (max 3) ONLY
+  for those machine problems or if no test progress shows within 600 s, prints a
+  warning for every retry, and never retries a real test failure. If the job is
+  red now, read its annotation before suspecting the machine.
+- Windows `loopback::a_resolution_change_resizes_the_viewer` (45 s wait) also
+  failed on its own twice on 12 to 13 Dec, then passed on re-run. NOT masked: it
+  may be a rare real race in the host's resize round-trip. Worth a proper look
+  (Opus) before the next release; do not just raise the limit.
 - A dispatched workflow run can occasionally get stuck reporting `status:
   queued` indefinitely, with `gh api .../cancel` rejecting with HTTP 409. This
   is a GitHub-side anomaly — don't fight it; just dispatch a fresh run.
