@@ -1050,6 +1050,24 @@ fn drive(
                         ..SessionUpdate::new(UpdateKind::FilesIncoming)
                     });
                 }
+                SessionEvent::SendProgress {
+                    percent,
+                    done,
+                    total,
+                } => {
+                    // Same update kind as receiving; the label tells the UI
+                    // the files go the other way.
+                    send(SessionUpdate {
+                        label: Some("send-progress".to_owned()),
+                        x: u16::from(percent),
+                        text: Some(format!(
+                            "{} of {}",
+                            describe_size(done),
+                            describe_size(total)
+                        )),
+                        ..SessionUpdate::new(UpdateKind::FilesIncoming)
+                    });
+                }
                 SessionEvent::FileProgress {
                     percent,
                     done,

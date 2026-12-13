@@ -540,6 +540,63 @@ pub enum FileContentsAnswer {
     Data(Vec<u8>),
 }
 
+/// How far the host has got copying files this device offered (it pulls each
+/// file in pieces, so this device only sees the requests). Reports every couple
+/// of percent, like receiving does.
+#[derive(Debug, Default)]
+pub struct SendProgress {
+    /// Size of each offered file (0 for folders), by offer index.
+    sizes: Vec<u64>,
+    total: u64,
+    /// Furthest byte of each file the host has taken so far.
+    taken: Vec<u64>,
+    reported: Option<u8>,
+}
+
+impl SendProgress {
+    pub fn new(offered: &[Outgoing]) -> Self {
+        let sizes: Vec<u64> = offered
+            .iter()
+            .map(|o| if o.is_dir { 0 } else { o.size })
+            .collect();
+        Self {
+            total: sizes.iter().sum(),
+            taken: vec![0; sizes.len()],
+            sizes,
+            reported: None,
+        }
+    }
+
+    /// The host took `len` bytes of file `index` from `position`. Returns
+    /// `(percent, done, total)` when it is worth showing. A paste that starts
+    /// again after a finished one (the host pastes a second time) starts over.
+    pub fn on_piece(&mut self, index: usize, position: u64, len: u64) -> Option<(u8, u64, u64)> {
+        if self.total == 0 || index >= self.sizes.len() {
+            return None;
+        }
+        if self.reported == Some(100) && position == 0 {
+            self.taken.iter_mut().for_each(|t| *t = 0);
+            self.reported = None;
+        }
+        let end = position.saturating_add(len).min(self.sizes[index]);
+        if end > self.taken[index] {
+            self.taken[index] = end;
+        }
+        let done: u64 = self.taken.iter().sum();
+        let pct = (u128::from(done) * 100 / u128::from(self.total)).min(100);
+        let pct = u8::try_from(pct).unwrap_or(100);
+        let due = match self.reported {
+            None => true,
+            Some(last) => pct >= last.saturating_add(2) || (pct == 100 && last < 100),
+        };
+        if due {
+            self.reported = Some(pct);
+            return Some((pct, done, self.total));
+        }
+        None
+    }
+}
+
 /// Size of the DROPFILES header that starts a CF_HDROP block.
 const DROPFILES_HEADER: usize = 20;
 
@@ -633,6 +690,45 @@ mod tests {
             rounds += 1;
             assert!(rounds < 1000, "transfer did not finish");
         }
+    }
+
+    fn offered(sizes: &[u64]) -> Vec<Outgoing> {
+        sizes
+            .iter()
+            .map(|&size| Outgoing {
+                descriptor: FileDescriptor::new("x"),
+                path: PathBuf::from("x"),
+                size,
+                is_dir: false,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sending_progress_counts_what_the_host_took() {
+        let mut p = SendProgress::new(&offered(&[100, 100]));
+        assert_eq!(p.on_piece(0, 0, 50), Some((25, 50, 200)));
+        // Less than 2 % more: not reported.
+        assert_eq!(p.on_piece(0, 50, 2), None);
+        assert_eq!(p.on_piece(0, 52, 48), Some((50, 100, 200)));
+        // The same piece again does not count twice.
+        assert_eq!(p.on_piece(0, 0, 100), None);
+        assert_eq!(p.on_piece(1, 0, 100), Some((100, 200, 200)));
+    }
+
+    #[test]
+    fn a_second_paste_starts_the_progress_again() {
+        let mut p = SendProgress::new(&offered(&[10]));
+        assert_eq!(p.on_piece(0, 0, 10), Some((100, 10, 10)));
+        assert_eq!(p.on_piece(0, 0, 5), Some((50, 5, 10)));
+    }
+
+    #[test]
+    fn sending_progress_ignores_bad_indexes_and_empty_offers() {
+        let mut p = SendProgress::new(&offered(&[10]));
+        assert_eq!(p.on_piece(5, 0, 10), None);
+        let mut empty = SendProgress::new(&offered(&[0]));
+        assert_eq!(empty.on_piece(0, 0, 0), None);
     }
 
     #[test]

@@ -135,6 +135,9 @@ pub enum SessionEvent {
     /// Files from the remote are arriving: `percent` done, `done` of `total`
     /// bytes (sent every couple of percent).
     FileProgress { percent: u8, done: u64, total: u64 },
+    /// Files this device offered are being copied by the remote: `percent`
+    /// done, `done` of `total` bytes (sent every couple of percent).
+    SendProgress { percent: u8, done: u64, total: u64 },
     /// A file or folder copied on the remote finished arriving in the
     /// receive folder (one event per top-level item). `path` is where it was
     /// saved (the name may have " (1)" added).
@@ -169,6 +172,8 @@ struct ClipState {
     outgoing: Vec<crate::xfer::Outgoing>,
     /// Files arriving from the remote (one copy at a time, in pieces).
     receiving: Option<crate::xfer::Receiver>,
+    /// How far the remote has got copying `outgoing`.
+    sending: crate::xfer::SendProgress,
 }
 
 /// An open RDP session.
@@ -242,6 +247,7 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
             ready: false,
             receive_dir,
             outgoing: Vec::new(),
+            sending: crate::xfer::SendProgress::default(),
             receiving: None,
         })
     } else {
@@ -499,6 +505,7 @@ impl Session {
             tracing::info!(offered = files.len(), "send_files: files offered");
             let descriptors: Vec<FileDescriptor> =
                 files.iter().map(|o| o.descriptor.clone()).collect();
+            clip.sending = crate::xfer::SendProgress::new(&files);
             clip.outgoing = files;
             descriptors
         };
@@ -767,6 +774,17 @@ impl Session {
                             FileContentsResponse::new_size_response(request.stream_id, size)
                         }
                         Some(crate::xfer::FileContentsAnswer::Data(bytes)) => {
+                            let taken = usize::try_from(request.index).ok().and_then(|i| {
+                                clip.sending
+                                    .on_piece(i, request.position, bytes.len() as u64)
+                            });
+                            if let Some((percent, done, total)) = taken {
+                                events.push(SessionEvent::SendProgress {
+                                    percent,
+                                    done,
+                                    total,
+                                });
+                            }
                             FileContentsResponse::new_data_response(request.stream_id, bytes)
                         }
                         None => FileContentsResponse::new_error(request.stream_id),

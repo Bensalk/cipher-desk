@@ -132,8 +132,9 @@ computer itself.
   Android, text you copy on the phone is sent when you return to the app or tap *Send
   clipboard*. Text copied on the remote computer appears in this device's clipboard too.
 - **File transfer** (Private Remote Desktop, Windows host): drag a file onto the window
-  or tap *Send file* in the toolbar. Progress is shown in the toolbar; one file at a
-  time, up to 256 MB.
+  or tap *Send file* in the toolbar. A bar at the top shows the progress, for files
+  sent to the remote computer and for files coming from it; one file at a time, up
+  to 256 MB.
 - **Network drops:** the app reconnects by itself (up to 3 tries) to the same computer
   with the same certificate. It never retries a wrong password.
 - **Idle:** sessions end after 30 minutes without input (change it in Settings).

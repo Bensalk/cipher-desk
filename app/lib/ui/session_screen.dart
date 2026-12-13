@@ -277,6 +277,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// arriving) and "12.0 MB of 1.2 GB".
   double? _transferProgress;
   String _transferText = '';
+  /// The bar shows files going TO the remote computer (it pulls them; there
+  /// is nothing to cancel here).
+  bool _transferSending = false;
+  /// Hides the sending bar if the remote stops asking for more (its paste
+  /// was cancelled there).
+  Timer? _sendWatch;
   final List<String> _receivedBatch = [];
   DateTime? _lastReceived;
   Timer? _receivedBatchTimer;
@@ -605,14 +611,37 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         ));
       case UpdateKind.filesIncoming:
         if (!mounted) return;
+        if (u.label == 'send-progress') {
+          _sendWatch?.cancel();
+          final finished = u.x >= 100;
+          setState(() {
+            _transferSending = true;
+            _transferProgress = finished ? null : u.x / 100;
+            _transferText = u.text ?? '';
+          });
+          if (finished) {
+            _notice(SnackBar(
+              content: Text('Sent to the remote computer${u.text == null ? '' : ' (${u.text})'}.'),
+              duration: const Duration(seconds: 4),
+            ));
+          } else {
+            _sendWatch = Timer(const Duration(seconds: 15), () {
+              if (mounted && _transferSending) setState(() => _transferProgress = null);
+            });
+          }
+          return;
+        }
         if (u.label == 'progress') {
           setState(() {
+            _transferSending = false;
             _transferProgress = u.x >= 100 ? null : u.x / 100;
             _transferText = u.text ?? '';
           });
           return;
         }
+        _sendWatch?.cancel();
         setState(() {
+          _transferSending = false;
           _transferProgress = 0;
           _transferText = u.text ?? '';
         });
@@ -891,6 +920,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _clipTimer?.cancel();
     _backgroundTimer?.cancel();
     _receivedBatchTimer?.cancel();
+    _sendWatch?.cancel();
     _spotTimer?.cancel();
     if (_serviceStarted) SessionService.stop();
     if (!_ended) {
@@ -1567,7 +1597,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Receiving files… ${(_transferProgress! * 100).round()}%'
+                                '${_transferSending ? 'Sending files' : 'Receiving files'}… '
+                                '${(_transferProgress! * 100).round()}%'
                                 '${_transferText.isEmpty ? '' : ' ($_transferText)'}',
                               ),
                               const SizedBox(height: 4),
@@ -1575,7 +1606,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                             ],
                           ),
                         ),
-                        IconButton(
+                        if (!_transferSending)
+                          IconButton(
                           key: const Key('transfer-cancel'),
                           icon: const Icon(Icons.close),
                           tooltip: 'Cancel this copy',

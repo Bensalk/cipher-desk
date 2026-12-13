@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.11 (14 Dec 2026)
+
+### New
+- **A progress bar when you send files to the remote computer** (Send a file, or copy on this device and paste there). It shows how much the remote computer has taken so far, and a short message when it is done. Before, only files coming from the remote computer showed a bar. Works with any Share screen or Windows Remote Desktop computer; nothing to update there.
+
 ## v1.2.10 (13 Dec 2026)
 
 ### Fix
