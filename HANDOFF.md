@@ -3,32 +3,31 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 13 Dec 2026 (v1.2.5 draft waiting for Bensal to publish; v1.2.4 is Latest)._
+_Last updated: 13 Dec 2026 (v1.2.6 draft waiting for Bensal to publish; v1.2.5 is Latest)._
 
 ## Current branch and build
 
-- **v1.2.5 DRAFT (waiting for Bensal to publish)** (release run 49094289571 on
-  main `692c18d`; 10 assets; APK, MSI and ZIP checksums OK; same signing key as
-  v1.2.4, SHA-256 `b330e486...414ce`). Fix: with "Ask to connect", a screen
-  resolution change while a viewer was connected restarted the picture and the
-  Host asked "Allow the connection?" a second time (and logged a second
-  "viewer connected"); the viewer stayed black until someone answered, and No or
-  no answer (30 s) ended the session. Seen by Bensal on 13 Dec (2:02 PM test).
-  Present since v1.1.1. Fix: `ScreenDisplay` remembers the approved connection
-  (`approved_connection`, from a per-connection counter in `limiter::Peer`), so
-  a restart inside the same connection neither asks again nor sends
-  `ViewerConnected`; a new connection still asks. Regression test
-  `a_resolution_change_after_allowing_does_not_ask_again` fails without the fix
-  (`AccessDeclined`) and passes 5/5 with it. Password connections never asked, so
-  they were never cut. Bensal is away from the host (Palakkad, host in Wayanad);
-  update the host through the backup remote app, not through Cipher Desk.
-- **Open, not yet understood (13 Dec, tablet):** with Pointer off, the host's own
-  pointer used to appear under the finger while touching and vanish on release
-  (v1.2.1 patch era); Bensal says it no longer shows on the tablet, clicks still
-  work. No code change since v1.2.1 touches tap, Pointer or the host's cursor
-  drawing (`draw_cursor` in `rust/host/src/win.rs`). Asked him for a Report
-  Problem log after touching a few times (shows taps and version). Do not guess;
-  read the log first.
+- **v1.2.6 DRAFT (waiting for Bensal to publish)** (release run 49104353748 on
+  main `a045846`; 10 assets; APK, MSI and ZIP checksums OK; same signing key as
+  v1.2.5, SHA-256 `b330e486...414ce`). Android tablet only (no host change).
+  New: a small arrow shows exactly where a finger touches or taps while Pointer
+  mode is off, and goes about 1 s after lifting (about 5 s if the finger rests);
+  `app/lib/session/touch_spot.dart`, drawn in `session_screen.dart`; click
+  sending is unchanged. Changed: the built-in keyboard opens with the number pad
+  showing (size 2 as before); its button steps both, number pad only (floating,
+  draggable), keyboard only, both. Tablet test: see the CHANGELOG v1.2.6 entry.
+  Branch `touch-pointer` merged; delete it in Chrome if it still exists.
+- **v1.2.5 published (Latest)** (13 Dec). Fix: with "Ask to connect", a screen
+  resolution change while a viewer was connected made the Host ask "Allow the
+  connection?" a second time; the viewer stayed black and No or 30 s ended the
+  session. Present since v1.1.1. Bensal confirmed it fixed (13 Dec). `ScreenDisplay`
+  remembers the approved connection (`approved_connection`, per-connection counter
+  in `limiter::Peer`); regression test
+  `a_resolution_change_after_allowing_does_not_ask_again`. Bensal is away from the
+  host (Palakkad, host in Wayanad); update the host through the backup remote app.
+- **Tablet pointer (13 Dec):** the earlier pointer under the finger was the
+  host's own cursor in the picture; cause of it going missing was never proven.
+  v1.2.6 draws the arrow on the tablet itself instead.
 - **Idea for later (not started):** wake the host PC when it is shut down
   (Wake-on-LAN via an always-on helper at the resort, e.g. router or small box;
   BIOS and network card settings; works best on a network cable).
