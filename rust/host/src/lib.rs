@@ -298,6 +298,7 @@ where
         approvals: Arc::new(tokio::sync::Mutex::new(approve_rx)),
         peer: peer.clone(),
         viewer_size: None,
+        approved_connection: None,
     };
     let username = config.username.trim().to_owned();
     let password = config.password;
@@ -403,6 +404,10 @@ struct ScreenDisplay<S: FrameSource> {
     /// confirmed it to us. The picture starts from this size, so a screen
     /// change while the session was being set up is still sent as a resize.
     viewer_size: Option<DesktopSize>,
+    /// The connection the person at this computer already allowed. A screen
+    /// size change restarts the picture within the same connection; it must
+    /// not ask again or count as a new viewer.
+    approved_connection: Option<u64>,
 }
 
 #[async_trait]
@@ -422,11 +427,14 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
     }
 
     async fn updates(&mut self) -> anyhow::Result<Box<dyn RdpServerDisplayUpdates>> {
-        // Called once a viewer has signed in and the session starts. In
-        // attended mode, ask the person at this computer before showing the
-        // screen; a wrong answer or no answer refuses this viewer (the host
-        // keeps listening for the next).
-        if self.require_approval {
+        // Called once a viewer has signed in and the session starts, and again
+        // within the same connection after a screen size change. In attended
+        // mode, ask the person at this computer before showing the screen, once
+        // per connection; a wrong answer or no answer refuses this viewer (the
+        // host keeps listening for the next).
+        let connection = self.peer.connection();
+        let restarted = self.approved_connection == Some(connection);
+        if self.require_approval && !restarted {
             // Drop any stale answer from an earlier prompt.
             {
                 let mut rx = self.approvals.lock().await;
@@ -447,9 +455,12 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
                 anyhow::bail!("viewer was not allowed");
             }
         }
-        let _ = self.events.send(HostEvent::ViewerConnected {
-            address: self.peer.ip(),
-        });
+        if !restarted {
+            self.approved_connection = Some(connection);
+            let _ = self.events.send(HostEvent::ViewerConnected {
+                address: self.peer.ip(),
+            });
+        }
         let (tx, rx) = tokio::sync::mpsc::channel::<DisplayUpdate>(16);
         let source = Arc::clone(&self.source);
         // Start from the size the viewer has. If the screen is already

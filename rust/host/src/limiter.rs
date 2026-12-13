@@ -105,14 +105,23 @@ impl AllCounter {
 
 /// The address of the connection being served. The server takes one
 /// connection at a time, so the last accepted address is the current one.
+/// Each accepted connection also gets a new number, so code that runs again
+/// within one connection (for example after a screen size change) can tell
+/// it is still the same connection.
 #[derive(Clone, Default)]
-pub(crate) struct Peer(Arc<Mutex<Option<SocketAddr>>>);
+pub(crate) struct Peer(Arc<Mutex<(Option<SocketAddr>, u64)>>);
 
 impl Peer {
     fn set(&self, addr: SocketAddr) {
         if let Ok(mut p) = self.0.lock() {
-            *p = Some(addr);
+            *p = (Some(addr), p.1.wrapping_add(1));
         }
+    }
+
+    /// The number of the connection being served (changes with every
+    /// accepted connection).
+    pub(crate) fn connection(&self) -> u64 {
+        self.0.lock().map_or(0, |p| p.1)
     }
 
     /// The IP address alone (no port), or "unknown".
@@ -120,7 +129,7 @@ impl Peer {
         self.0
             .lock()
             .ok()
-            .and_then(|p| *p)
+            .and_then(|p| p.0)
             .map_or_else(|| "unknown".to_owned(), show_ip)
     }
 }

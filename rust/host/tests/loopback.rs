@@ -385,6 +385,109 @@ fn a_resolution_change_while_asking_still_resizes_the_viewer() {
     s.disconnect();
 }
 
+/// With "Ask to connect", the person allows the viewer once. A screen size
+/// change later in the same session resizes the viewer's picture; it must not
+/// ask again (the picture would stay black until someone answers, and "No" or
+/// no answer would throw out a viewer that was already allowed).
+#[test]
+fn a_resolution_change_after_allowing_does_not_ask_again() {
+    let switched = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let r = start_full(
+        Resizable {
+            small: SyntheticSource::new(640, 480),
+            big: SyntheticSource::new(800, 600),
+            switched: Arc::clone(&switched),
+        },
+        true,
+    );
+    let approver = r._host.approver();
+    let events = r.events;
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let connected = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (asks, joins) = (Arc::clone(&asked), Arc::clone(&connected));
+    // Allow the first question; refuse any later one, as a person who is not
+    // there (or says No) would.
+    let watcher = std::thread::spawn(move || {
+        while let Ok(e) = events.recv_timeout(Duration::from_secs(30)) {
+            match e {
+                HostEvent::ApprovalRequested { .. } => {
+                    let first = asks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+                    approver.approve(first);
+                }
+                HostEvent::ViewerConnected { .. } => {
+                    joins.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                HostEvent::ViewerDisconnected => return,
+                _ => {}
+            }
+        }
+    });
+    let mut s = connect(params(r.port, &r.password, Some(r.fingerprint.clone())))
+        .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
+    assert_eq!(s.size(), (640, 480));
+    // Wait until the session shows a picture, then change the screen size.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut shown = false;
+    while Instant::now() < deadline && !shown {
+        for e in s.poll().0 {
+            match e {
+                SessionEvent::Updated(_) => shown = true,
+                SessionEvent::Ended(err) => panic!("session ended: {err:?}"),
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(shown, "no picture before the resize");
+    switched.store(true, std::sync::atomic::Ordering::SeqCst);
+    // The viewer gets the new size, and pictures keep coming after it.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let (mut resized, mut shown_after) = (false, false);
+    while Instant::now() < deadline && !(resized && shown_after) {
+        for e in s.poll().0 {
+            match e {
+                SessionEvent::Resized { width, height } => {
+                    assert_eq!((width, height), (800, 600));
+                    resized = true;
+                }
+                SessionEvent::Updated(_) if resized => shown_after = true,
+                SessionEvent::Ended(err) => panic!("session ended after the resize: {err:?}"),
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(resized, "the viewer was not told the new size");
+    assert!(
+        shown_after,
+        "no picture after the resize (still waiting for a second Allow?)"
+    );
+    // Keep the session open a little longer: a second question would have
+    // been refused by now and ended it.
+    let settle = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < settle {
+        for e in s.poll().0 {
+            if let SessionEvent::Ended(err) = e {
+                panic!("session ended after the resize: {err:?}");
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        asked.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "asked again after a resize"
+    );
+    assert_eq!(
+        connected.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "a resize counted as a new viewer"
+    );
+    assert!(!s.is_ended(), "session ended after the resize");
+    s.disconnect();
+    let _ = watcher.join();
+}
+
 /// A still picture with fine detail everywhere (like small text), so lossy
 /// compression shows up as differences.
 struct DetailedPicture {
