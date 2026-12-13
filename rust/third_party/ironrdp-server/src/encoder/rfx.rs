@@ -23,8 +23,6 @@ pub(crate) enum RfxQuality {
     /// The usual RemoteFX values.
     #[default]
     Normal,
-    /// Coarser fine detail, least data.
-    Small,
 }
 
 impl RfxQuality {
@@ -43,18 +41,6 @@ impl RfxQuality {
                 hh1: 6,
             },
             Self::Normal => Quant::default(),
-            Self::Small => Quant {
-                ll3: 6,
-                lh3: 7,
-                hl3: 7,
-                hh3: 7,
-                lh2: 8,
-                hl2: 8,
-                hh2: 9,
-                lh1: 9,
-                hl1: 9,
-                hh1: 10,
-            },
         }
     }
 }

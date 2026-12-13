@@ -24,10 +24,13 @@ nscodec = []
 # the viewer side (ironrdp-session 0.13).
 qoi = ["dep:qoicoubeh", "ironrdp-pdu/qoi"]
 qoiz = ["dep:zstd-safe", "qoi", "ironrdp-pdu/qoiz"]
-rayon = []
+# RemoteFX encoding on all CPU cores (upstream default; Cipher Desk turns it on
+# in rust/host).
+rayon = ["dep:rayon"]
 __bench = []
 
 [dependencies]
+rayon = { version = "1.12", optional = true }
 anyhow = "1.0"
 async-trait = "0.1"
 bytes = "1"

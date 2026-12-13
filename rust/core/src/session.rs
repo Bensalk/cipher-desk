@@ -1089,8 +1089,8 @@ impl InputEvent {
 ///   prefers (exact pixels). Windows Remote Desktop ignores it and uses RemoteFX.
 /// - Balanced: RemoteFX, 32-bit colour; Cipher Desk Host then uses its
 ///   sharpest RemoteFX setting.
-/// - Speed: RemoteFX and 16-bit colour (Cipher Desk Host then compresses
-///   harder), and no wallpaper, themes or animations on Windows Remote Desktop.
+/// - Speed: RemoteFX and 16-bit colour (Cipher Desk Host then uses the usual
+///   RemoteFX values instead of its sharpest), and no wallpaper, themes or animations on Windows Remote Desktop.
 fn picture_settings(
     quality: Quality,
 ) -> (

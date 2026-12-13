@@ -2,6 +2,15 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.10 (13 Dec 2026)
+
+### Fix
+- **Smoother picture with Share screen when the screen changes a lot** (opening an app or a folder, minimising a window). The computer you connect to now compresses the picture on all its processor cores instead of one, and sends each screen change as one piece, so you no longer see it drawn strip by strip (half old picture, half new). Update the always-on sharing on that computer (the **Update** button on its Share screen page) to get this.
+- **Speed quality looks better with Share screen.** It still sends less data than Balanced, but no longer blurs fine detail as much.
+
+### New
+- **Use graphics for screen capture (test)** on the Share screen page of always-on sharing (Windows). Grabs the screen with the computer's graphics chip (also the one built into the processor, no graphics card needed) instead of the usual way. Off by default; turn it on to compare. The sign-in and lock screens always use the usual way, and if the graphics chip can't be used it switches back by itself.
+
 ## v1.2.9 (13 Dec 2026)
 
 ### Fix

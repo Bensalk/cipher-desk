@@ -49,6 +49,9 @@ pub struct Settings {
     pub tailnet_only: bool,
     /// Two-step verification is on (the key itself is in `secrets`).
     pub twostep: bool,
+    /// Grab the screen with the graphics chip (DXGI) instead of GDI. Off
+    /// unless turned on; falls back to GDI by itself when it can't be used.
+    pub graphics: bool,
 }
 
 impl Default for Settings {
@@ -59,6 +62,7 @@ impl Default for Settings {
             ask: false,
             tailnet_only: true,
             twostep: false,
+            graphics: false,
         }
     }
 }
@@ -84,6 +88,7 @@ pub fn parse_settings(text: &str) -> Settings {
             "ask" => s.ask = value == "on",
             "networks" => s.tailnet_only = value != "any",
             "twostep" => s.twostep = value == "on",
+            "graphics" => s.graphics = value == "on",
             _ => {}
         }
     }
@@ -101,12 +106,13 @@ fn on_off(b: bool) -> &'static str {
 /// The text written to `config.txt`.
 pub fn settings_text(s: &Settings) -> String {
     format!(
-        "username={}\nport={}\nask={}\nnetworks={}\ntwostep={}\n",
+        "username={}\nport={}\nask={}\nnetworks={}\ntwostep={}\ngraphics={}\n",
         s.username,
         s.port,
         on_off(s.ask),
         if s.tailnet_only { "tailscale" } else { "any" },
         on_off(s.twostep),
+        on_off(s.graphics),
     )
 }
 
@@ -267,6 +273,10 @@ mod tests {
         assert_eq!(s.port, 4000);
         assert!(!s.ask, "ask to connect is off unless turned on");
         assert!(s.tailnet_only, "Tailscale only unless turned off");
+        assert!(
+            !s.graphics,
+            "graphics screen grabbing is off unless turned on"
+        );
     }
 
     #[test]
@@ -277,6 +287,7 @@ mod tests {
             ask: true,
             tailnet_only: false,
             twostep: true,
+            graphics: true,
         };
         assert_eq!(parse_settings(&settings_text(&s)), s);
     }

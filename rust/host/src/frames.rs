@@ -2,8 +2,14 @@
 //!
 //! A [`FrameSource`] captures the whole screen (Windows: the real desktop;
 //! tests: a synthetic picture). [`Differ`] compares each new frame with the
-//! previous one in 64×64 tiles and returns only the changed rectangles, so a
-//! still screen costs almost nothing to share.
+//! previous one in 64×64 tiles and returns the area that changed, so a still
+//! screen costs almost nothing to share.
+//!
+//! All changes of one grab go out as one update (the smallest rectangle that
+//! holds every changed tile). The encoder then finds the exact changed parts
+//! inside it and sends them together, so the viewer gets a screen change as
+//! one piece instead of strip by strip (which showed as stutter: half old,
+//! half new picture).
 
 use core::num::{NonZeroU16, NonZeroUsize};
 
@@ -51,7 +57,9 @@ impl Differ {
         let rects = if full {
             vec![(0, 0, usize::from(frame.width), usize::from(frame.height))]
         } else {
-            self.changed_tiles(&frame)
+            bounding_box(&self.changed_tiles(&frame))
+                .into_iter()
+                .collect()
         };
         let updates = rects
             .into_iter()
@@ -94,6 +102,19 @@ impl Differ {
         }
         out
     }
+}
+
+/// The smallest rectangle `(x, y, w, h)` that holds all of `rects`.
+fn bounding_box(rects: &[(usize, usize, usize, usize)]) -> Option<(usize, usize, usize, usize)> {
+    let (mut left, mut top) = (usize::MAX, usize::MAX);
+    let (mut right, mut bottom) = (0, 0);
+    for &(x, y, w, h) in rects {
+        left = left.min(x);
+        top = top.min(y);
+        right = right.max(x + w);
+        bottom = bottom.max(y + h);
+    }
+    (right > left && bottom > top).then(|| (left, top, right - left, bottom - top))
 }
 
 /// Copies one rectangle of the frame into an update.
@@ -189,6 +210,30 @@ mod tests {
         assert_eq!((u[0].x, u[0].y), (64, 64));
         assert_eq!((u[0].width.get(), u[0].height.get()), (64, 36));
         assert_eq!(u[0].data.len(), 64 * 36 * 4);
+    }
+
+    #[test]
+    fn changes_in_one_grab_go_out_as_one_update() {
+        let mut d = Differ::default();
+        let _ = d.changes(solid(256, 256, 1));
+        // Two pixels far apart: top-left tile and bottom-right tile.
+        let mut f = solid(256, 256, 1);
+        f.bgra[0] = 9;
+        let i = (250 * 256 + 250) * 4;
+        f.bgra[i] = 9;
+        let u = d.changes(f);
+        assert_eq!(u.len(), 1);
+        assert_eq!((u[0].x, u[0].y), (0, 0));
+        assert_eq!((u[0].width.get(), u[0].height.get()), (256, 256));
+    }
+
+    #[test]
+    fn bounding_box_of_nothing_is_nothing() {
+        assert_eq!(bounding_box(&[]), None);
+        assert_eq!(
+            bounding_box(&[(64, 0, 64, 64), (0, 128, 64, 10)]),
+            Some((0, 0, 128, 138))
+        );
     }
 
     #[test]

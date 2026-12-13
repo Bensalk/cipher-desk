@@ -7,7 +7,8 @@
 //!   worker        (started by the service in the active session)
 //!   tray          (the status icon, started by the service as the signed-in person)
 //!   go-online     (from the tray icon or the Start menu, with the administrator prompt)
-//!   set ask=on|off  set networks=tailscale|any   (from the app, with the prompt)
+//!   set ask=on|off  set networks=tailscale|any  set graphics=on|off
+//!                                                (from the app, with the prompt)
 //!
 //! Admin commands the app runs take `--result <file>`: where to write the
 //! `KEY=value` result (the app's own folder; see `manage`).
@@ -100,7 +101,7 @@ fn main() {
         other => {
             eprintln!("unknown command: {other:?}");
             eprintln!(
-                "use: install | uninstall | start | stop | status | new-password | import-password | show-password | twostep-begin | twostep-finish CODE | twostep-off | set ask=on|off | set networks=tailscale|any | go-online"
+                "use: install | uninstall | start | stop | status | new-password | import-password | show-password | twostep-begin | twostep-finish CODE | twostep-off | set ask=on|off | set networks=tailscale|any | set graphics=on|off | go-online"
             );
             std::process::exit(2);
         }

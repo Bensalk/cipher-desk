@@ -87,6 +87,7 @@ pub fn run() -> anyhow::Result<()> {
             ))),
             tailnet_only: settings.tailnet_only,
         },
+        settings.graphics,
         &tx,
     )
     .context("start sharing")?;
@@ -108,6 +109,7 @@ pub fn run() -> anyhow::Result<()> {
                 second_factor: None,
                 tailnet_only: settings.tailnet_only,
             },
+            settings.graphics,
             &tx,
         ) {
             Ok(h) => Some(h),
@@ -120,6 +122,10 @@ pub fn run() -> anyhow::Result<()> {
     if !settings.tailnet_only {
         tracing::warn!("accepting connections from any network (Tailscale only is off)");
     }
+    tracing::info!(
+        graphics = settings.graphics,
+        "screen capture with the graphics chip"
+    );
     // "Unblock" in the tray menu clears the wrong-password blocks of both
     // listeners.
     link.set_unblockers(
@@ -239,6 +245,7 @@ pub fn run() -> anyhow::Result<()> {
 fn start(
     door: Door,
     config: HostConfig,
+    graphics: bool,
     tx: &mpsc::Sender<(Door, HostEvent)>,
 ) -> anyhow::Result<HostHandle> {
     let (host_tx, host_rx) = mpsc::channel::<HostEvent>();
@@ -255,7 +262,7 @@ fn start(
         .context("event thread")?;
     rdpv_host::start(
         config,
-        ServiceScreenCapture::default(),
+        ServiceScreenCapture::new(graphics),
         ServiceSendInputSink::default(),
         host_tx,
     )

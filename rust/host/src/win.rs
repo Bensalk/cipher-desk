@@ -1,4 +1,4 @@
-//! Windows screen capture (GDI) and input (SendInput) for Cipher Desk Host.
+//! Windows screen capture (GDI, or the graphics chip with DXGI desktop duplication) and input (SendInput) for Cipher Desk Host.
 //!
 //! This is the one module in the project that uses `unsafe`: Win32 calls have
 //! no safe wrapper. Every block says why it is sound. Limits that come from
@@ -10,10 +10,26 @@
 use core::ffi::c_void;
 
 use anyhow::Context as _;
+use windows::core::Interface as _;
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED,
+    DXGI_SAMPLE_DESC,
+};
+use windows::Win32::Graphics::Dxgi::{
+    IDXGIAdapter, IDXGIDevice, IDXGIOutput1, IDXGIOutputDuplication, IDXGIResource,
+    DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+};
 use windows::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-    ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC,
-    SRCCOPY,
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
+    GdiFlush, GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+    CAPTUREBLT, DIB_RGB_COLORS, HDC, SRCCOPY,
 };
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::{
@@ -93,7 +109,7 @@ impl FrameSource for ScreenCapture {
             let old = SelectObject(mem, bitmap.into());
             let blit = BitBlt(mem, 0, 0, w, h, Some(screen), 0, 0, SRCCOPY | CAPTUREBLT);
             if blit.is_ok() {
-                draw_cursor(mem);
+                draw_cursor(mem, 0, 0);
             }
             let mut info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
@@ -138,10 +154,12 @@ impl FrameSource for ScreenCapture {
 }
 
 /// Draws the mouse pointer into the captured picture (GDI copies leave it out).
+/// `dc` holds the part of the screen whose top-left corner is at
+/// (`origin_x`, `origin_y`) on the screen.
 ///
 /// # Safety
 /// `dc` must be a valid memory device context.
-unsafe fn draw_cursor(dc: HDC) {
+unsafe fn draw_cursor(dc: HDC, origin_x: i32, origin_y: i32) {
     let mut ci = CURSORINFO {
         cbSize: u32::try_from(core::mem::size_of::<CURSORINFO>()).unwrap_or(0),
         ..Default::default()
@@ -169,8 +187,8 @@ unsafe fn draw_cursor(dc: HDC) {
             };
             let _ = DrawIconEx(
                 dc,
-                ci.ptScreenPos.x - hx,
-                ci.ptScreenPos.y - hy,
+                ci.ptScreenPos.x - hx - origin_x,
+                ci.ptScreenPos.y - hy - origin_y,
                 ci.hCursor.into(),
                 0,
                 0,
@@ -438,27 +456,351 @@ impl InputSink for SendInputSink {
     }
 }
 
+// -------- Screen capture with the graphics chip (DXGI Desktop Duplication) --------
+
+/// The pointer is drawn into this square around its position (big enough for
+/// large accessibility pointers).
+const POINTER_BOX: i32 = 192;
+
+/// Draws the mouse pointer into a picture grabbed by the graphics chip (it
+/// leaves the pointer out). Only the square around the pointer goes through
+/// GDI, so this stays cheap.
+fn draw_pointer_into(frame: &mut Frame) {
+    let (w, h) = (i32::from(frame.width), i32::from(frame.height));
+    let mut ci = CURSORINFO {
+        cbSize: u32::try_from(core::mem::size_of::<CURSORINFO>()).unwrap_or(0),
+        ..Default::default()
+    };
+    // SAFETY: `ci` is a correctly sized CURSORINFO that Windows fills in.
+    let showing = unsafe { GetCursorInfo(&mut ci).is_ok() } && ci.flags == CURSOR_SHOWING;
+    if !showing {
+        return;
+    }
+    let bw = POINTER_BOX.min(w);
+    let bh = POINTER_BOX.min(h);
+    if bw <= 0 || bh <= 0 {
+        return;
+    }
+    let left = (ci.ptScreenPos.x - POINTER_BOX / 3).clamp(0, w - bw);
+    let top = (ci.ptScreenPos.y - POINTER_BOX / 3).clamp(0, h - bh);
+    let (bwu, bhu) = (bw as usize, bh as usize);
+    let (lu, tu, fw) = (left as usize, top as usize, usize::from(frame.width));
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: u32::try_from(core::mem::size_of::<BITMAPINFOHEADER>()).unwrap_or(40),
+            biWidth: bw,
+            biHeight: -bh, // negative: rows from the top
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // SAFETY: every handle made here is checked and released before the block
+    // ends. `bits` points to the DIB section's own bw × bh × 4 bytes (32-bit,
+    // top-down, no row padding at 32 bits per pixel) and is only used while
+    // the DIB exists; the frame rows read and written lie inside the frame
+    // because the box was clamped to the frame size above.
+    unsafe {
+        let screen = GetDC(None);
+        if screen.is_invalid() {
+            return;
+        }
+        let mem = CreateCompatibleDC(Some(screen));
+        let mut bits: *mut c_void = core::ptr::null_mut();
+        let dib = CreateDIBSection(Some(mem), &info, DIB_RGB_COLORS, &mut bits, None, 0);
+        if let Ok(dib) = dib {
+            if !bits.is_null() {
+                let old = SelectObject(mem, dib.into());
+                let pixels = core::slice::from_raw_parts_mut(bits.cast::<u8>(), bwu * bhu * 4);
+                for row in 0..bhu {
+                    let src = ((tu + row) * fw + lu) * 4;
+                    pixels[row * bwu * 4..(row + 1) * bwu * 4]
+                        .copy_from_slice(&frame.bgra[src..src + bwu * 4]);
+                }
+                draw_cursor(mem, left, top);
+                let _ = GdiFlush();
+                for row in 0..bhu {
+                    let dst = ((tu + row) * fw + lu) * 4;
+                    frame.bgra[dst..dst + bwu * 4]
+                        .copy_from_slice(&pixels[row * bwu * 4..(row + 1) * bwu * 4]);
+                }
+                SelectObject(mem, old);
+            }
+            let _ = DeleteObject(dib.into());
+        }
+        let _ = DeleteDC(mem);
+        ReleaseDC(None, screen);
+    }
+}
+
+/// One open "desktop duplication" of the main screen.
+struct Duplicator {
+    context: ID3D11DeviceContext,
+    duplication: IDXGIOutputDuplication,
+    staging: ID3D11Texture2D,
+    width: u16,
+    height: u16,
+}
+
+impl Duplicator {
+    /// Opens the screen at desktop position (0, 0), the same one GDI grabs.
+    fn open() -> anyhow::Result<Self> {
+        // SAFETY: plain Direct3D/DXGI calls; every out-pointer is a local
+        // Option the call fills in, and each result is checked before use.
+        unsafe {
+            let mut device: Option<ID3D11Device> = None;
+            let mut context: Option<ID3D11DeviceContext> = None;
+            D3D11CreateDevice(
+                None::<&IDXGIAdapter>,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )
+            .context("graphics device")?;
+            let device = device.context("no graphics device")?;
+            let context = context.context("no graphics device context")?;
+            let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?;
+            let mut index = 0;
+            let output = loop {
+                let output = adapter
+                    .EnumOutputs(index)
+                    .context("the main screen is not on this graphics chip")?;
+                let desc = output.GetDesc()?;
+                if desc.DesktopCoordinates.left == 0 && desc.DesktopCoordinates.top == 0 {
+                    break output;
+                }
+                index += 1;
+            };
+            let duplication = output
+                .cast::<IDXGIOutput1>()?
+                .DuplicateOutput(&device)
+                .context("screen duplication")?;
+            let desc = duplication.GetDesc();
+            if desc.Rotation != DXGI_MODE_ROTATION_IDENTITY
+                && desc.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED
+            {
+                anyhow::bail!("the screen is rotated");
+            }
+            let width = u16::try_from(desc.ModeDesc.Width).context("screen width")?;
+            let height = u16::try_from(desc.ModeDesc.Height).context("screen height")?;
+            let texture = D3D11_TEXTURE2D_DESC {
+                Width: desc.ModeDesc.Width,
+                Height: desc.ModeDesc.Height,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_STAGING,
+                BindFlags: 0,
+                CPUAccessFlags: u32::try_from(D3D11_CPU_ACCESS_READ.0).unwrap_or(0x20000),
+                MiscFlags: 0,
+            };
+            let mut staging: Option<ID3D11Texture2D> = None;
+            device
+                .CreateTexture2D(&texture, None, Some(&mut staging))
+                .context("copy texture")?;
+            Ok(Self {
+                context,
+                duplication,
+                staging: staging.context("no copy texture")?,
+                width,
+                height,
+            })
+        }
+    }
+
+    /// The newest screen picture, or `None` if nothing changed since the last
+    /// one. An error means this duplication can't be used any more (screen
+    /// mode change, desktop switch, ...): open a new one.
+    fn grab(&mut self) -> anyhow::Result<Option<Frame>> {
+        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+        let mut resource: Option<IDXGIResource> = None;
+        // SAFETY: `info` and `resource` are locals the call fills in.
+        let acquired = unsafe {
+            self.duplication
+                .AcquireNextFrame(0, &mut info, &mut resource)
+        };
+        match acquired {
+            Ok(()) => {}
+            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
+            Err(e) => return Err(anyhow::Error::new(e).context("next screen picture")),
+        }
+        let frame = self.copy(resource);
+        // SAFETY: a frame was acquired above and is released exactly once.
+        let _ = unsafe { self.duplication.ReleaseFrame() };
+        frame.map(Some)
+    }
+
+    fn copy(&mut self, resource: Option<IDXGIResource>) -> anyhow::Result<Frame> {
+        let texture = resource
+            .context("no screen picture")?
+            .cast::<ID3D11Texture2D>()
+            .context("screen picture")?;
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: `desc` is a local the call fills in.
+        unsafe { texture.GetDesc(&mut desc) };
+        if desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
+            || desc.Width != u32::from(self.width)
+            || desc.Height != u32::from(self.height)
+        {
+            anyhow::bail!("screen picture format changed");
+        }
+        let (w, h) = (usize::from(self.width), usize::from(self.height));
+        let mut bgra = vec![0u8; w * h * 4];
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: the staging texture has the same size and format as the
+        // screen picture (checked above). While it is mapped, `pData` points
+        // to `RowPitch` bytes per row for `h` rows, and each row holds at
+        // least `w × 4` bytes, so every slice read here is inside the mapping.
+        // It is unmapped before the block ends.
+        unsafe {
+            self.context.CopyResource(&self.staging, &texture);
+            self.context
+                .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .context("read screen picture")?;
+            let pitch = mapped.RowPitch as usize;
+            let base = mapped.pData.cast::<u8>().cast_const();
+            if !base.is_null() && pitch >= w * 4 {
+                for row in 0..h {
+                    let src = core::slice::from_raw_parts(base.add(row * pitch), w * 4);
+                    bgra[row * w * 4..(row + 1) * w * 4].copy_from_slice(src);
+                }
+            }
+            self.context.Unmap(&self.staging, 0);
+            if base.is_null() || pitch < w * 4 {
+                anyhow::bail!("screen picture could not be read");
+            }
+        }
+        Ok(Frame {
+            width: self.width,
+            height: self.height,
+            bgra,
+        })
+    }
+}
+
+/// Screen capture with the graphics chip (Windows "desktop duplication"). Only
+/// changed screens are copied, and the copy is done by the graphics chip, so a
+/// busy screen costs the processor less than GDI. Falls back to GDI by itself
+/// whenever it can't be used (sign-in screen, some drivers, a screen mode
+/// change), and tries again a little later.
+#[derive(Default)]
+pub struct GraphicsCapture {
+    duplicator: Option<Duplicator>,
+    /// The last picture without the pointer (reused while nothing changes).
+    last: Option<Frame>,
+    retry_at: Option<std::time::Instant>,
+    last_error: Option<String>,
+}
+
+impl GraphicsCapture {
+    fn note(&mut self, e: &anyhow::Error) {
+        let message = format!("{e:#}");
+        if self.last_error.as_deref() != Some(message.as_str()) {
+            tracing::info!(error = %message, "graphics screen capture not available; using GDI");
+            self.last_error = Some(message);
+        }
+    }
+
+    /// Stops using the graphics chip until the next [`Self::capture`] (e.g.
+    /// on the sign-in screen, where it isn't allowed).
+    fn pause(&mut self) {
+        self.duplicator = None;
+        self.last = None;
+        self.retry_at = None;
+    }
+
+    fn capture(&mut self, gdi: &mut ScreenCapture) -> anyhow::Result<Frame> {
+        let now = std::time::Instant::now();
+        if self.duplicator.is_none() && self.retry_at.is_none_or(|t| now >= t) {
+            match Duplicator::open() {
+                Ok(d) => {
+                    if self.last_error.take().is_some() || self.retry_at.is_none() {
+                        tracing::info!("screen capture with the graphics chip");
+                    }
+                    self.duplicator = Some(d);
+                    self.last = None;
+                }
+                Err(e) => {
+                    self.note(&e);
+                    self.retry_at = Some(now + std::time::Duration::from_secs(5));
+                }
+            }
+        }
+        if let Some(d) = self.duplicator.as_mut() {
+            match d.grab() {
+                Ok(Some(frame)) => self.last = Some(frame),
+                Ok(None) => {}
+                Err(e) => {
+                    self.note(&e);
+                    self.duplicator = None;
+                    self.last = None;
+                    self.retry_at = Some(now + std::time::Duration::from_secs(1));
+                }
+            }
+            if let Some(last) = &self.last {
+                let mut frame = last.clone();
+                draw_pointer_into(&mut frame);
+                return Ok(frame);
+            }
+        }
+        gdi.capture()
+    }
+}
+
 // -------- Host service: capture and input that follow the input desktop --------
 
 /// Screen capture for the Host **service** worker: before each grab it attaches
 /// the thread to the current input desktop, so it also shows the sign-in and
 /// lock screens. Falls back to a plain grab if the desktop can't be followed.
+/// With `graphics` on, the normal desktop is grabbed with the graphics chip
+/// ([`GraphicsCapture`]); the sign-in and lock screens always use GDI.
 #[derive(Default)]
-pub struct ServiceScreenCapture(ScreenCapture);
+pub struct ServiceScreenCapture {
+    gdi: ScreenCapture,
+    graphics: Option<GraphicsCapture>,
+}
+
+impl ServiceScreenCapture {
+    pub fn new(graphics: bool) -> Self {
+        Self {
+            gdi: ScreenCapture,
+            graphics: graphics.then(GraphicsCapture::default),
+        }
+    }
+}
 
 impl FrameSource for ServiceScreenCapture {
     fn size(&mut self) -> (u16, u16) {
         let _ = crate::win_desktop::follow_input_desktop();
-        self.0.size()
+        self.gdi.size()
     }
 
     fn capture(&mut self) -> anyhow::Result<Frame> {
         // A desktop switch (login → desktop, UAC) is normal; keep going even if
         // this attach momentarily fails.
-        if let Err(e) = crate::win_desktop::follow_input_desktop() {
+        let desktop = crate::win_desktop::follow_input_desktop();
+        if let Err(e) = &desktop {
             tracing::debug!(error = %e, "could not follow the input desktop");
         }
-        self.0.capture()
+        match (&mut self.graphics, desktop) {
+            (Some(g), Ok(name)) if name.eq_ignore_ascii_case("Default") => g.capture(&mut self.gdi),
+            (Some(g), _) => {
+                g.pause();
+                self.gdi.capture()
+            }
+            (None, _) => self.gdi.capture(),
+        }
     }
 }
 

@@ -11,7 +11,7 @@ publish.workspace = true
 rdpv-core = { path = "../core" }
 # Copy of the IronRDP server for the 0.12 crates (see its README). QOIZ is the
 # lossless codec behind the viewer's "Best quality" setting.
-ironrdp-server = { path = "../third_party/ironrdp-server", features = ["qoiz"] }
+ironrdp-server = { path = "../third_party/ironrdp-server", features = ["qoiz", "rayon"] }
 ironrdp-cliprdr.workspace = true
 ironrdp-core.workspace = true
 ironrdp-pdu.workspace = true
@@ -31,6 +31,10 @@ qrcode = { version = "0.14", default-features = false }
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_HiDpi",

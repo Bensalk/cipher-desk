@@ -14,6 +14,7 @@ class HostServiceStatus {
     this.twoStep = false,
     this.ask = false,
     this.tailscaleOnly = true,
+    this.graphics = false,
     this.needsUpdate = false,
   });
 
@@ -31,6 +32,10 @@ class HostServiceStatus {
 
   /// Connections are accepted only over Tailscale.
   final bool tailscaleOnly;
+
+  /// The screen is grabbed with the graphics chip (falls back to the usual
+  /// way by itself when it can't be used).
+  final bool graphics;
 
   /// The installed service is older than this app (or in an unsafe place):
   /// offer to update it.
@@ -142,6 +147,7 @@ class HostService {
       twoStep: m['TWOSTEP'] == '1',
       ask: m['ASK'] == '1',
       tailscaleOnly: m['TAILSCALE_ONLY'] != '0',
+      graphics: m['GRAPHICS'] == '1',
       needsUpdate: m['NEEDS_UPDATE'] == '1',
     );
   }
@@ -229,6 +235,13 @@ class HostService {
   /// (restarts sharing).
   static Future<void> setTailscaleOnly(bool on) async {
     await _elevated('set networks=${on ? 'tailscale' : 'any'}');
+    await _readResult();
+  }
+
+  /// Grab the screen with the graphics chip, or the usual way
+  /// (restarts sharing).
+  static Future<void> setGraphics(bool on) async {
+    await _elevated('set graphics=${on ? 'on' : 'off'}');
     await _readResult();
   }
 

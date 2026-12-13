@@ -1153,6 +1153,11 @@ impl RdpServer {
             return Ok((RunState::DeactivationReactivation { desktop_size }, encoder));
         }
 
+        // Cipher Desk: encode every part of this update first, then write
+        // them in one go. Writing each part as soon as it is encoded left
+        // gaps on the network while the next part was still being encoded;
+        // the viewer then painted the change strip by strip (stutter).
+        let mut out: Vec<u8> = Vec::new();
         let mut encoder_iter = encoder.update(update);
         loop {
             let Some(fragmenter) = encoder_iter.next().await else {
@@ -1165,11 +1170,11 @@ impl RdpServer {
             }
 
             while let Some(len) = fragmenter.next(buffer) {
-                writer
-                    .write_all(&buffer[..len])
-                    .await
-                    .context("failed to write display update")?;
+                out.extend_from_slice(&buffer[..len]);
             }
+        }
+        if !out.is_empty() {
+            writer.write_all(&out).await.context("failed to write display update")?;
         }
 
         Ok((RunState::Continue, encoder))
@@ -1546,11 +1551,12 @@ impl RdpServer {
                 }
                 CapabilitySet::Bitmap(b) => {
                     // Cipher Desk: the viewer's quality setting. A viewer that
-                    // asks for 16-bit colour wants the least data ("Speed");
-                    // otherwise send sharp RemoteFX. Lossless QOIZ, when the
-                    // viewer offers it, does not use these values.
+                    // asks for 16-bit colour wants less data ("Speed"): the
+                    // usual RemoteFX values (the coarser "Small" ones looked
+                    // too poor); otherwise send sharp RemoteFX. Lossless QOIZ,
+                    // when the viewer offers it, does not use these values.
                     update_codecs.set_rfx_quality(if b.pref_bits_per_pix <= 16 {
-                        RfxQuality::Small
+                        RfxQuality::Normal
                     } else {
                         RfxQuality::Sharp
                     });

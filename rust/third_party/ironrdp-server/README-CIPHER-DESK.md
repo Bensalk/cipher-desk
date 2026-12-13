@@ -13,9 +13,12 @@ Changes from 0.13.0:
 - `Cargo.toml`: IronRDP 0.12 crate family; optional helpers removed (their
   features are kept as empty names so the source still builds). The lossless
   `qoi` / `qoiz` codecs are kept, with the same libraries as the viewer side.
+  The `rayon` feature works again as upstream (RemoteFX tiles encoded on all
+  CPU cores); Cipher Desk's host turns it on.
 - `encoder/rfx.rs`, `encoder/mod.rs`, `server.rs`: RemoteFX quantisation
   follows the viewer's quality setting (`RfxQuality`): sharpest values for a
-  32-bit colour viewer, coarser ones for a viewer that asks for 16-bit colour.
+  32-bit colour viewer, the usual (default) values for a viewer that asks for
+  16-bit colour ("Speed").
   Upstream always uses the default values.
 - `server.rs`: `set_honor_client_desktop_size` takes an optional size in
   acceptor 0.12; `serve()` added so the caller binds the port itself; CredSSP
@@ -48,6 +51,9 @@ Changes from 0.13.0:
   stays silent is closed and reported to the connection handler with
   `SILENT_CONNECTION` (exported), so the lockout counts it. Connections are
   served one at a time, so a silent one used to block everyone for 30 seconds.
+- `server.rs`: all parts of one display update are encoded first and then
+  written in one go (upstream writes each part as soon as it is encoded), so
+  the viewer gets a screen change as one piece instead of strip by strip.
 - `helper.rs`: `cert.tbs_certificate` / `.subject_public_key_info` are now
   `cert.tbs_certificate()` / `.subject_public_key_info()` — `x509-cert` 0.3.0
   made these fields private and added matching accessor methods with the
