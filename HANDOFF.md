@@ -3,12 +3,12 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 13 Dec 2026 (v1.2.4 draft built and verified)._
+_Last updated: 13 Dec 2026 (v1.2.4 published, Latest)._
 
 ## Current branch and build
 
-- **v1.2.4 DRAFT built and verified** (release run 49082866977; APK, MSI and ZIP
-  checksums OK, same signing key as v1.2.3). Waiting for Bensal to publish.
+- **v1.2.4 published (Latest)** (release run 49082866977; APK, MSI and ZIP
+  checksums OK, same signing key as v1.2.3). Published by Bensal 13 Dec.
   Fix: Host told the viewer nothing when the screen resolution changed between
   agreeing the session size and starting the picture (e.g. while "Ask to
   connect" waits for Allow), so the viewer kept the old size and showed a
@@ -20,7 +20,7 @@ _Last updated: 13 Dec 2026 (v1.2.4 draft built and verified)._
   `a_resolution_change_while_asking_still_resizes_the_viewer` fails 5/5
   without the fix. Optional check for Bensal: Ask to connect on, change the
   host's resolution while the question shows, then Allow.
-- **main**: v1.2.0 to v1.2.3 all published (v1.2.3 = Latest). Bensal tested v1.2.3:
+- **main**: v1.2.0 to v1.2.4 all published (v1.2.4 = Latest). Bensal tested v1.2.3:
   Num/Caps Lock lights, number pad and Caps match on PC to PC. He also
   confirmed the Android keyboard now moves freely (no more bit-by-bit drag).
   He asked for no new Cipher Desk build for 2 to 3 days (from 12 Dec).
