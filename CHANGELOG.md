@@ -4,6 +4,10 @@ Download any version from the [Releases page](https://github.com/Bensalk/cipher-
 
 ## v1.2.11 (14 Dec 2026)
 
+### Changed
+- **"Use graphics for screen capture" is now on by default** for always-on sharing (it is no longer marked as a test). It made the picture noticeably smoother in testing. Turn it off on the Share screen page if the picture looks wrong; it also switches back to the usual way by itself when the graphics chip can't be used.
+- **New Share screen connections start at Best quality** (exact pixels, the same as the other computer's screen). Existing connections keep the quality you chose.
+
 ### New
 - **A progress bar when you send files to the remote computer** (Send a file, or copy on this device and paste there). It shows how much the remote computer has taken so far, and a short message when it is done. Before, only files coming from the remote computer showed a bar. Works with any Share screen or Windows Remote Desktop computer; nothing to update there.
 

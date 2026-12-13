@@ -48,6 +48,9 @@ class _ConnectionFormScreenState extends State<ConnectionFormScreen> {
   // Share screen connection starts with copy and paste on.
   bool _clipboardTouched = false;
   late ConnectionMethod _method;
+  /// The person picked a picture quality themselves (then a method change
+  /// leaves it alone).
+  bool _qualityTouched = false;
   late PictureQuality _quality;
   Map<String, String> _problems = const {};
   bool _submitted = false;
@@ -184,6 +187,13 @@ class _ConnectionFormScreenState extends State<ConnectionFormScreen> {
                           !_clipboardTouched &&
                           m == ConnectionMethod.shareScreen) {
                         _clipboard = ClipboardMode.both;
+                      }
+                      // New Share screen connections start at Best quality
+                      // (exact pixels; smooth with Cipher Desk Host).
+                      if (widget.existing == null && !_qualityTouched) {
+                        _quality = m == ConnectionMethod.shareScreen
+                            ? PictureQuality.best
+                            : PictureQuality.balanced;
                       }
                     });
                     _revalidate();
@@ -333,7 +343,10 @@ class _ConnectionFormScreenState extends State<ConnectionFormScreen> {
                       for (final q in PictureQuality.values)
                         DropdownMenuItem(value: q, child: Text(q.label)),
                     ],
-                    onChanged: (v) => setState(() => _quality = v ?? PictureQuality.balanced),
+                    onChanged: (v) => setState(() {
+                      _qualityTouched = true;
+                      _quality = v ?? PictureQuality.balanced;
+                    }),
                   ),
                 ],
                 if (_method.supportsClipboard) ...[

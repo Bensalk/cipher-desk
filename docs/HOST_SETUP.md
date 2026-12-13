@@ -79,8 +79,8 @@ this computer's ordinary LAN interface, not its Tailscale one, and
 "Only over Tailscale" refuses it. Turn that toggle off (and rely on the
 VPN/firewall setup above instead) if you use a subnet router this way.
 
-**"Use graphics for screen capture (test)"** (always-on sharing, off by
-default) grabs the screen with the graphics chip (Windows desktop duplication)
+**"Use graphics for screen capture"** (always-on sharing, on by default)
+grabs the screen with the graphics chip (Windows desktop duplication)
 instead of GDI. Any graphics chip works, including the one built into the
 processor. The sign-in and lock screens always use GDI, and if the graphics
 chip can't be used (some drivers, a rotated screen, a screen mode change) the
