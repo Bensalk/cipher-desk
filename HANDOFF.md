@@ -3,10 +3,23 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 12 Dec 2026 (v1.2.3 published; Dependabot review done)._
+_Last updated: 13 Dec 2026 (v1.2.4 draft built and verified)._
 
 ## Current branch and build
 
+- **v1.2.4 DRAFT built and verified** (release run 49082866977; APK, MSI and ZIP
+  checksums OK, same signing key as v1.2.3). Waiting for Bensal to publish.
+  Fix: Host told the viewer nothing when the screen resolution changed between
+  agreeing the session size and starting the picture (e.g. while "Ask to
+  connect" waits for Allow), so the viewer kept the old size and showed a
+  cut-off picture. `ScreenDisplay::request_initial_size` now records the size
+  the viewer confirmed and `updates()` starts the capture loop from it, so the
+  first grab sends a resize. Found from the flaky Windows test
+  `a_resolution_change_resizes_the_viewer` (it was a real race, reproduced
+  with a 300 ms delay); regression test
+  `a_resolution_change_while_asking_still_resizes_the_viewer` fails 5/5
+  without the fix. Optional check for Bensal: Ask to connect on, change the
+  host's resolution while the question shows, then Allow.
 - **main**: v1.2.0 to v1.2.3 all published (v1.2.3 = Latest). Bensal tested v1.2.3:
   Num/Caps Lock lights, number pad and Caps match on PC to PC. He also
   confirmed the Android keyboard now moves freely (no more bit-by-bit drag).
@@ -395,10 +408,9 @@ this string as part of every future version bump.~~
   for those machine problems or if no test progress shows within 600 s, prints a
   warning for every retry, and never retries a real test failure. If the job is
   red now, read its annotation before suspecting the machine.
-- Windows `loopback::a_resolution_change_resizes_the_viewer` (45 s wait) also
-  failed on its own twice on 12 to 13 Dec, then passed on re-run. NOT masked: it
-  may be a rare real race in the host's resize round-trip. Worth a proper look
-  (Opus) before the next release; do not just raise the limit.
+- Windows `loopback::a_resolution_change_resizes_the_viewer` failures on 12 to
+  13 Dec were a real Host race, fixed in v1.2.4. If it fails again, treat it as
+  a bug, not a flake.
 - A dispatched workflow run can occasionally get stuck reporting `status:
   queued` indefinitely, with `gh api .../cancel` rejecting with HTTP 409. This
   is a GitHub-side anomaly — don't fight it; just dispatch a fresh run.
