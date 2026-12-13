@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.12 (14 Dec 2026)
+
+### New
+- **The file progress bar can be made smaller.** While files are copying, tap the small arrows button on the bar to fold it into a little see-through chip in the top-left corner that shows only the percentage, so it no longer covers the remote screen. Tap the chip to open the bar again (the Cancel button for incoming files is there). The bar is also a little more see-through.
+
 ## v1.2.11 (14 Dec 2026)
 
 ### Changed

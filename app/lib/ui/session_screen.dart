@@ -280,6 +280,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// The bar shows files going TO the remote computer (it pulls them; there
   /// is nothing to cancel here).
   bool _transferSending = false;
+  /// The bar can be folded into a small see-through chip so it does not cover
+  /// the remote screen during a long copy. It stays as the person left it.
+  bool _transferMinimized = false;
   /// Hides the sending bar if the remote stops asking for more (its paste
   /// was cancelled there).
   Timer? _sendWatch;
@@ -1578,14 +1581,48 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                     : FilterQuality.medium,
               ),
             ),
-            if (_transferProgress != null)
+            if (_transferProgress != null && _transferMinimized)
+              Positioned(
+                left: 6,
+                top: 6,
+                child: Material(
+                  key: const Key('transfer-progress-min'),
+                  color: Theme.of(context).colorScheme.surface.withAlpha(130),
+                  borderRadius: BorderRadius.circular(16),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => setState(() => _transferMinimized = false),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              value: _transferProgress,
+                              strokeWidth: 2.5,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text('${(_transferProgress! * 100).round()}%'),
+                          const SizedBox(width: 6),
+                          const Icon(Icons.open_in_full, size: 14),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (_transferProgress != null && !_transferMinimized)
               Positioned(
                 left: 0,
                 right: 0,
                 top: 0,
                 child: Material(
                   key: const Key('transfer-progress'),
-                  color: Theme.of(context).colorScheme.surface.withAlpha(217),
+                  color: Theme.of(context).colorScheme.surface.withAlpha(170),
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(12, 6, 4, 8),
                     child: Row(
@@ -1606,19 +1643,28 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                             ],
                           ),
                         ),
-                        if (!_transferSending)
-                          IconButton(
-                          key: const Key('transfer-cancel'),
-                          icon: const Icon(Icons.close),
-                          tooltip: 'Cancel this copy',
+                        IconButton(
+                          key: const Key('transfer-minimize'),
+                          icon: const Icon(Icons.close_fullscreen),
+                          tooltip: 'Make smaller',
                           iconSize: 20,
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                          onPressed: () {
-                            _session.cancelIncomingFiles();
-                            setState(() => _transferProgress = null);
-                          },
+                          onPressed: () => setState(() => _transferMinimized = true),
                         ),
+                        if (!_transferSending)
+                          IconButton(
+                            key: const Key('transfer-cancel'),
+                            icon: const Icon(Icons.close),
+                            tooltip: 'Cancel this copy',
+                            iconSize: 20,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                            onPressed: () {
+                              _session.cancelIncomingFiles();
+                              setState(() => _transferProgress = null);
+                            },
+                          ),
                       ],
                     ),
                   ),

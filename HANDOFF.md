@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 14 Dec 2026 (v1.2.11 DRAFT waiting for Bensal; v1.2.10 published)._
+_Last updated: 14 Dec 2026 (v1.2.11 published and installed; v1.2.12 in progress on branch `minimize-progress`)._
 
 ## Current branch and build
 
@@ -16,7 +16,13 @@ _Last updated: 14 Dec 2026 (v1.2.11 DRAFT waiting for Bensal; v1.2.10 published)
   built-in keyboard top strip (Windows blocks it from another program; Ctrl+
   Shift+Esc opens Task Manager). Needs a tablet test: open the panel near the
   bottom, X stays visible and closes it.
-- **v1.2.11 DRAFT (waiting for Bensal to publish)** (release run 49158383047
+- **v1.2.12 (in progress, branch `minimize-progress`)**: the file progress bar in
+  `session_screen.dart` has a minimize button; minimized it is a small see-through
+  chip (top-left, percentage only, tap to open again); `_transferMinimized`
+  stays as the person left it. Bar background more see-through (alpha 170).
+  Bensal asked for this (the bar covered the screen during long copies).
+- **v1.2.11 published, installed on PC and tablet; progress bar confirmed
+  working** (release run 49158383047
   on main `c9688dc`; 10 assets; APK, MSI, ZIP checksums OK; same signing key).
   Progress bar when sending files to the host (`xfer::SendProgress`, counted
   from the host's file-contents requests; `SessionEvent::SendProgress`; bridge
@@ -38,9 +44,7 @@ _Last updated: 14 Dec 2026 (v1.2.11 DRAFT waiting for Bensal; v1.2.10 published)
      full-frame Differ compare; wait on AcquireNextFrame instead of a timer.
   2. Pointer sent separately (RDP pointer updates) so the mouse moves
      without resending the picture.
-  3. Windows "Copying…" box on the host when pasting (virtual files /
-     IDataObject with delayed streams instead of the Received folder).
-  4. Several viewers at once (tablet + laptop on one host).
+  3. Several viewers at once (tablet + laptop on one host).
   Older: Wake-on-LAN, resume broken file copy, sharper picture on his 2K
   receiver screen, UI polish, Normal-quality check above, graphics capture
   for in-app (non-service) Share screen.
