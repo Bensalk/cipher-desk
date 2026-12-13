@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 14 Dec 2026 (v1.2.10 DRAFT waiting for Bensal; v1.2.9 published and Latest)._
+_Last updated: 14 Dec 2026 (v1.2.11 DRAFT waiting for Bensal; v1.2.10 published)._
 
 ## Current branch and build
 
@@ -16,7 +16,37 @@ _Last updated: 14 Dec 2026 (v1.2.10 DRAFT waiting for Bensal; v1.2.9 published a
   built-in keyboard top strip (Windows blocks it from another program; Ctrl+
   Shift+Esc opens Task Manager). Needs a tablet test: open the panel near the
   bottom, X stays visible and closes it.
-- **v1.2.10 DRAFT (waiting for Bensal to publish and test)** (release run
+- **v1.2.11 DRAFT (waiting for Bensal to publish)** (release run 49158383047
+  on main `c9688dc`; 10 assets; APK, MSI, ZIP checksums OK; same signing key).
+  Progress bar when sending files to the host (`xfer::SendProgress`, counted
+  from the host's file-contents requests; `SessionEvent::SendProgress`; bridge
+  sends `UpdateKind::FilesIncoming` with label `send-progress`; Dart shows
+  "Sending files… %", no cancel button, hides after 15 s without progress,
+  "Sent to the remote computer" snackbar). Graphics capture now ON by default
+  (`config.txt` `graphics` defaults on unless "off"; v1.2.10 installs wrote
+  `graphics=off` explicitly and keep it), "(test)" removed from the switch.
+  New Share screen connections start at Best quality (`connection_form.dart`,
+  unless the person picks a quality). No test needed (Bensal said he won't
+  test today).
+- **Bensal's v1.2.10 test (14 Dec):** graphics capture works on the Server PC,
+  lock screen and sign-in fine, stutter now minimal; High is smooth and
+  exact; he says Normal looks worse than before (code unchanged for
+  Balanced: Sharp quant, same encoder) — open: ask him to try Normal with
+  graphics off on his 2K display in Wayanad.
+- **Saved queue — ask Bensal before starting each, in this order:**
+  1. Graphics capture improvements: use DXGI dirty/move rects instead of the
+     full-frame Differ compare; wait on AcquireNextFrame instead of a timer.
+  2. Pointer sent separately (RDP pointer updates) so the mouse moves
+     without resending the picture.
+  3. Windows "Copying…" box on the host when pasting (virtual files /
+     IDataObject with delayed streams instead of the Received folder).
+  4. Several viewers at once (tablet + laptop on one host).
+  Older: Wake-on-LAN, resume broken file copy, sharper picture on his 2K
+  receiver screen, UI polish, Normal-quality check above, graphics capture
+  for in-app (non-service) Share screen.
+- **v1.2.10 published.** Bensal's laptop is also a host (shares to the
+  tablet): it needs the Update button too.
+- **v1.2.10 published (details)** (release run
   49148666104 on main `1aec875`; 10 assets; APK, MSI, ZIP checksums OK; same
   signing key). Stutter fix for Share screen (Bensal: stutter on every viewer,
   every quality, also on home Wi-Fi without Tailscale; his video showed the
