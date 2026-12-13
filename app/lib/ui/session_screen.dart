@@ -23,6 +23,7 @@ import '../session/numpad_keys.dart';
 import '../session/windows_locks.dart';
 import '../session/scancodes.dart';
 import '../session/soft_keyboard.dart';
+import '../session/touch_spot.dart';
 import '../session/touch_taps.dart';
 import '../src/rust/api/errors.dart';
 import '../src/rust/api/info.dart' show coreSummary;
@@ -141,6 +142,52 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// Makes a finger double-tap a real double-click on the remote computer.
   final DoubleTapSnap _taps = DoubleTapSnap();
   final Stopwatch _clock = Stopwatch()..start();
+
+  /// A small pointer under the finger while touching (not in Pointer mode),
+  /// so it is easy to see where a tap lands. Drawn here; clicks are unchanged.
+  final TouchSpot _spot = TouchSpot();
+  Timer? _spotTimer;
+
+  /// Redraws now, and again when the touch pointer should disappear.
+  void _spotChanged() {
+    _spotTimer?.cancel();
+    _spotTimer = null;
+    final at = _spot.hideAt;
+    if (at != null) {
+      final wait = at - _clock.elapsed;
+      _spotTimer = Timer(wait.isNegative ? Duration.zero : wait, () {
+        if (!mounted) return;
+        _spot.visibleAt(_clock.elapsed); // forgets it once its time is up
+        _spotChanged();
+      });
+    }
+    if (mounted) setState(() {});
+  }
+
+  /// One finger on the picture: the pointer goes under it. Two fingers (pinch
+  /// or scroll) or Pointer mode: none.
+  void _spotFromFinger(PointerEvent e, Size box) {
+    if (!_touchKinds.contains(e.kind)) return;
+    if (_trackpad || _touches != 1 || _pinched) {
+      if (_spot.hideAt != null) {
+        _spot.hide();
+        _spotChanged();
+      }
+      return;
+    }
+    final p = _toRemote(e.localPosition, box);
+    if (p == null) return;
+    _spot.touch(p.$1, p.$2, _clock.elapsed);
+    _spotChanged();
+  }
+
+  /// All fingers lifted: the pointer goes shortly after.
+  void _spotLifted(PointerEvent e) {
+    if (!_touchKinds.contains(e.kind) || _touches != 0) return;
+    if (_spot.hideAt == null) return;
+    _spot.lift(_clock.elapsed);
+    _spotChanged();
+  }
 
   /// Recent taps and lock-key syncs, added to Report Problem's log so a touch
   /// or lock-key problem can be seen. Positions and on/off states only: never
@@ -842,6 +889,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _clipTimer?.cancel();
     _backgroundTimer?.cancel();
     _receivedBatchTimer?.cancel();
+    _spotTimer?.cancel();
     if (_serviceStarted) SessionService.stop();
     if (!_ended) {
       // Leaving the screen ends the session; record it before the stream is cancelled.
@@ -1100,6 +1148,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     }
     _session.mouseButton(x: p.$1, y: p.$2, button: button, down: true);
     _session.mouseButton(x: p.$1, y: p.$2, button: button, down: false);
+    if (!_trackpad) {
+      // Show the exact spot the click went to (for the second tap of a
+      // double-tap, the first tap's spot).
+      _spot.clicked(p.$1, p.$2, _clock.elapsed, fingerDown: _touches > 0);
+      _spotChanged();
+    }
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
@@ -1380,17 +1434,25 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             },
             child: Listener(
               onPointerHover: (e) => _pointer(e, box),
-              onPointerMove: (e) => _pointer(e, box),
+              onPointerMove: (e) {
+                _spotFromFinger(e, box);
+                _pointer(e, box);
+              },
               onPointerDown: (e) {
                 _refocus();
                 if (_touchKinds.contains(e.kind)) _touches++;
+                _spotFromFinger(e, box);
                 _pointer(e, box, down: true);
               },
               onPointerUp: (e) {
                 _touchEnded(e);
+                _spotLifted(e);
                 _pointer(e, box, down: false);
               },
-              onPointerCancel: _touchEnded,
+              onPointerCancel: (e) {
+                _touchEnded(e);
+                _spotLifted(e);
+              },
               onPointerSignal: (e) {
                 if (e is PointerScrollEvent && e.scrollDelta.dy != 0) {
                   _session.wheel(vertical: true, delta: e.scrollDelta.dy > 0 ? -120 : 120);
@@ -1507,6 +1569,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final sx = _sx(box);
     final sy = _sy(box);
     final o = _origin2(box);
+    final spot = _trackpad ? null : _spot.visibleAt(_clock.elapsed);
     return ClipRect(
       child: SizedBox.expand(
         child: Stack(
@@ -1582,6 +1645,15 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                   ),
                 ),
               ),
+            // The touch pointer: its tip is exactly on the touched spot.
+            if (spot != null)
+              Positioned(
+                left: o.dx + spot.x * sx,
+                top: o.dy + spot.y * sy,
+                child: const IgnorePointer(
+                  child: TouchPointerArrow(key: Key('touch-pointer')),
+                ),
+              ),
           ],
         ),
       ),
@@ -1607,7 +1679,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                   : null,
               icon: Icon(_trackpad ? Icons.mouse : Icons.mouse_outlined),
               label: Text(_trackpad ? 'Pointer on' : 'Pointer'),
-              onPressed: () => setState(() => _trackpad = !_trackpad),
+              onPressed: () => setState(() {
+                _trackpad = !_trackpad;
+                _spot.hide();
+              }),
             ),
             for (final (label, code) in const [('Ctrl', 0x1D), ('Alt', 0x38), ('Shift', 0x2A)])
               _ModifierButton(

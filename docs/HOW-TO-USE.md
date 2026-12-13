@@ -115,6 +115,8 @@ computer itself.
   this session to send to the developer. Never contains passwords or typed text.
 - **Touch screens:** tap to click, **double-tap to double-click** (open a file or folder),
   long-press to right-click, drag to drag, and move **two fingers up or down to scroll**.
+  While you touch, a small mouse pointer shows exactly where your finger is (its tip is
+  where the click goes); it goes about a second after you lift your finger.
   Tap **Pointer** (first button in the bar at the bottom) to move a mouse pointer like on
   a laptop trackpad; tap it again to tap where you click. Pinch to zoom up to 4×; the zoom button shows the
   whole screen again.
