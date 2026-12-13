@@ -3,10 +3,27 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 13 Dec 2026 (v1.2.8 draft waiting for Bensal to publish; v1.2.7 published)._
+_Last updated: 13 Dec 2026 (v1.2.9 and v1.2.8 drafts waiting for Bensal to publish; v1.2.7 published)._
 
 ## Current branch and build
 
+- **v1.2.9 DRAFT (waiting for Bensal to publish)** (release run 49134457541 on
+  main `7c534b2`; 10 assets; APK, MSI and ZIP checksums OK; same signing key).
+  Fix: the floating panel keeps its round button fixed and opens above/below it
+  (anchored by which half of the screen the button is in), so the close (X) is
+  never pushed off screen on phones/tablets; the panel is only as wide as its
+  icons (no horizontal scroller). Removed the Ctrl+Alt+Del key from the
+  built-in keyboard top strip (Windows blocks it from another program; Ctrl+
+  Shift+Esc opens Task Manager). Needs a tablet test: open the panel near the
+  bottom, X stays visible and closes it.
+- **Open: stutter ("shutter").** Picture stutters when opening apps, minimising
+  windows, opening folders, on every viewer and every version. Bensal always
+  uses Tailscale, even on the same network. At the highest picture quality
+  (HD) the stutter drops by about 90% on both PC and tablet, so the lower
+  quality settings are the likely cause. Next: investigate how lower settings
+  send the picture, then show Bensal a plan before changing anything (Opus).
+- **Open: several viewers at once** (tablet + laptop on the same host): needs a
+  plan for approval first; touches the host accept loop and its security checks.
 - **v1.2.8 DRAFT (waiting for Bensal to publish)** (release run 49124921320 on
   main `57f92af`; 10 assets; APK, MSI and ZIP checksums OK; same signing key).
   Changes: Settings → Touch pointer is now Off / Normal / Larger
