@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.5 (13 Dec 2026)
+
+### Fix
+- **Share screen: with "Ask to connect", a change of the shared computer's screen size no longer asks again or cuts the viewer off.** After you allowed a viewer, a later resolution change restarted the picture and asked "Allow the connection?" a second time. The viewer stayed black until someone answered, and answering No (or not answering) ended the session. The question is now asked once per connection; a screen size change just resizes the picture. It also no longer adds an extra "Connected" line to the connection history.
+
 ## v1.2.4 (13 Dec 2026)
 
 ### Fix
