@@ -30,6 +30,7 @@ import '../src/rust/api/info.dart' show coreSummary;
 import '../src/rust/api/log.dart' as rust_log;
 import '../src/rust/api/pins.dart';
 import '../src/rust/api/session.dart';
+import '../state/touch_pointer_setting.dart';
 import '../src/rust/api/store.dart' show ConnectionMethod;
 import '../state/lockout_tracker.dart';
 import '../state/profiles.dart';
@@ -71,7 +72,7 @@ class SessionScreen extends StatefulWidget {
     this.password,
     this.useSavedPassword = false,
     this.idleMinutes = 30,
-    this.largerTouchPointer = false,
+    this.touchPointer = TouchPointerSize.normal,
     this.onOutcome,
     this.onQualityChanged,
     this.onClipboardModeChanged,
@@ -87,8 +88,8 @@ class SessionScreen extends StatefulWidget {
   /// Disconnect after this many idle minutes (0 = never).
   final int idleMinutes;
 
-  /// Draw the touch pointer 1.5 times the Windows pointer size (Settings).
-  final bool largerTouchPointer;
+  /// Whether to draw the touch pointer, and how big (Settings).
+  final TouchPointerSize touchPointer;
 
   /// Called once when the session ends, with "connected" (it was used and
   /// then closed), "cancelled" (closed before connecting) or an error id.
@@ -1573,7 +1574,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final sx = _sx(box);
     final sy = _sy(box);
     final o = _origin2(box);
-    final spot = _trackpad ? null : _spot.visibleAt(_clock.elapsed);
+    final spot = _trackpad || widget.touchPointer == TouchPointerSize.off
+        ? null
+        : _spot.visibleAt(_clock.elapsed);
     return ClipRect(
       child: SizedBox.expand(
         child: Stack(
@@ -1657,7 +1660,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                 child: IgnorePointer(
                   child: TouchPointerArrow(
                     key: const Key('touch-pointer'),
-                    scale: TouchPointerArrow.scaleFor(sx, largerSize: widget.largerTouchPointer),
+                    scale: TouchPointerArrow.scaleFor(sx, largerSize: widget.touchPointer == TouchPointerSize.larger),
                   ),
                 ),
               ),

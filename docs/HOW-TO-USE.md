@@ -119,7 +119,8 @@ computer itself.
   While you touch, a small Windows-style pointer shows exactly where your finger is (its
   tip is where the click goes); it goes about a second after you lift your finger. It is
   the size of the Windows pointer in the picture; **Settings → Touch pointer → Larger**
-  makes it 1.5 times bigger.
+  makes it 1.5 times bigger, and **Off** turns it off (use this if the other computer
+  already shows its own pointer where you touch, so you do not see two).
   Tap **Pointer** (first button in the bar at the bottom) to move a mouse pointer like on
   a laptop trackpad; tap it again to tap where you click. Pinch to zoom up to 4×; the zoom button shows the
   whole screen again.
@@ -141,7 +142,7 @@ computer itself.
 
 ## 5. Settings
 
-Theme · touch pointer size (Normal or Larger) · block screenshots (Android and Windows, on by default) · share clipboard for new
+Theme · touch pointer (Off, Normal or Larger) · block screenshots (Android and Windows, on by default) · share clipboard for new
 connections · Windows Hello confirmation (Windows) · idle disconnect · **trusted
 computers** (view or forget fingerprints) · **remove all saved passwords** ·
 connection history · export / import · what each error message means.

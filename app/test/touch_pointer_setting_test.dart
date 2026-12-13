@@ -15,20 +15,29 @@ void main() {
   tearDown(() => dir.deleteSync(recursive: true));
 
   test('no file means the normal size', () {
-    expect(loadLargerTouchPointer(path), isFalse);
+    expect(loadTouchPointerSize(path), TouchPointerSize.normal);
   });
 
-  test('saving and loading keeps the choice', () {
-    expect(saveLargerTouchPointer(path, larger: true), isTrue);
-    expect(loadLargerTouchPointer(path), isTrue);
-    expect(saveLargerTouchPointer(path, larger: false), isTrue);
-    expect(loadLargerTouchPointer(path), isFalse);
+  test('saving and loading keeps each choice', () {
+    for (final size in TouchPointerSize.values) {
+      expect(saveTouchPointerSize(path, size), isTrue);
+      expect(loadTouchPointerSize(path), size);
+    }
   });
 
-  test('a damaged file means the normal size', () {
+  test('a file saved by v1.2.7 still loads', () {
+    File(path).writeAsStringSync('{"touch_pointer":"larger"}');
+    expect(loadTouchPointerSize(path), TouchPointerSize.larger);
+    File(path).writeAsStringSync('{"touch_pointer":"normal"}');
+    expect(loadTouchPointerSize(path), TouchPointerSize.normal);
+  });
+
+  test('a damaged or unknown file means the normal size', () {
     File(path).writeAsStringSync('{not json');
-    expect(loadLargerTouchPointer(path), isFalse);
+    expect(loadTouchPointerSize(path), TouchPointerSize.normal);
     File(path).writeAsStringSync('["larger"]');
-    expect(loadLargerTouchPointer(path), isFalse);
+    expect(loadTouchPointerSize(path), TouchPointerSize.normal);
+    File(path).writeAsStringSync('{"touch_pointer":"huge"}');
+    expect(loadTouchPointerSize(path), TouchPointerSize.normal);
   });
 }

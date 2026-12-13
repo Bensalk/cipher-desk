@@ -169,22 +169,22 @@ class SettingsPersistence {
       confirmSavedPassword: s.confirmSavedPassword,
       idleMinutes: s.idleMinutes,
     );
-    settings.loadTouchPointer(larger: loadLargerTouchPointer(paths.touchPointer));
-    _savedLarger = settings.largerTouchPointer;
+    settings.loadTouchPointer(loadTouchPointerSize(paths.touchPointer));
+    _savedTouchPointer = settings.touchPointer;
     settings.addListener(() {
       if (!save()) onSaveFailed?.call();
     });
   }
 
-  bool _savedLarger = false;
+  TouchPointerSize _savedTouchPointer = TouchPointerSize.normal;
 
   bool save() => _saveTouchPointer() && _saveMain();
 
   /// Writes the touch pointer file only when that setting changed.
   bool _saveTouchPointer() {
-    if (settings.largerTouchPointer == _savedLarger) return true;
-    if (!saveLargerTouchPointer(paths.touchPointer, larger: settings.largerTouchPointer)) return false;
-    _savedLarger = settings.largerTouchPointer;
+    if (settings.touchPointer == _savedTouchPointer) return true;
+    if (!saveTouchPointerSize(paths.touchPointer, settings.touchPointer)) return false;
+    _savedTouchPointer = settings.touchPointer;
     return true;
   }
 

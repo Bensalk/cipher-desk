@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:cipher_desk/src/rust/api/session.dart' show ClipboardMode;
 import 'package:cipher_desk/state/profiles.dart';
 import 'package:cipher_desk/state/settings.dart';
+import 'package:cipher_desk/state/touch_pointer_setting.dart';
 
 ConnectionProfile _p(ProfileStore s, String name, String host, {String user = 'alice'}) =>
     ConnectionProfile(id: s.newId(), name: name, host: host, port: 3389, username: user);
@@ -152,19 +153,19 @@ void main() {
       expect(s.clipboardDefault, isTrue);
       expect(s.confirmSavedPassword, isTrue);
       expect(s.idleMinutes, 30);
-      expect(s.largerTouchPointer, isFalse);
+      expect(s.touchPointer, TouchPointerSize.normal);
     });
 
     test('touch pointer size: loading does not notify, changing does', () {
       final s = AppSettings();
       var notified = 0;
       s.addListener(() => notified++);
-      s.loadTouchPointer(larger: true);
-      expect(s.largerTouchPointer, isTrue);
+      s.loadTouchPointer(TouchPointerSize.off);
+      expect(s.touchPointer, TouchPointerSize.off);
       expect(notified, 0);
-      s.largerTouchPointer = true;
+      s.touchPointer = TouchPointerSize.off;
       expect(notified, 0);
-      s.largerTouchPointer = false;
+      s.touchPointer = TouchPointerSize.larger;
       expect(notified, 1);
     });
 

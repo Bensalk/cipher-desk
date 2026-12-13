@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'touch_pointer_setting.dart';
+
 /// App-wide settings. Pure Dart; saving to disk is done by `SettingsPersistence`
 /// (lib/state/persistence.dart), which listens for changes.
 class AppSettings extends ChangeNotifier {
@@ -8,7 +10,7 @@ class AppSettings extends ChangeNotifier {
   bool _clipboardDefault = true; // S3/S6: on by default for new connections
   bool _confirmSavedPassword = true; // S5/S13: on by default
   int _idleMinutes = 30; // S7; 0 = never
-  bool _largerTouchPointer = false; // normal Windows size by default
+  TouchPointerSize _touchPointer = TouchPointerSize.normal; // Windows size by default
 
   ThemeMode get themeMode => _themeMode;
   bool get blockScreenshots => _blockScreenshots;
@@ -16,12 +18,12 @@ class AppSettings extends ChangeNotifier {
   bool get confirmSavedPassword => _confirmSavedPassword;
   int get idleMinutes => _idleMinutes;
 
-  /// The touch pointer is drawn 1.5 times the Windows pointer size.
-  bool get largerTouchPointer => _largerTouchPointer;
+  /// Whether the tablet draws its own pointer where you touch, and its size.
+  TouchPointerSize get touchPointer => _touchPointer;
 
   /// Sets the touch pointer size without notifying (used when loading from
   /// disk; it is kept in its own file, see `touch_pointer_setting.dart`).
-  void loadTouchPointer({required bool larger}) => _largerTouchPointer = larger;
+  void loadTouchPointer(TouchPointerSize size) => _touchPointer = size;
 
   /// Sets every value at once without notifying (used when loading from disk).
   void load({
@@ -68,9 +70,9 @@ class AppSettings extends ChangeNotifier {
     notifyListeners();
   }
 
-  set largerTouchPointer(bool value) {
-    if (value == _largerTouchPointer) return;
-    _largerTouchPointer = value;
+  set touchPointer(TouchPointerSize value) {
+    if (value == _touchPointer) return;
+    _touchPointer = value;
     notifyListeners();
   }
 }

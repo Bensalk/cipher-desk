@@ -12,6 +12,7 @@ import '../src/rust/api/store.dart';
 import '../state/persistence.dart';
 import '../state/profiles.dart';
 import '../state/settings.dart';
+import '../state/touch_pointer_setting.dart';
 
 /// Settings, saved connections tools and About. Settings are saved to disk by
 /// `SettingsPersistence` whenever they change.
@@ -174,18 +175,20 @@ class SettingsScreen extends StatelessWidget {
           const _Header('Touch pointer'),
           const ListTile(
             title: Text('Size of the arrow that shows where you touch'),
-            subtitle: Text('Normal is the same size as the Windows pointer in the picture.'),
+            subtitle: Text('Normal is the size of the Windows pointer in the picture. Choose Off if '
+                'the other computer already shows its own pointer where you touch.'),
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: SegmentedButton<bool>(
+            child: SegmentedButton<TouchPointerSize>(
               key: const Key('setting-touch-pointer'),
               segments: const [
-                ButtonSegment(value: false, label: Text('Normal')),
-                ButtonSegment(value: true, label: Text('Larger (1.5\u00d7)')),
+                ButtonSegment(value: TouchPointerSize.off, label: Text('Off')),
+                ButtonSegment(value: TouchPointerSize.normal, label: Text('Normal')),
+                ButtonSegment(value: TouchPointerSize.larger, label: Text('Larger (1.5\u00d7)')),
               ],
-              selected: {settings.largerTouchPointer},
-              onSelectionChanged: (s) => settings.largerTouchPointer = s.first,
+              selected: {settings.touchPointer},
+              onSelectionChanged: (s) => settings.touchPointer = s.first,
             ),
           ),
           const _Header('Privacy & security'),
