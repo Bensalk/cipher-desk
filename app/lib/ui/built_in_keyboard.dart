@@ -129,37 +129,41 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
       top: pos.dy,
       width: _width,
       // Moving the keyboard only moves this picture; the keys are not redrawn.
+      // Never takes the keyboard focus, so a real keyboard keeps typing into
+      // the remote session after a key here is clicked (Windows and Linux).
       child: RepaintBoundary(
-        child: Material(
-          key: const Key('built-in-keyboard'),
-          elevation: 8,
-          color: scheme.surfaceContainerHighest.withValues(alpha: 0.94),
-          borderRadius: BorderRadius.circular(10),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.all(_pad),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _header(pos),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (_letters)
-                      KeyedSubtree(
-                        key: const Key('keyboard-letters'),
-                        child: _keys(keyboardRows, keyboardUnits, 'key', shift),
-                      ),
-                    if (_numpad) ...[
-                      if (_letters) SizedBox(width: numpadGap * _unit),
-                      KeyedSubtree(
-                        key: const Key('keyboard-numpad'),
-                        child: _keys(numpadRows, numpadUnits, 'numpad', shift),
-                      ),
+        child: ExcludeFocus(
+          child: Material(
+            key: const Key('built-in-keyboard'),
+            elevation: 8,
+            color: scheme.surfaceContainerHighest.withValues(alpha: 0.94),
+            borderRadius: BorderRadius.circular(10),
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.all(_pad),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _header(pos),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_letters)
+                        KeyedSubtree(
+                          key: const Key('keyboard-letters'),
+                          child: _keys(keyboardRows, keyboardUnits, 'key', shift),
+                        ),
+                      if (_numpad) ...[
+                        if (_letters) SizedBox(width: numpadGap * _unit),
+                        KeyedSubtree(
+                          key: const Key('keyboard-numpad'),
+                          child: _keys(numpadRows, numpadUnits, 'numpad', shift),
+                        ),
+                      ],
                     ],
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),

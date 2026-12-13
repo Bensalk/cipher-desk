@@ -1323,10 +1323,13 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         onModifier: (k) => _toggleModifier(k.scancode),
         onCtrlAltDel: _session.ctrlAltDel,
         onClose: _closeBuiltInKeyboard,
-        onDeviceKeyboard: () {
-          _closeBuiltInKeyboard();
-          _setSoftKeyboard(true);
-        },
+        // Only phones and tablets have a device keyboard to switch to.
+        onDeviceKeyboard: !_isAndroid
+            ? null
+            : () {
+                _closeBuiltInKeyboard();
+                _setSoftKeyboard(true);
+              },
       );
 
   /// Ctrl, Alt and Shift from the key bar stay held until tapped again, so key
@@ -1350,31 +1353,6 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   void _pressKey(int code, {bool extended = false}) {
     _session.key(scancode: code, extended: extended, down: true);
     _session.key(scancode: code, extended: extended, down: false);
-  }
-
-  Future<void> _typeText() async {
-    final controller = TextEditingController();
-    final text = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Type text on the remote computer'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          enableIMEPersonalizedLearning: false,
-          onSubmitted: (v) => Navigator.pop(ctx, v),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, controller.text), child: const Text('Send')),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (text != null && text.isNotEmpty) _session.typeText(text: text);
-    _refocus();
   }
 
   // ---------------------------------------------------------------- UI
@@ -1641,37 +1619,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         child: Row(
           children: [
-            // On Android the built-in keyboard has all of these keys.
-            if (!_isAndroid) ...[
-              for (final (label, code) in const [('Ctrl', 0x1D), ('Alt', 0x38), ('Shift', 0x2A)])
-                _ModifierButton(
-                  label,
-                  held: _heldModifiers.contains(code),
-                  onPressed: () => _toggleModifier(code),
-                ),
-              _KeyButton('Esc', () => _pressKey(0x01)),
-              _KeyButton('Tab', () => _pressKey(0x0F)),
-              _KeyButton('Caps', () => _pressKey(0x3A)),
-              _KeyButton('Win', () => _pressKey(0x5B, extended: true)),
-              _KeyButton('Ctrl+Alt+Del', _session.ctrlAltDel),
-              _KeyButton('←', () => _pressKey(0x4B, extended: true)),
-              _KeyButton('↑', () => _pressKey(0x48, extended: true)),
-              _KeyButton('↓', () => _pressKey(0x50, extended: true)),
-              _KeyButton('→', () => _pressKey(0x4D, extended: true)),
-              for (var i = 1; i <= 12; i++)
-                _KeyButton('F$i', () => _pressKey(i <= 10 ? 0x3A + i : 0x56 + (i - 10))),
-            ],
             if (_zoom > 1)
               IconButton(
                 tooltip: 'Show the whole screen',
                 icon: const Icon(Icons.zoom_out_map),
                 onPressed: _resetZoom,
-              ),
-            if (!_isAndroid)
-              IconButton(
-                tooltip: 'Type text',
-                icon: const Icon(Icons.keyboard_outlined),
-                onPressed: _typeText,
               ),
             if (_isAndroid && _sendsClipboard)
               IconButton(
@@ -1737,7 +1689,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             _viewMenu(),
             if (widget.profile.method != ConnectionMethod.vnc && widget.onQualityChanged != null)
               _qualityMenu(),
-            if (_isAndroid) _softKeyboardButton(),
+            _softKeyboardButton(),
             // Phones have no room in the top bar; there it is in the keys panel.
             if (!_isAndroid)
               IconButton(
@@ -1886,7 +1838,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     _viewMenu(),
-                                    if (_isAndroid) _softKeyboardButton(),
+                                    _softKeyboardButton(),
                                     IconButton(
                                       key: const Key('button-exit-fullscreen'),
                                       tooltip: 'Exit full screen',
@@ -1904,7 +1856,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                       if (!_immersive && _state == RdpConnectionState.connected)
                         _FloatingToggle(
                           icon: Icons.keyboard_outlined,
-                          tooltip: _isAndroid ? 'Clipboard, files and Report Problem' : 'Keyboard shortcuts',
+                          tooltip: 'Clipboard, files and Report Problem',
                           bounds: bounds,
                           // Lines the button up so the panel (up to 560 wide) opens
                           // roughly centred above it instead of running off-screen.
@@ -1918,7 +1870,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                             child: _keysBar(),
                           ),
                         ),
-                      if (_isAndroid && _builtInKeyboard && _state == RdpConnectionState.connected)
+                      if (_builtInKeyboard && _state == RdpConnectionState.connected)
                         _builtInKeyboardPanel(bounds),
                     ],
                   );
@@ -2036,42 +1988,6 @@ class _FloatingToggleState extends State<_FloatingToggle> {
                 if (_open) Padding(padding: const EdgeInsets.only(top: 6), child: widget.panelBuilder(context)),
               ],
       ),
-    );
-  }
-}
-
-class _ModifierButton extends StatelessWidget {
-  const _ModifierButton(this.label, {required this.held, required this.onPressed});
-
-  final String label;
-  final bool held;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: Tooltip(
-        message: held ? '$label is held: tap to release' : 'Hold $label for the next keys',
-        child: held
-            ? FilledButton(onPressed: onPressed, child: Text(label))
-            : OutlinedButton(onPressed: onPressed, child: Text(label)),
-      ),
-    );
-  }
-}
-
-class _KeyButton extends StatelessWidget {
-  const _KeyButton(this.label, this.onPressed);
-
-  final String label;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: OutlinedButton(onPressed: onPressed, child: Text(label)),
     );
   }
 }

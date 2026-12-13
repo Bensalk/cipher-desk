@@ -53,7 +53,7 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 - **Online / offline dot** on each saved connection – a green dot means the computer answers right now, red means it doesn't. Checked every 15 seconds.
 - **Always-on sharing** – Share screen keeps working in the background as a Windows service, even when no one is signed in. Set it to start when Windows starts; approve trusted devices to connect without being asked each time.
 - **Clipboard sharing** – two-way text clipboard, on by default for new connections; turn it off in Settings or per connection, or limit it to one direction.
-- **Works on touch screens** – tap to click, long-press to right-click, two-finger scroll, pinch to zoom up to 4×, and a floating key bar (drag it anywhere; on Android the built-in keyboard has these keys) with Ctrl, Alt and Shift that stay held (for Ctrl+C or Alt+Tab), Ctrl+Alt+Del, Windows key, Esc, Tab, arrows, F1–F12 and *Type text*.
+- **Works on touch screens** – tap to click, long-press to right-click, two-finger scroll, pinch to zoom up to 4×, and a built-in Windows-style keyboard (on every device) with Ctrl, Alt and Shift that stay held (for Ctrl+C or Alt+Tab), Ctrl+Alt+Del, Windows key, Esc, F1–F12, arrows and a number pad.
 - **Saved connections** – search, Wake-on-LAN, a *Check readiness* test, connection history, and export / import without passwords.
 - **Reliable** – reconnects by itself after a network drop (retries for about 1.5 minutes before giving up), and never retries a wrong password, so accounts don't get locked.
 - **Clear errors** – every message says what happened and what to do next; *Settings → What error messages mean* lists them all.
@@ -97,7 +97,7 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 2. Install Cipher Desk and tap **New connection**. Choose the method, then enter the computer's name or IP address and your username.
 3. Tap the connection and type your password (or tick **Save password** to keep it in this device's secure storage).
 4. The first time, **compare the certificate fingerprint** with the one on the computer. Only trust it if they match.
-5. Use the floating key bar for Ctrl+Alt+Del, the Windows key and F-keys. Tap the link icon to disconnect.
+5. Use the keyboard icon (built-in keyboard) for Ctrl+Alt+Del, the Windows key and F-keys. Tap the link icon to disconnect.
 
 > [!TIP]
 > Only connect over your own network or a VPN such as Tailscale. Never open Remote Desktop (3389), Share screen (3395 / 3396) or VNC (5900) to the internet.

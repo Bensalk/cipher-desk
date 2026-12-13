@@ -112,7 +112,18 @@ void main() {
       expect(kbField, findsNothing);
       expect(builtIn, findsNothing);
     } else {
-      expect(kbButton, findsNothing);
+      // Windows and Linux: the same built-in keyboard opens from the button;
+      // its keys reach the session, and there is no device keyboard to switch to.
+      await t.tap(kbButton);
+      await t.pump();
+      expect(builtIn, findsOneWidget);
+      expect(find.byKey(const Key('button-device-keyboard')), findsNothing);
+      await t.tap(find.byKey(const Key('key-a-30')));
+      await t.pump();
+      expect(find.text('Connected'), findsOneWidget);
+      await t.tap(kbButton);
+      await t.pump();
+      expect(builtIn, findsNothing);
     }
 
     // Disconnect cleanly.

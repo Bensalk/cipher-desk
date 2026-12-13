@@ -6,9 +6,10 @@ Download any version from the [Releases page](https://github.com/Bensalk/cipher-
 
 ### New
 - **Settings → Touch pointer now has an Off choice** (Off, Normal, Larger). If the other computer already shows its own pointer where you touch, the two pointers sit almost on top of each other; choose Off to see only the real one. Normal is still the default, and your choice from v1.2.7 is kept.
+- **The built-in keyboard now works on Windows and Linux too.** The keyboard icon in the top bar (or in the full-screen controls) opens the same Windows-style keyboard as on Android, with Ctrl+Alt+Del, Win, F-keys, arrows and the number pad. A real keyboard keeps working while it is open.
 
 ### Removed
-- **Android: the key buttons panel no longer repeats the built-in keyboard's keys.** Ctrl, Alt, Shift, Esc, Tab, Win, Ctrl+Alt+Del, the arrows, F1 to F12 and Type text are removed from it (all of the keys are on the built-in keyboard). The panel keeps Send clipboard, Send a file and Report Problem. Windows and Linux are unchanged.
+- **The row of key buttons is gone from the floating panel** (Ctrl, Alt, Shift, Esc, Tab, Win, Ctrl+Alt+Del, arrows, F1 to F12 and Type text). All of these keys are on the built-in keyboard. The floating button stays (it is how you reach these in full screen) and opens Send clipboard (Android), Send a file and Report Problem.
 - **Pointer (trackpad) mode and its button are gone.** On a touch screen you tap where you want to click, as before. The Windows-style arrow under your finger and its Off / Normal / Larger setting stay.
 
 ## v1.2.7 (13 Dec 2026)
