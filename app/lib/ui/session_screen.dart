@@ -1639,19 +1639,6 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                   ),
                 ),
               ),
-            if (_trackpad)
-              Positioned(
-                left: o.dx + _cursor.dx * sx - 2,
-                top: o.dy + _cursor.dy * sy - 2,
-                child: const IgnorePointer(
-                  child: Icon(
-                    Icons.navigation,
-                    key: Key('trackpad-cursor'),
-                    size: 22,
-                    shadows: [Shadow(blurRadius: 3)],
-                  ),
-                ),
-              ),
             // The touch pointer: its tip is exactly on the touched spot.
             if (spot != null)
               Positioned(
