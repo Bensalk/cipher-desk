@@ -59,8 +59,8 @@ import 'status_chip.dart';
 }
 
 /// Shows a remote desktop session: connection progress, the certificate
-/// prompt, the remote screen, keyboard/mouse/touch input (direct touch or
-/// trackpad mode, with pinch-zoom) and a small bar of special keys.
+/// prompt, the remote screen, keyboard/mouse/touch input (touch goes where you
+/// tap), pinch-zoom and a small bar of special keys.
 ///
 /// Pops with `true` when the user asks to connect again (the Reconnect button,
 /// or after re-trusting a changed certificate).
@@ -170,10 +170,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   }
 
   /// One finger on the picture: the pointer goes under it. Two fingers (pinch
-  /// or scroll) or Pointer mode: none.
+  /// or scroll): none.
   void _spotFromFinger(PointerEvent e, Size box) {
     if (!_touchKinds.contains(e.kind)) return;
-    if (_trackpad || _touches != 1 || _pinched) {
+    if (_touches != 1 || _pinched) {
       if (_spot.hideAt != null) {
         _spot.hide();
         _spotChanged();
@@ -217,10 +217,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// Share screen: what the wrong-password tracker says after this ending.
   String? _lockoutHint;
 
-  // View: zoom and pan (pinch-zoom), and trackpad mode for touch screens.
+  // View: zoom and pan (pinch-zoom).
   double _zoom = 1;
   Offset _pan = Offset.zero;
-  bool _trackpad = false;
   // Stretch the remote picture to fill the window (ignores aspect ratio);
   // off = fit the whole screen with correct proportions.
   _ViewMode _view = _ViewMode.shrink;
@@ -230,7 +229,6 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   double _dpr = 1;
   // Immersive: hide the app bar and key bar so the remote screen fills the window.
   bool _immersive = false;
-  Offset _cursor = Offset.zero; // remote coordinates, trackpad mode
   double _startZoom = 1;
   Offset _startFocal = Offset.zero;
   Offset _startOrigin = Offset.zero;
@@ -580,7 +578,6 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           _width = u.width;
           _height = u.height;
           _pixels = Uint8List(_width * _height * 4);
-          _cursor = Offset(_width / 2, _height / 2);
         });
       case UpdateKind.frame:
         _applyFrame(u);
@@ -998,11 +995,6 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     return (x, y);
   }
 
-  (int, int) get _cursorInt => (
-        _cursor.dx.round().clamp(0, math.max(0, _width - 1)),
-        _cursor.dy.round().clamp(0, math.max(0, _height - 1)),
-      );
-
   void _onScaleStart(ScaleStartDetails d, Size box) {
     _startZoom = _zoom;
     _startFocal = d.localFocalPoint;
@@ -1010,7 +1002,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _dragging = false;
     if (d.pointerCount >= 2) _pinched = true;
     _taps.reset();
-    if (d.pointerCount == 1 && !_trackpad && !_pinched) {
+    if (d.pointerCount == 1 && !_pinched) {
       final p = _toRemote(d.localFocalPoint, box);
       if (p != null) {
         _diag('drag started at ${p.$1},${p.$2}');
@@ -1067,19 +1059,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       return;
     }
     if (_pinched) return; // finishing a pinch with one finger still down
-    if (_trackpad) {
-      // Trackpad: one finger moves the pointer relative to where it is.
-      final s = _scale(box);
-      if (s <= 0) return;
-      setState(() {
-        _cursor = Offset(
-          (_cursor.dx + d.focalPointDelta.dx / s).clamp(0.0, (_width - 1).toDouble()),
-          (_cursor.dy + d.focalPointDelta.dy / s).clamp(0.0, (_height - 1).toDouble()),
-        );
-      });
-      final c = _cursorInt;
-      _session.mouseMove(x: c.$1, y: c.$2);
-    } else if (_dragging) {
+    if (_dragging) {
       final p = _toRemote(d.localFocalPoint, box);
       if (p != null) _session.mouseMove(x: p.$1, y: p.$2);
     }
@@ -1134,7 +1114,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   }
 
   void _touchClick(Offset local, Size box, int button) {
-    var p = _trackpad ? _cursorInt : _toRemote(local, box);
+    var p = _toRemote(local, box);
     if (p == null) return;
     if (button == 0) {
       final t = _taps.place(
@@ -1153,12 +1133,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     }
     _session.mouseButton(x: p.$1, y: p.$2, button: button, down: true);
     _session.mouseButton(x: p.$1, y: p.$2, button: button, down: false);
-    if (!_trackpad) {
-      // Show the exact spot the click went to (for the second tap of a
-      // double-tap, the first tap's spot).
-      _spot.clicked(p.$1, p.$2, _clock.elapsed, fingerDown: _touches > 0);
-      _spotChanged();
-    }
+    // Show the exact spot the click went to (for the second tap of a
+    // double-tap, the first tap's spot).
+    _spot.clicked(p.$1, p.$2, _clock.elapsed, fingerDown: _touches > 0);
+    _spotChanged();
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
@@ -1505,7 +1483,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     );
   }
 
-  /// The remote desktop at the current zoom and pan, plus the trackpad cursor.
+  /// The remote desktop at the current zoom and pan.
   /// Full screen: hides the toolbar and, on Windows and Android, the taskbar
   /// or system bars too.
   void _setImmersive(bool on) {
@@ -1574,9 +1552,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final sx = _sx(box);
     final sy = _sy(box);
     final o = _origin2(box);
-    final spot = _trackpad || widget.touchPointer == TouchPointerSize.off
-        ? null
-        : _spot.visibleAt(_clock.elapsed);
+    final spot = widget.touchPointer == TouchPointerSize.off ? null : _spot.visibleAt(_clock.elapsed);
     return ClipRect(
       child: SizedBox.expand(
         child: Stack(
@@ -1665,22 +1641,6 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         child: Row(
           children: [
-            // First in the bar so it is easy to find: a mouse pointer moved
-            // like a laptop trackpad, instead of tapping where you click.
-            TextButton.icon(
-              key: const Key('button-trackpad'),
-              style: _trackpad
-                  ? TextButton.styleFrom(
-                      backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-                    )
-                  : null,
-              icon: Icon(_trackpad ? Icons.mouse : Icons.mouse_outlined),
-              label: Text(_trackpad ? 'Pointer on' : 'Pointer'),
-              onPressed: () => setState(() {
-                _trackpad = !_trackpad;
-                _spot.hide();
-              }),
-            ),
             for (final (label, code) in const [('Ctrl', 0x1D), ('Alt', 0x38), ('Shift', 0x2A)])
               _ModifierButton(
                 label,

@@ -7,8 +7,8 @@ Download any version from the [Releases page](https://github.com/Bensalk/cipher-
 ### New
 - **Settings → Touch pointer now has an Off choice** (Off, Normal, Larger). If the other computer already shows its own pointer where you touch, the two pointers sit almost on top of each other; choose Off to see only the real one. Normal is still the default, and your choice from v1.2.7 is kept.
 
-### Changed
-- **Pointer (trackpad) mode no longer draws its own white arrow on the tablet.** It looked different from the Windows pointer and doubled it. Moving your finger still moves the real pointer on the other computer, and clicks go where it is.
+### Removed
+- **Pointer (trackpad) mode and its button are gone.** On a touch screen you tap where you want to click, as before. The Windows-style arrow under your finger and its Off / Normal / Larger setting stay.
 
 ## v1.2.7 (13 Dec 2026)
 

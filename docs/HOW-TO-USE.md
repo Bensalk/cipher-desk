@@ -121,8 +121,7 @@ computer itself.
   the size of the Windows pointer in the picture; **Settings → Touch pointer → Larger**
   makes it 1.5 times bigger, and **Off** turns it off (use this if the other computer
   already shows its own pointer where you touch, so you do not see two).
-  Tap **Pointer** (first button in the bar at the bottom) to move a mouse pointer like on
-  a laptop trackpad; tap it again to tap where you click. Pinch to zoom up to 4×; the zoom button shows the
+  Pinch to zoom up to 4×; the zoom button shows the
   whole screen again.
 - **Phones and tablets** get a landscape desktop (up to 1920×1080); turn the device
   sideways for the biggest view.
