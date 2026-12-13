@@ -91,7 +91,7 @@ computer itself.
 ## 4. During a session
 
 - **Keyboard and mouse** work as usual on a computer. The **keyboard icon** in the top bar
-  opens Cipher Desk's own Windows-style keyboard on every device, with **Ctrl+Alt+Del**,
+  opens Cipher Desk's own Windows-style keyboard on every device, with
   Windows, Esc, F1–F12, arrows and a number pad; Ctrl, Alt, Shift and Win stay held for
   the next key (Ctrl+C, Alt+Tab). The small floating button (drag it anywhere, also there
   in full screen) opens **Send clipboard** (Android), **Send a file** and **Report Problem**.
@@ -102,7 +102,8 @@ computer itself.
   + − * /, =, Tab, Enter and arrows); the number-pad button switches between keyboard and number pad, the number pad
   alone (a small pad you can drag anywhere), and the keyboard alone. The number pad always
   types numbers, whatever Num Lock is set to. It has every PC key: Esc, F1–F12, Tab, Caps, Ctrl, Win, Alt, arrows, Del, and
-  Ins/Home/End/PgUp/PgDn and Ctrl+Alt+Del on the top strip. Ctrl, Alt, Shift and Win
+  Ins/Home/End/PgUp/PgDn and PrtSc on the top strip. Ctrl+Alt+Del is not on it: Windows
+  ignores it when sent by another program (use Ctrl+Shift+Esc for Task Manager). Ctrl, Alt, Shift and Win
   stay held until the next key (tap one again to let go), so Ctrl+C or Alt+Tab work.
   Backspace and the arrows repeat while held. For other languages, voice or emoji,
   the globe button switches to your phone's own keyboard. Tap the keyboard icon again

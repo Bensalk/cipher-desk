@@ -1321,7 +1321,6 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           }
         },
         onModifier: (k) => _toggleModifier(k.scancode),
-        onCtrlAltDel: _session.ctrlAltDel,
         onClose: _closeBuiltInKeyboard,
         // Only phones and tablets have a device keyboard to switch to.
         onDeviceKeyboard: !_isAndroid
@@ -1614,10 +1613,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   Widget _keysBar() {
     return Material(
       elevation: 2,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
         child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             if (_zoom > 1)
               IconButton(
@@ -1851,24 +1851,17 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                             ),
                           ),
                         ),
-                      // Keyboard shortcuts: same idea — a draggable button instead
+                      // Clipboard, files and Report Problem: same idea — a draggable button instead
                       // of a bar that always takes up space across the bottom.
                       if (!_immersive && _state == RdpConnectionState.connected)
                         _FloatingToggle(
                           icon: Icons.keyboard_outlined,
                           tooltip: 'Clipboard, files and Report Problem',
                           bounds: bounds,
-                          // Lines the button up so the panel (up to 560 wide) opens
-                          // roughly centred above it instead of running off-screen.
                           initial: Offset((bounds.width - 560).clamp(0.0, double.infinity) / 2, bounds.height - 64),
                           panelAbove: true,
-                          // A horizontal scroller needs a bounded width; give it
-                          // most of the screen width, capped so it isn't huge on a
-                          // big monitor.
-                          panelBuilder: (context) => SizedBox(
-                            width: (bounds.width - 32).clamp(200, 560),
-                            child: _keysBar(),
-                          ),
+                          // Only as wide as its few buttons.
+                          panelBuilder: (context) => _keysBar(),
                         ),
                       if (_builtInKeyboard && _state == RdpConnectionState.connected)
                         _builtInKeyboardPanel(bounds),
@@ -1972,22 +1965,29 @@ class _FloatingToggleState extends State<_FloatingToggle> {
         ),
       ),
     );
+    // The button stays exactly where it is; the panel opens above or below it
+    // and grows towards the middle of the screen, so neither the panel nor
+    // the close button is pushed off the screen.
+    final onRight = _pos.dx + _size / 2 > widget.bounds.width / 2;
+    final column = Column(
+      crossAxisAlignment: onRight ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: widget.panelAbove
+          ? [
+              if (_open) Padding(padding: const EdgeInsets.only(bottom: 6), child: widget.panelBuilder(context)),
+              button,
+            ]
+          : [
+              button,
+              if (_open) Padding(padding: const EdgeInsets.only(top: 6), child: widget.panelBuilder(context)),
+            ],
+    );
     return Positioned(
-      left: _pos.dx,
-      top: _pos.dy,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: widget.panelAbove
-            ? [
-                if (_open) Padding(padding: const EdgeInsets.only(bottom: 6), child: widget.panelBuilder(context)),
-                button,
-              ]
-            : [
-                button,
-                if (_open) Padding(padding: const EdgeInsets.only(top: 6), child: widget.panelBuilder(context)),
-              ],
-      ),
+      left: onRight ? null : _pos.dx,
+      right: onRight ? widget.bounds.width - _pos.dx - _size : null,
+      top: widget.panelAbove ? null : _pos.dy,
+      bottom: widget.panelAbove ? widget.bounds.height - _pos.dy - _size : null,
+      child: column,
     );
   }
 }

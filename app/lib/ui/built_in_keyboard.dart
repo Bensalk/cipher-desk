@@ -21,7 +21,6 @@ class BuiltInKeyboard extends StatefulWidget {
     required this.onKeyDown,
     required this.onKeyUp,
     required this.onModifier,
-    required this.onCtrlAltDel,
     required this.onClose,
     this.onDeviceKeyboard,
     this.numpadAtStart = true,
@@ -35,7 +34,6 @@ class BuiltInKeyboard extends StatefulWidget {
   final void Function(KeyDef key) onKeyDown;
   final void Function(KeyDef key) onKeyUp;
   final void Function(KeyDef key) onModifier;
-  final VoidCallback onCtrlAltDel;
   final VoidCallback onClose;
 
   /// Switches to the phone's own keyboard (for other languages, voice or
@@ -251,7 +249,6 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  strip('Ctrl+Alt+Del', widget.onCtrlAltDel, key: const Key('key-ctrl-alt-del')),
                   for (final k in navigationKeys)
                     strip(k.label, () {
                       widget.onKeyDown(k);

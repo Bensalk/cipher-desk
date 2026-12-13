@@ -2,6 +2,15 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.9 (13 Dec 2026)
+
+### Fix
+- **The small floating panel (Send clipboard, Send a file, Report Problem) can be closed again on phones and tablets.** When its button sat near the bottom of the screen, opening the panel pushed the close button (✕) off the screen, so the only way to hide it was to disconnect. The button now stays where it is and the panel opens beside it.
+- **The floating panel is only as wide as its buttons** instead of a wide, mostly empty bar.
+
+### Removed
+- **Ctrl+Alt+Del is no longer on the built-in keyboard.** Windows ignores Ctrl+Alt+Del sent by another program when you share a screen, so the key did nothing. Use Ctrl+Shift+Esc for Task Manager, or the Start menu to lock or sign out.
+
 ## v1.2.8 (13 Dec 2026)
 
 ### New

@@ -8,7 +8,7 @@
 <h4 align="center">A security-focused, open-source remote desktop app for Windows, Linux and Android: screen sharing, Remote Desktop (RDP) and VNC.</h4>
 
 <p align="center">
-  <a href="https://github.com/Bensalk/cipher-desk/releases"><img src="https://img.shields.io/badge/release-v1.2.8-00796B?style=flat-square" alt="Release v1.2.8"></a>
+  <a href="https://github.com/Bensalk/cipher-desk/releases"><img src="https://img.shields.io/badge/release-v1.2.9-00796B?style=flat-square" alt="Release v1.2.9"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android%2010%2B-00796B?style=flat-square" alt="Windows, Linux, Android 10+">
   <img src="https://img.shields.io/badge/Rust-1.97-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/Flutter-stable-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter">
@@ -53,7 +53,7 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 - **Online / offline dot** on each saved connection – a green dot means the computer answers right now, red means it doesn't. Checked every 15 seconds.
 - **Always-on sharing** – Share screen keeps working in the background as a Windows service, even when no one is signed in. Set it to start when Windows starts; approve trusted devices to connect without being asked each time.
 - **Clipboard sharing** – two-way text clipboard, on by default for new connections; turn it off in Settings or per connection, or limit it to one direction.
-- **Works on touch screens** – tap to click, long-press to right-click, two-finger scroll, pinch to zoom up to 4×, and a built-in Windows-style keyboard (on every device) with Ctrl, Alt and Shift that stay held (for Ctrl+C or Alt+Tab), Ctrl+Alt+Del, Windows key, Esc, F1–F12, arrows and a number pad.
+- **Works on touch screens** – tap to click, long-press to right-click, two-finger scroll, pinch to zoom up to 4×, and a built-in Windows-style keyboard (on every device) with Ctrl, Alt and Shift that stay held (for Ctrl+C or Alt+Tab), Windows key, Esc, F1–F12, arrows and a number pad.
 - **Saved connections** – search, Wake-on-LAN, a *Check readiness* test, connection history, and export / import without passwords.
 - **Reliable** – reconnects by itself after a network drop (retries for about 1.5 minutes before giving up), and never retries a wrong password, so accounts don't get locked.
 - **Clear errors** – every message says what happened and what to do next; *Settings → What error messages mean* lists them all.
@@ -97,22 +97,22 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 2. Install Cipher Desk and tap **New connection**. Choose the method, then enter the computer's name or IP address and your username.
 3. Tap the connection and type your password (or tick **Save password** to keep it in this device's secure storage).
 4. The first time, **compare the certificate fingerprint** with the one on the computer. Only trust it if they match.
-5. Use the keyboard icon (built-in keyboard) for Ctrl+Alt+Del, the Windows key and F-keys. Tap the link icon to disconnect.
+5. Use the keyboard icon (built-in keyboard) for the Windows key, F-keys and shortcuts. Tap the link icon to disconnect.
 
 > [!TIP]
 > Only connect over your own network or a VPN such as Tailscale. Never open Remote Desktop (3389), Share screen (3395 / 3396) or VNC (5900) to the internet.
 
 ## Download
 
-Latest: **v1.2.8** – all files and checksums are on the [Releases page](https://github.com/Bensalk/cipher-desk/releases). Release notes are in [CHANGELOG.md](CHANGELOG.md).
+Latest: **v1.2.9** – all files and checksums are on the [Releases page](https://github.com/Bensalk/cipher-desk/releases). Release notes are in [CHANGELOG.md](CHANGELOG.md).
 
 | System | Download | |
 |---|---|---|
-| **Android 10+** | [cipher-desk-1.2.8-android.apk](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.8/cipher-desk-1.2.8-android.apk) | Allow installing from your browser or file manager when asked |
-| **Windows 10/11** (installer) | [cipher-desk-1.2.8-windows-x64.msi](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.8/cipher-desk-1.2.8-windows-x64.msi) | Installs for your user only; no administrator rights needed |
-| **Windows** (portable) | [cipher-desk-1.2.8-windows-x64-portable.zip](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.8/cipher-desk-1.2.8-windows-x64-portable.zip) | Unzip anywhere and run `cipher_desk.exe` |
-| **Debian / Ubuntu** | [cipher-desk_1.2.8_amd64.deb](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.8/cipher-desk_1.2.8_amd64.deb) | `sudo apt install ./cipher-desk_1.2.8_amd64.deb` |
-| **Other Linux** | [cipher-desk-1.2.8-x86_64.AppImage](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.8/cipher-desk-1.2.8-x86_64.AppImage) | Make it executable and run it |
+| **Android 10+** | [cipher-desk-1.2.9-android.apk](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.9/cipher-desk-1.2.9-android.apk) | Allow installing from your browser or file manager when asked |
+| **Windows 10/11** (installer) | [cipher-desk-1.2.9-windows-x64.msi](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.9/cipher-desk-1.2.9-windows-x64.msi) | Installs for your user only; no administrator rights needed |
+| **Windows** (portable) | [cipher-desk-1.2.9-windows-x64-portable.zip](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.9/cipher-desk-1.2.9-windows-x64-portable.zip) | Unzip anywhere and run `cipher_desk.exe` |
+| **Debian / Ubuntu** | [cipher-desk_1.2.9_amd64.deb](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.9/cipher-desk_1.2.9_amd64.deb) | `sudo apt install ./cipher-desk_1.2.9_amd64.deb` |
+| **Other Linux** | [cipher-desk-1.2.9-x86_64.AppImage](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.9/cipher-desk-1.2.9-x86_64.AppImage) | Make it executable and run it |
 
 - Check a download with `SHA256SUMS` from the same release (`sha256sum -c SHA256SUMS`, or `Get-FileHash` on Windows).
 - The Windows files are not code-signed yet, so Windows SmartScreen may warn you: choose *More info → Run anyway* after checking the checksum.

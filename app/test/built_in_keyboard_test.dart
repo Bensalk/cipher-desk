@@ -102,7 +102,6 @@ void main() {
                       events.add('mod ${k.label}');
                       held.contains(k.scancode) ? held.remove(k.scancode) : held.add(k.scancode);
                     }),
-                    onCtrlAltDel: () => events.add('cad'),
                     onClose: () => closed = true,
                     numpadAtStart: numpad,
                   ),
@@ -149,11 +148,10 @@ void main() {
       expect(find.text('Q'), findsOneWidget);
     });
 
-    testWidgets('Ctrl+Alt+Del, close and drag work', (t) async {
+    testWidgets('close and drag work; there is no Ctrl+Alt+Del key', (t) async {
       await t.binding.setSurfaceSize(const Size(800, 600));
       await t.pumpWidget(host());
-      await t.tap(find.byKey(const Key('key-ctrl-alt-del')));
-      expect(events, ['cad']);
+      expect(find.text('Ctrl+Alt+Del'), findsNothing);
       final before = t.getTopLeft(find.byKey(const Key('built-in-keyboard')));
       await t.drag(find.byKey(const Key('keyboard-drag-handle')), const Offset(0, -200));
       await t.pump();
@@ -212,7 +210,6 @@ void main() {
                 onKeyDown: (_) {},
                 onKeyUp: (_) {},
                 onModifier: (_) {},
-                onCtrlAltDel: () {},
                 onClose: () {},
               ),
             ],
