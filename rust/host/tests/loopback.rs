@@ -327,6 +327,64 @@ fn a_resolution_change_resizes_the_viewer() {
     s.disconnect();
 }
 
+/// "Ask to connect" with a resolution change while the person at the computer
+/// is still deciding: the viewer was set up at the old size, so once allowed
+/// it must be told the new one (and not just be sent a bigger picture).
+#[test]
+fn a_resolution_change_while_asking_still_resizes_the_viewer() {
+    let switched = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let r = start_full(
+        Resizable {
+            small: SyntheticSource::new(640, 480),
+            big: SyntheticSource::new(800, 600),
+            switched: Arc::clone(&switched),
+        },
+        true,
+    );
+    let approver = r._host.approver();
+    let events = r.events;
+    let flip = Arc::clone(&switched);
+    // The screen changes while the question is on the screen, then the person
+    // allows the viewer.
+    let answered = std::thread::spawn(move || loop {
+        match events.recv_timeout(Duration::from_secs(20)) {
+            Ok(HostEvent::ApprovalRequested { .. }) => {
+                flip.store(true, std::sync::atomic::Ordering::SeqCst);
+                approver.approve(true);
+                return true;
+            }
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    });
+    let mut s = connect(params(r.port, &r.password, Some(r.fingerprint.clone())))
+        .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
+    assert_eq!(s.size(), (640, 480));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut resized = false;
+    while Instant::now() < deadline && !resized {
+        for e in s.poll().0 {
+            match e {
+                SessionEvent::Resized { width, height } => {
+                    assert_eq!((width, height), (800, 600));
+                    resized = true;
+                }
+                SessionEvent::Ended(err) => panic!("session ended: {err:?}"),
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        answered.join().expect("answer thread"),
+        "the Host never asked"
+    );
+    assert!(resized, "the viewer was not told the new size");
+    assert_eq!(s.size(), (800, 600));
+    assert!(!s.is_ended(), "session ended after the resize");
+    s.disconnect();
+}
+
 /// A still picture with fine detail everywhere (like small text), so lossy
 /// compression shows up as differences.
 struct DetailedPicture {

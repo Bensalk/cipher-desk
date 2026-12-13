@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.4 (13 Dec 2026)
+
+### Fix
+- **Share screen: a screen resolution change while a viewer is connecting is now passed on.** If the shared computer's resolution changed while the viewer was being set up (for example while the "Ask to connect" question was still open), the viewer kept the old size and showed a cut-off picture. The shared computer now starts from the size the viewer agreed to and sends the new size straight away.
+
 ## v1.2.3 (12 Dec 2026)
 
 ### Fix

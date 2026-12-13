@@ -297,6 +297,7 @@ where
         require_approval: config.require_approval,
         approvals: Arc::new(tokio::sync::Mutex::new(approve_rx)),
         peer: peer.clone(),
+        viewer_size: None,
     };
     let username = config.username.trim().to_owned();
     let password = config.password;
@@ -398,6 +399,10 @@ struct ScreenDisplay<S: FrameSource> {
     approvals: Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<bool>>>,
     /// Address of the connection being served (set when it is accepted).
     peer: limiter::Peer,
+    /// The picture size the viewer agreed to for this session, as it
+    /// confirmed it to us. The picture starts from this size, so a screen
+    /// change while the session was being set up is still sent as a resize.
+    viewer_size: Option<DesktopSize>,
 }
 
 #[async_trait]
@@ -409,6 +414,11 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
             .map(|mut s| s.size())
             .unwrap_or((1024, 768));
         DesktopSize { width, height }
+    }
+
+    async fn request_initial_size(&mut self, client_size: DesktopSize) -> DesktopSize {
+        self.viewer_size = Some(client_size);
+        self.size().await
     }
 
     async fn updates(&mut self) -> anyhow::Result<Box<dyn RdpServerDisplayUpdates>> {
@@ -442,7 +452,12 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         });
         let (tx, rx) = tokio::sync::mpsc::channel::<DisplayUpdate>(16);
         let source = Arc::clone(&self.source);
-        let size = self.size().await;
+        // Start from the size the viewer has. If the screen is already
+        // different, the first grab sends a resize.
+        let size = match self.viewer_size.take() {
+            Some(size) => size,
+            None => self.size().await,
+        };
         // Capture on a plain thread: screen capture is blocking work. It ends by
         // itself when the session ends (the receiver is dropped).
         std::thread::Builder::new()
