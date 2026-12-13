@@ -8,7 +8,7 @@ Download any version from the [Releases page](https://github.com/Bensalk/cipher-
 - **A pointer under your finger on touch screens.** While you touch the remote picture, a small mouse pointer shows exactly where your finger is, with its tip on the spot the click goes to. It follows your finger when you drag, and goes about a second after you lift it (or after about five seconds if your finger rests without moving). It is drawn by your phone or tablet, so it shows at once whatever the remote computer does with its own pointer. Clicks and double-taps work exactly as before. In Pointer (trackpad) mode the usual pointer is shown instead.
 
 ### Changed
-- **The built-in keyboard opens with its number pad showing.** Tap the number-pad button to hide it.
+- **The built-in keyboard opens with its number pad showing, and the number-pad button now has three steps:** keyboard and number pad → **number pad only** (a small floating pad you can drag anywhere) → keyboard only → back to both.
 
 ## v1.2.5 (13 Dec 2026)
 

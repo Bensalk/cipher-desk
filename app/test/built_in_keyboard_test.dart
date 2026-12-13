@@ -224,10 +224,59 @@ void main() {
       expect(box.left, greaterThanOrEqualTo(0));
       expect(box.right, lessThanOrEqualTo(800));
       expect(t.takeException(), isNull);
-      // Its button hides it.
+      final fullWidth = box.width;
+
+      // First tap: the number pad alone, a small pad on the same spot.
+      await t.tap(find.byKey(const Key('button-numpad')));
+      await t.pump();
+      expect(find.byKey(const Key('keyboard-numpad')), findsOneWidget);
+      expect(find.byKey(const Key('keyboard-letters')), findsNothing);
+      final pad = t.getRect(find.byKey(const Key('built-in-keyboard')));
+      expect(pad.width, lessThan(fullWidth / 2));
+      expect(pad.right, closeTo(box.right, 1)); // stays where the number pad was
+      expect(pad.left, greaterThanOrEqualTo(0));
+      expect(t.takeException(), isNull);
+
+      // Second tap: the keyboard alone.
       await t.tap(find.byKey(const Key('button-numpad')));
       await t.pump();
       expect(find.byKey(const Key('keyboard-numpad')), findsNothing);
+      expect(find.byKey(const Key('keyboard-letters')), findsOneWidget);
+
+      // Third tap: both again.
+      await t.tap(find.byKey(const Key('button-numpad')));
+      await t.pump();
+      expect(find.byKey(const Key('keyboard-numpad')), findsOneWidget);
+      expect(find.byKey(const Key('keyboard-letters')), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('the number pad alone types, can be dragged and stays on screen', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 600));
+      await t.pumpWidget(host(numpad: true));
+      await t.tap(find.byKey(const Key('button-numpad'))); // → number pad only
+      await t.pump();
+      await t.tap(find.byKey(const Key('numpad-7-8')));
+      await t.tap(find.byKey(const Key('numpad-Enter-28')).first, warnIfMissed: false);
+      await t.pump();
+      expect(events.take(2), ['down 7', 'up 7']);
+      for (var i = 0; i < 3; i++) {
+        await t.tap(find.byKey(const Key('button-keyboard-size'))); // every size
+        await t.pump();
+        final r = t.getRect(find.byKey(const Key('built-in-keyboard')));
+        expect(r.left, greaterThanOrEqualTo(0));
+        expect(r.right, lessThanOrEqualTo(800));
+        expect(t.takeException(), isNull);
+      }
+      final before = t.getTopLeft(find.byKey(const Key('built-in-keyboard')));
+      final g = await t.startGesture(t.getCenter(find.byKey(const Key('keyboard-drag-handle'))));
+      await g.moveBy(const Offset(-50, -50));
+      await t.pump();
+      await g.up();
+      await t.pump();
+      final after = t.getTopLeft(find.byKey(const Key('built-in-keyboard')));
+      expect(before.dx - after.dx, closeTo(50, 1));
+      expect(before.dy - after.dy, closeTo(50, 1));
     });
 
     testWidgets('number pad shows and hides, and its keys type', (t) async {
@@ -248,7 +297,10 @@ void main() {
       await t.pump();
       expect(events, ['down 7', 'up 7', 'down +', 'up +']);
 
-      await t.tap(find.byKey(const Key('button-numpad')));
+      await t.tap(find.byKey(const Key('button-numpad'))); // → number pad only
+      await t.pump();
+      expect(find.byKey(const Key('keyboard-numpad')), findsOneWidget);
+      await t.tap(find.byKey(const Key('button-numpad'))); // → keyboard only
       await t.pump();
       expect(find.byKey(const Key('keyboard-numpad')), findsNothing);
     });

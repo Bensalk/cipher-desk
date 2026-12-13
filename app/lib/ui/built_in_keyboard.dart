@@ -58,15 +58,39 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
   /// medium, large.
   static const _sizes = [0.4, 0.55, 0.75, 1.0];
   int _size = 1; // starts small; the size button goes up from here
-  late bool _numpad = widget.numpadAtStart;
+  late _Layout _layout = widget.numpadAtStart ? _Layout.both : _Layout.keysOnly;
   Offset? _pos;
+
+  bool get _numpad => _layout != _Layout.keysOnly;
+  bool get _letters => _layout != _Layout.numpadOnly;
+
+  /// The number-pad button: keyboard and number pad → number pad only →
+  /// keyboard only → back. The pad keeps its place on the screen: going to
+  /// the number pad alone keeps the right edge (where the number pad was).
+  void _nextLayout() {
+    final old = _clamp(_pos ?? _defaultPos);
+    final oldWidth = _width;
+    final next = switch (_layout) {
+      _Layout.both => _Layout.numpadOnly,
+      _Layout.numpadOnly => _Layout.keysOnly,
+      _Layout.keysOnly => _Layout.both,
+    };
+    setState(() {
+      _layout = next;
+      _pos = next == _Layout.both ? old : Offset(old.dx + oldWidth - _width, old.dy);
+    });
+  }
 
   double get _avail => (widget.bounds.width - 8).clamp(200.0, double.infinity);
 
   /// Width of the letter keys' part at the chosen size.
   double get _mainWidth => (_avail * _sizes[_size]).clamp(200.0, 1100.0);
 
-  double get _units => keyboardUnits + (_numpad ? numpadGap + numpadUnits : 0);
+  double get _units => switch (_layout) {
+        _Layout.both => keyboardUnits + numpadGap + numpadUnits,
+        _Layout.numpadOnly => numpadUnits,
+        _Layout.keysOnly => keyboardUnits,
+      };
 
   // The number pad makes the keyboard wider, never the keys bigger; on a
   // narrow screen the keys get smaller so everything still fits.
@@ -75,7 +99,9 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
         (_avail - 2 * _pad) / _units,
       );
 
-  double get _width => _unit * _units + 2 * _pad;
+  // The number pad alone keeps the keys the size they were, but never gets
+  // narrower than its top strip's buttons.
+  double get _width => math.max(_unit * _units + 2 * _pad, _layout == _Layout.numpadOnly ? 190.0 : 0.0);
 
   // Keys are a little shorter than wide, and never too tall on a big screen.
   double get _keyHeight => (_unit * 0.85).clamp(22.0, 56.0);
@@ -119,9 +145,13 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _keys(keyboardRows, keyboardUnits, 'key', shift),
+                    if (_letters)
+                      KeyedSubtree(
+                        key: const Key('keyboard-letters'),
+                        child: _keys(keyboardRows, keyboardUnits, 'key', shift),
+                      ),
                     if (_numpad) ...[
-                      SizedBox(width: numpadGap * _unit),
+                      if (_letters) SizedBox(width: numpadGap * _unit),
                       KeyedSubtree(
                         key: const Key('keyboard-numpad'),
                         child: _keys(numpadRows, numpadUnits, 'numpad', shift),
@@ -211,7 +241,8 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
               child: Icon(Icons.drag_indicator, size: 20),
             ),
           ),
-          Expanded(
+          // The number pad alone has no room for these keys.
+          if (!_letters) const Spacer() else Expanded(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
@@ -232,14 +263,18 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
                 key: const Key('button-device-keyboard')),
           IconButton(
             key: const Key('button-numpad'),
-            tooltip: _numpad ? 'Hide number pad' : 'Show number pad',
+            tooltip: switch (_layout) {
+              _Layout.both => 'Number pad only',
+              _Layout.numpadOnly => 'Keyboard only',
+              _Layout.keysOnly => 'Keyboard and number pad',
+            },
             visualDensity: VisualDensity.compact,
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             iconSize: 18,
             isSelected: _numpad,
             icon: const Icon(Icons.dialpad),
-            onPressed: () => setState(() => _numpad = !_numpad),
+            onPressed: _nextLayout,
           ),
           icon(Icons.photo_size_select_large, 'Keyboard size', () {
             setState(() => _size = (_size + 1) % _sizes.length);
@@ -250,6 +285,9 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
     );
   }
 }
+
+/// What the built-in keyboard shows.
+enum _Layout { both, numpadOnly, keysOnly }
 
 /// One key. Ordinary keys go down when touched and up when let go, and
 /// repeat while held (like Backspace or the arrows on a real keyboard).
