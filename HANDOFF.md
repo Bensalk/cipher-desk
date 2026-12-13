@@ -3,11 +3,11 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 13 Dec 2026 (v1.2.9 published and Latest; v1.2.8 and v1.2.7 published)._
+_Last updated: 14 Dec 2026 (v1.2.10 DRAFT waiting for Bensal; v1.2.9 published and Latest)._
 
 ## Current branch and build
 
-- **v1.2.9 published (Latest)** (release run 49134457541 on
+- **v1.2.9 published (Latest until v1.2.10)** (release run 49134457541 on
   main `7c534b2`; 10 assets; APK, MSI and ZIP checksums OK; same signing key).
   Fix: the floating panel keeps its round button fixed and opens above/below it
   (anchored by which half of the screen the button is in), so the close (X) is
@@ -16,12 +16,31 @@ _Last updated: 13 Dec 2026 (v1.2.9 published and Latest; v1.2.8 and v1.2.7 publi
   built-in keyboard top strip (Windows blocks it from another program; Ctrl+
   Shift+Esc opens Task Manager). Needs a tablet test: open the panel near the
   bottom, X stays visible and closes it.
-- **Open: stutter ("shutter").** Picture stutters when opening apps, minimising
-  windows, opening folders, on every viewer and every version. Bensal tested
-  on his home Wi-Fi without Tailscale (13 Dec) and says the stutter is still
-  there at every quality, so it is not Tailscale. At the highest picture
-  quality (HD) it drops by about 90% on PC and tablet. Next: read the host's capture/sending code and the
-  quality settings, then show Bensal a plan before changing anything (Opus).
+- **v1.2.10 DRAFT (waiting for Bensal to publish and test)** (release run
+  49148666104 on main `1aec875`; 10 assets; APK, MSI, ZIP checksums OK; same
+  signing key). Stutter fix for Share screen (Bensal: stutter on every viewer,
+  every quality, also on home Wi-Fi without Tailscale; his video showed the
+  picture drawn in strips, half old / half new):
+  1. `rayon` feature restored in vendored ironrdp-server (upstream default;
+     we had made it an empty feature) and turned on in `rust/host`: RemoteFX
+     tiles now encode on all cores (Server PC: i3-10100, 4 cores / 8 threads,
+     4 GB RAM, Intel UHD 630, no graphics card).
+  2. `rust/host/src/frames.rs`: one update per grab (bounding box of changed
+     tiles); `server.rs` `dispatch_display_update` encodes all parts of an
+     update, then writes them in one go (documented in README-CIPHER-DESK).
+     The viewer already waits until the host is caught up before painting.
+  3. Speed (16-bit viewer) now gets `RfxQuality::Normal` (Small removed).
+  4. New service setting `graphics=on|off` (default off; `config.txt`,
+     `manage set graphics=...`, status `GRAPHICS`), Share screen switch
+     "Use graphics for screen capture (test)" (key `service-graphics`).
+     `win.rs` `GraphicsCapture`/`Duplicator`: DXGI Desktop Duplication of
+     the screen at (0,0), pointer drawn in via a small GDI DIB, GDI on the
+     Winlogon desktop and as fallback (retry after 1 s / 5 s). In-app
+     (non-service) Share screen still uses GDI only.
+  Needs Bensal's test: Update the Server PC's service (backup remote app),
+  compare stutter at Normal and High, then switch graphics on and compare.
+  If still stuttery: next idea is GPU video encoding (big; H.264 decoder
+  security review) — only if he asks.
 - **Open: several viewers at once** (tablet + laptop on the same host): needs a
   plan for approval first; touches the host accept loop and its security checks.
 - **v1.2.8 published** (release run 49124921320 on
