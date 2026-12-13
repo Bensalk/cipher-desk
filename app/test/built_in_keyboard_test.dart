@@ -88,7 +88,7 @@ void main() {
     late Set<int> held;
     var closed = false;
 
-    Widget host() => MaterialApp(
+    Widget host({bool numpad = false}) => MaterialApp(
           home: Scaffold(
             body: StatefulBuilder(
               builder: (context, setState) => Stack(
@@ -104,6 +104,7 @@ void main() {
                     }),
                     onCtrlAltDel: () => events.add('cad'),
                     onClose: () => closed = true,
+                    numpadAtStart: numpad,
                   ),
                 ],
               ),
@@ -197,6 +198,36 @@ void main() {
       final after = t.getTopLeft(find.byKey(const Key('built-in-keyboard')));
       expect(before.dx - after.dx, closeTo(100, 1));
       expect(before.dy - after.dy, closeTo(100, 1));
+    });
+
+    testWidgets('the number pad shows when the keyboard opens', (t) async {
+      await t.binding.setSurfaceSize(const Size(800, 600));
+      await t.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Stack(
+            children: [
+              BuiltInKeyboard(
+                bounds: const Size(800, 600),
+                held: const {},
+                onKeyDown: (_) {},
+                onKeyUp: (_) {},
+                onModifier: (_) {},
+                onCtrlAltDel: () {},
+                onClose: () {},
+              ),
+            ],
+          ),
+        ),
+      ));
+      expect(find.byKey(const Key('keyboard-numpad')), findsOneWidget);
+      final box = t.getRect(find.byKey(const Key('built-in-keyboard')));
+      expect(box.left, greaterThanOrEqualTo(0));
+      expect(box.right, lessThanOrEqualTo(800));
+      expect(t.takeException(), isNull);
+      // Its button hides it.
+      await t.tap(find.byKey(const Key('button-numpad')));
+      await t.pump();
+      expect(find.byKey(const Key('keyboard-numpad')), findsNothing);
     });
 
     testWidgets('number pad shows and hides, and its keys type', (t) async {

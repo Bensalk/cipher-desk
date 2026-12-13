@@ -24,6 +24,7 @@ class BuiltInKeyboard extends StatefulWidget {
     required this.onCtrlAltDel,
     required this.onClose,
     this.onDeviceKeyboard,
+    this.numpadAtStart = true,
   });
 
   final Size bounds;
@@ -41,6 +42,10 @@ class BuiltInKeyboard extends StatefulWidget {
   /// emoji). Null hides that button.
   final VoidCallback? onDeviceKeyboard;
 
+  /// Whether the number pad shows when the keyboard opens (its button hides
+  /// it). Shown by default: Bensal types numbers most.
+  final bool numpadAtStart;
+
   @override
   State<BuiltInKeyboard> createState() => _BuiltInKeyboardState();
 }
@@ -53,7 +58,7 @@ class _BuiltInKeyboardState extends State<BuiltInKeyboard> {
   /// medium, large.
   static const _sizes = [0.4, 0.55, 0.75, 1.0];
   int _size = 1; // starts small; the size button goes up from here
-  bool _numpad = false;
+  late bool _numpad = widget.numpadAtStart;
   Offset? _pos;
 
   double get _avail => (widget.bounds.width - 8).clamp(200.0, double.infinity);

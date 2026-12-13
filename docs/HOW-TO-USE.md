@@ -96,8 +96,8 @@ computer itself.
 - **Keyboard (Android):** tap the keyboard icon next to *Full screen* to open Cipher Desk's
   own Windows-style keyboard. It floats over the picture (so the picture never gets
   smaller): drag it by the dots on its top strip, and change its size with the size
-  button (four sizes; it starts at the second smallest). The number-pad button adds a number pad beside it (digits,
-  + − * /, =, Tab, Enter and arrows); tap it again to hide it. The number pad always
+  button (four sizes; it starts at the second smallest). A number pad shows beside it (digits,
+  + − * /, =, Tab, Enter and arrows); the number-pad button hides it and shows it again. The number pad always
   types numbers, whatever Num Lock is set to. It has every PC key: Esc, F1–F12, Tab, Caps, Ctrl, Win, Alt, arrows, Del, and
   Ins/Home/End/PgUp/PgDn and Ctrl+Alt+Del on the top strip. Ctrl, Alt, Shift and Win
   stay held until the next key (tap one again to let go), so Ctrl+C or Alt+Tab work.
