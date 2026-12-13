@@ -1641,34 +1641,38 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         child: Row(
           children: [
-            for (final (label, code) in const [('Ctrl', 0x1D), ('Alt', 0x38), ('Shift', 0x2A)])
-              _ModifierButton(
-                label,
-                held: _heldModifiers.contains(code),
-                onPressed: () => _toggleModifier(code),
-              ),
-            _KeyButton('Esc', () => _pressKey(0x01)),
-            _KeyButton('Tab', () => _pressKey(0x0F)),
-            _KeyButton('Caps', () => _pressKey(0x3A)),
-            _KeyButton('Win', () => _pressKey(0x5B, extended: true)),
-            _KeyButton('Ctrl+Alt+Del', _session.ctrlAltDel),
-            _KeyButton('←', () => _pressKey(0x4B, extended: true)),
-            _KeyButton('↑', () => _pressKey(0x48, extended: true)),
-            _KeyButton('↓', () => _pressKey(0x50, extended: true)),
-            _KeyButton('→', () => _pressKey(0x4D, extended: true)),
-            for (var i = 1; i <= 12; i++)
-              _KeyButton('F$i', () => _pressKey(i <= 10 ? 0x3A + i : 0x56 + (i - 10))),
+            // On Android the built-in keyboard has all of these keys.
+            if (!_isAndroid) ...[
+              for (final (label, code) in const [('Ctrl', 0x1D), ('Alt', 0x38), ('Shift', 0x2A)])
+                _ModifierButton(
+                  label,
+                  held: _heldModifiers.contains(code),
+                  onPressed: () => _toggleModifier(code),
+                ),
+              _KeyButton('Esc', () => _pressKey(0x01)),
+              _KeyButton('Tab', () => _pressKey(0x0F)),
+              _KeyButton('Caps', () => _pressKey(0x3A)),
+              _KeyButton('Win', () => _pressKey(0x5B, extended: true)),
+              _KeyButton('Ctrl+Alt+Del', _session.ctrlAltDel),
+              _KeyButton('←', () => _pressKey(0x4B, extended: true)),
+              _KeyButton('↑', () => _pressKey(0x48, extended: true)),
+              _KeyButton('↓', () => _pressKey(0x50, extended: true)),
+              _KeyButton('→', () => _pressKey(0x4D, extended: true)),
+              for (var i = 1; i <= 12; i++)
+                _KeyButton('F$i', () => _pressKey(i <= 10 ? 0x3A + i : 0x56 + (i - 10))),
+            ],
             if (_zoom > 1)
               IconButton(
                 tooltip: 'Show the whole screen',
                 icon: const Icon(Icons.zoom_out_map),
                 onPressed: _resetZoom,
               ),
-            IconButton(
-              tooltip: 'Type text',
-              icon: const Icon(Icons.keyboard_outlined),
-              onPressed: _typeText,
-            ),
+            if (!_isAndroid)
+              IconButton(
+                tooltip: 'Type text',
+                icon: const Icon(Icons.keyboard_outlined),
+                onPressed: _typeText,
+              ),
             if (_isAndroid && _sendsClipboard)
               IconButton(
                 tooltip: 'Send clipboard to the remote computer',
@@ -1900,7 +1904,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                       if (!_immersive && _state == RdpConnectionState.connected)
                         _FloatingToggle(
                           icon: Icons.keyboard_outlined,
-                          tooltip: 'Keyboard shortcuts',
+                          tooltip: _isAndroid ? 'Clipboard, files and Report Problem' : 'Keyboard shortcuts',
                           bounds: bounds,
                           // Lines the button up so the panel (up to 560 wide) opens
                           // roughly centred above it instead of running off-screen.

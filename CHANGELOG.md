@@ -8,6 +8,7 @@ Download any version from the [Releases page](https://github.com/Bensalk/cipher-
 - **Settings → Touch pointer now has an Off choice** (Off, Normal, Larger). If the other computer already shows its own pointer where you touch, the two pointers sit almost on top of each other; choose Off to see only the real one. Normal is still the default, and your choice from v1.2.7 is kept.
 
 ### Removed
+- **Android: the key buttons panel no longer repeats the built-in keyboard's keys.** Ctrl, Alt, Shift, Esc, Tab, Win, Ctrl+Alt+Del, the arrows, F1 to F12 and Type text are removed from it (all of the keys are on the built-in keyboard). The panel keeps Send clipboard, Send a file and Report Problem. Windows and Linux are unchanged.
 - **Pointer (trackpad) mode and its button are gone.** On a touch screen you tap where you want to click, as before. The Windows-style arrow under your finger and its Off / Normal / Larger setting stay.
 
 ## v1.2.7 (13 Dec 2026)

@@ -53,7 +53,7 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 - **Online / offline dot** on each saved connection – a green dot means the computer answers right now, red means it doesn't. Checked every 15 seconds.
 - **Always-on sharing** – Share screen keeps working in the background as a Windows service, even when no one is signed in. Set it to start when Windows starts; approve trusted devices to connect without being asked each time.
 - **Clipboard sharing** – two-way text clipboard, on by default for new connections; turn it off in Settings or per connection, or limit it to one direction.
-- **Works on touch screens** – tap to click, long-press to right-click, two-finger scroll, pinch to zoom up to 4×, and a floating key bar (drag it anywhere) with Ctrl, Alt and Shift that stay held (for Ctrl+C or Alt+Tab), Ctrl+Alt+Del, Windows key, Esc, Tab, arrows, F1–F12 and *Type text*.
+- **Works on touch screens** – tap to click, long-press to right-click, two-finger scroll, pinch to zoom up to 4×, and a floating key bar (drag it anywhere; on Android the built-in keyboard has these keys) with Ctrl, Alt and Shift that stay held (for Ctrl+C or Alt+Tab), Ctrl+Alt+Del, Windows key, Esc, Tab, arrows, F1–F12 and *Type text*.
 - **Saved connections** – search, Wake-on-LAN, a *Check readiness* test, connection history, and export / import without passwords.
 - **Reliable** – reconnects by itself after a network drop (retries for about 1.5 minutes before giving up), and never retries a wrong password, so accounts don't get locked.
 - **Clear errors** – every message says what happened and what to do next; *Settings → What error messages mean* lists them all.

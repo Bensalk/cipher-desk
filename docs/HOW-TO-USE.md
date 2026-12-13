@@ -93,6 +93,8 @@ computer itself.
 - **Keyboard and mouse** work as usual on a computer. The bar at the bottom has
   **Ctrl, Alt and Shift** (they stay held until you tap them again, so you can do
   Ctrl+C or Alt+Tab), Esc, Tab, Windows, **Ctrl+Alt+Del**, arrows, F1–F12 and **Type text**.
+  On Android the built-in keyboard has all of these keys, so the bar there only has
+  **Send clipboard**, **Send a file** and **Report Problem**.
 - **Keyboard (Android):** tap the keyboard icon next to *Full screen* to open Cipher Desk's
   own Windows-style keyboard. It floats over the picture (so the picture never gets
   smaller): drag it by the dots on its top strip, and change its size with the size
