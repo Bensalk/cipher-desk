@@ -3,10 +3,35 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 13 Dec 2026 (v1.2.4 published, Latest)._
+_Last updated: 13 Dec 2026 (v1.2.5 draft waiting for Bensal to publish; v1.2.4 is Latest)._
 
 ## Current branch and build
 
+- **v1.2.5 DRAFT (waiting for Bensal to publish)** (release run 49094289571 on
+  main `692c18d`; 10 assets; APK, MSI and ZIP checksums OK; same signing key as
+  v1.2.4, SHA-256 `b330e486...414ce`). Fix: with "Ask to connect", a screen
+  resolution change while a viewer was connected restarted the picture and the
+  Host asked "Allow the connection?" a second time (and logged a second
+  "viewer connected"); the viewer stayed black until someone answered, and No or
+  no answer (30 s) ended the session. Seen by Bensal on 13 Dec (2:02 PM test).
+  Present since v1.1.1. Fix: `ScreenDisplay` remembers the approved connection
+  (`approved_connection`, from a per-connection counter in `limiter::Peer`), so
+  a restart inside the same connection neither asks again nor sends
+  `ViewerConnected`; a new connection still asks. Regression test
+  `a_resolution_change_after_allowing_does_not_ask_again` fails without the fix
+  (`AccessDeclined`) and passes 5/5 with it. Password connections never asked, so
+  they were never cut. Bensal is away from the host (Palakkad, host in Wayanad);
+  update the host through the backup remote app, not through Cipher Desk.
+- **Open, not yet understood (13 Dec, tablet):** with Pointer off, the host's own
+  pointer used to appear under the finger while touching and vanish on release
+  (v1.2.1 patch era); Bensal says it no longer shows on the tablet, clicks still
+  work. No code change since v1.2.1 touches tap, Pointer or the host's cursor
+  drawing (`draw_cursor` in `rust/host/src/win.rs`). Asked him for a Report
+  Problem log after touching a few times (shows taps and version). Do not guess;
+  read the log first.
+- **Idea for later (not started):** wake the host PC when it is shut down
+  (Wake-on-LAN via an always-on helper at the resort, e.g. router or small box;
+  BIOS and network card settings; works best on a network cable).
 - **v1.2.4 published (Latest)** (release run 49082866977; APK, MSI and ZIP
   checksums OK, same signing key as v1.2.3). Published by Bensal 13 Dec.
   Fix: Host told the viewer nothing when the screen resolution changed between
