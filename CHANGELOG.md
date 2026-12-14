@@ -2,6 +2,14 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.14 (14 Dec 2026)
+
+### Changed
+- **Smoother capture is now on by default** and no longer marked "(new)". In testing it used far less processor time on large screens (2K and 4K) and made the picture smoother. PCs that start sharing with this version have it on; on a PC that was already sharing with v1.2.13, turn it on yourself on the Share screen page. Turn it off there if the picture ever looks wrong.
+
+### Fixed
+- **Leaving full screen no longer leaves a panel open.** The clipboard, file and Report Problem panel (with its round close button) opened by itself after full screen ended, and had to be closed every time.
+
 ## v1.2.13 (14 Dec 2026)
 
 ### New

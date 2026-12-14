@@ -464,13 +464,13 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
           key: const Key('service-smooth'),
           contentPadding: EdgeInsets.zero,
           secondary: const Icon(Icons.speed_outlined),
-          title: const Text('Smoother capture (new)'),
+          title: const Text('Smoother capture'),
           subtitle: Text(!_service.graphics
               ? 'Needs "Use graphics for screen capture" on.'
               : _service.smooth
                   ? 'On — only the changed parts of the screen are checked. '
                       'Turn off if the picture looks wrong.'
-                  : 'Off — being tried out. Turn on to compare.'),
+                  : 'Off — the whole screen is compared each time. Turn on for a smoother picture.'),
           value: _service.graphics && _service.smooth,
           onChanged: _service.graphics
               ? (on) => _runService(() => HostService.setSmooth(on),

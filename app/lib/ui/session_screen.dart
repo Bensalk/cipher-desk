@@ -1949,8 +1949,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                       // Full-screen controls: a small draggable button so you can
                       // move it off whatever it's covering; tap to show the view
                       // and exit-full-screen buttons, tap again to hide them.
+                      // Each button gets its own key: without it, leaving full
+                      // screen hands this button's state (open, position) to the
+                      // clipboard button below, which then shows up already open.
                       if (_immersive)
                         _FloatingToggle(
+                          key: const ValueKey('floating-fullscreen-controls'),
                           icon: Icons.more_horiz,
                           tooltip: 'Full-screen controls',
                           bounds: bounds,
@@ -1983,6 +1987,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                       // of a bar that always takes up space across the bottom.
                       if (!_immersive && _state == RdpConnectionState.connected)
                         _FloatingToggle(
+                          key: const ValueKey('floating-clipboard-files'),
                           icon: Icons.keyboard_outlined,
                           tooltip: 'Clipboard, files and Report Problem',
                           bounds: bounds,
@@ -2015,6 +2020,7 @@ enum _TwoFinger { undecided, zoom, scroll }
 /// are never out of reach.
 class _FloatingToggle extends StatefulWidget {
   const _FloatingToggle({
+    super.key,
     required this.icon,
     required this.tooltip,
     required this.bounds,

@@ -15,7 +15,7 @@ class HostServiceStatus {
     this.ask = false,
     this.tailscaleOnly = true,
     this.graphics = false,
-    this.smooth = false,
+    this.smooth = true,
     this.needsUpdate = false,
   });
 
@@ -38,7 +38,7 @@ class HostServiceStatus {
   /// way by itself when it can't be used).
   final bool graphics;
 
-  /// Smoother capture (new, being tried out): with graphics capture on,
+  /// Smoother capture: with graphics capture on,
   /// Windows says what changed instead of the whole screen being compared.
   final bool smooth;
 

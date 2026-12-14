@@ -86,11 +86,11 @@ processor. The sign-in and lock screens always use GDI, and if the graphics
 chip can't be used (some drivers, a rotated screen, a screen mode change) the
 Host switches back to GDI by itself and tries again a few seconds later.
 
-**"Smoother capture (new)"** (off by default; needs graphics capture on) is
-being tried out. Instead of grabbing the screen about 30 times a second and
+**"Smoother capture"** (on by default; needs graphics capture on): instead of grabbing the screen about 30 times a second and
 comparing all of it, the Host waits for Windows to say the screen changed and
 compares only the parts Windows reports as changed (and where the pointer
-was and is). This should use less processor time and react a little faster.
+was and is). This uses less processor time and reacts faster, most of all on
+large screens (2K and 4K).
 Every 2 seconds the whole picture is still compared, in case something was
 left out. If the picture ever looks wrong (an old patch that stays), turn it
 off: the usual graphics capture is used again.
