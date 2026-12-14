@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 14 Dec 2026 (v1.2.13 published and fully tested; v1.2.14 DRAFT waiting for Bensal's publish and test)._
+_Last updated: 14 Dec 2026 (v1.2.14 published and tested OK; v1.2.15 DRAFT (timing notes) waiting for Bensal)._
 
 ## Current branch and build
 
@@ -16,7 +16,31 @@ _Last updated: 14 Dec 2026 (v1.2.13 published and fully tested; v1.2.14 DRAFT wa
   built-in keyboard top strip (Windows blocks it from another program; Ctrl+
   Shift+Esc opens Task Manager). Needs a tablet test: open the panel near the
   bottom, X stays visible and closes it.
-- **v1.2.14 DRAFT (waiting for Bensal)** (release run 49303252661 on main
+- **v1.2.15 DRAFT (waiting for Bensal)** (release run 49320932751 on main;
+  10 assets; APK, MSI, ZIP checksums OK; same signing key). Draft:
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-d5fedf0d753a0038b3e8
+  Measuring build for the shutter on big screen changes (Bensal's first
+  priority: "completely smooth as host PC"). Info-level "timing host:" /
+  "timing viewer:" log lines only when a step takes >= 40 ms, max 5/s:
+  `rust/host/src/timing.rs` + `capture_loop` (waited for previous send,
+  screen read, compare, changed px); vendored server `slow_update_note`
+  (encode ms, network write ms, KB, area; documented in its README);
+  core `Session::note_slow_decode` (viewer decode+draw ms, KB). Next: Bensal
+  updates the Server PC, opens apps for the first time, sends the viewer
+  log (Report Problem) and the host's worker.log
+  (C:\ProgramData\Cipher Desk\host-service\worker.log); then fix the slow
+  step (faster encode / split big updates / lower quality for the first
+  frame then sharpen; GPU video encoding only with a plan he approves).
+- **IronRDP copies:** Bensal approved removing them, but published
+  ironrdp-connector 0.13.0 (14 Dec) doesn't build: it uses
+  `ironrdp_pdu::orders`, not in any published ironrdp-pdu (0.11.1 latest).
+  Branch work discarded. Redo when a matching ironrdp-pdu is out (bump
+  connector/blocking 0.13 in workspace + test host, acceptor/async/tokio/
+  connector 0.13 in the vendored server, `cargo update -p ironrdp-pdu`,
+  delete both copies and the 3 patch sections). He said: do it when they
+  publish; keep the weekly check as is (it stays red until then).
+- **v1.2.14 published, tested OK** (full-screen panel fixed; smoother capture
+  default fine). (release run 49303252661 on main
   `426347d`; 10 assets; APK, MSI, ZIP checksums OK; same signing key).
   Draft: https://github.com/Bensalk/cipher-desk/releases/tag/untagged-0ea74c0c9a4a34fab30f
   1. Fix: leaving full screen left the clipboard/files/Report Problem panel
