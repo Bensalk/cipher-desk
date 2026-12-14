@@ -54,7 +54,7 @@ enum FirstBytes {
 }
 use tokio::task;
 use tokio_rustls::TlsAcceptor;
-use tracing::{debug, error, trace, warn};
+use tracing::{debug, error, info, trace, warn};
 
 use crate::autodetect::{AutoDetectManager, RttSnapshot};
 use crate::clipboard::CliprdrServerFactory;
@@ -1157,6 +1157,12 @@ impl RdpServer {
         // them in one go. Writing each part as soon as it is encoded left
         // gaps on the network while the next part was still being encoded;
         // the viewer then painted the change strip by strip (stutter).
+        // Cipher Desk: timing note for slow updates (see `slow_update_note`).
+        let started = std::time::Instant::now();
+        let area = match &update {
+            DisplayUpdate::Bitmap(b) => (b.width.get(), b.height.get()),
+            _ => (0, 0),
+        };
         let mut out: Vec<u8> = Vec::new();
         let mut encoder_iter = encoder.update(update);
         loop {
@@ -1173,9 +1179,11 @@ impl RdpServer {
                 out.extend_from_slice(&buffer[..len]);
             }
         }
+        let encoded = started.elapsed();
         if !out.is_empty() {
             writer.write_all(&out).await.context("failed to write display update")?;
         }
+        slow_update_note(area, encoded, started.elapsed() - encoded, out.len());
 
         Ok((RunState::Continue, encoder))
     }
@@ -2041,5 +2049,41 @@ impl ironrdp_async::NetworkClient for NoNetwork {
         _request: &ironrdp_connector::sspi::generator::NetworkRequest,
     ) -> ironrdp_connector::ConnectorResult<Vec<u8>> {
         Err(ironrdp_connector::general_err!("network requests are not supported"))
+    }
+}
+
+/// Cipher Desk: writes a timing note for a picture update that took 40 ms or
+/// more to encode and send (at most 5 notes a second), so a slow step on a
+/// big screen change can be found from the log. Sizes and times only.
+fn slow_update_note(area: (u16, u16), encoded: Duration, sent: Duration, bytes: usize) {
+    use std::sync::Mutex as StdMutex;
+    use std::time::Instant;
+
+    static WINDOW: StdMutex<Option<(Instant, u32)>> = StdMutex::new(None);
+
+    if encoded + sent < Duration::from_millis(40) {
+        return;
+    }
+    let allowed = match WINDOW.lock() {
+        Ok(mut w) => {
+            let now = Instant::now();
+            let (start, count) = match *w {
+                Some((start, count)) if now.duration_since(start) < Duration::from_secs(1) => (start, count + 1),
+                _ => (now, 1),
+            };
+            *w = Some((start, count));
+            count <= 5
+        }
+        Err(_) => false,
+    };
+    if allowed {
+        info!(
+            "timing host: encode {} ms, network write {} ms, {} KB for a {}x{} area",
+            encoded.as_millis(),
+            sent.as_millis(),
+            bytes / 1024,
+            area.0,
+            area.1,
+        );
     }
 }

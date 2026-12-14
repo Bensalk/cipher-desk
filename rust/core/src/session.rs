@@ -185,6 +185,9 @@ pub struct Session {
     input: Database,
     ended: bool,
     clip: Option<ClipState>,
+    /// Timing notes for slow picture decoding: when the current one-second
+    /// window started and how many notes were written in it.
+    slow_notes: (Option<std::time::Instant>, u32),
 }
 
 impl core::fmt::Debug for Session {
@@ -308,6 +311,7 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         input: Database::new(),
         ended: false,
         clip,
+        slow_notes: (None, 0),
     })
 }
 
@@ -402,12 +406,15 @@ impl Session {
                     break;
                 }
             };
-            let outputs = match self.stage.process(
+            let decode_start = std::time::Instant::now();
+            let processed = self.stage.process(
                 &mut self.image,
                 action,
                 &payload,
                 self.framed.last_read_at(),
-            ) {
+            );
+            self.note_slow_decode(decode_start.elapsed(), payload.len());
+            let outputs = match processed {
                 Ok(o) => o,
                 Err(e) => {
                     tracing::warn!(error = %e.report(), "session processing failed");
@@ -432,6 +439,28 @@ impl Session {
             }
         }
         (events, caught_up)
+    }
+
+    /// Writes a timing note when one message from the host took 40 ms or more
+    /// to decode and draw (at most 5 notes a second). Sizes and times only.
+    fn note_slow_decode(&mut self, took: std::time::Duration, bytes: usize) {
+        if took < std::time::Duration::from_millis(40) {
+            return;
+        }
+        let now = std::time::Instant::now();
+        match self.slow_notes.0 {
+            Some(start) if now.duration_since(start) < std::time::Duration::from_secs(1) => {
+                self.slow_notes.1 += 1;
+            }
+            _ => self.slow_notes = (Some(now), 1),
+        }
+        if self.slow_notes.1 <= 5 {
+            tracing::info!(
+                "timing viewer: decoding and drawing took {} ms for {} KB",
+                took.as_millis(),
+                bytes / 1024
+            );
+        }
     }
 
     /// Offers this device's clipboard text to the host (if the policy allows).

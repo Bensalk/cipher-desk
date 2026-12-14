@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.15 (14 Dec 2026)
+
+### Changed
+- **Timing notes for slow picture updates.** When a big part of the screen changes at once (for example when an app opens for the first time) and the picture takes 40 ms or more, both sides now write a short note to their log: how long reading the screen, comparing, encoding, sending and drawing took, and how much changed. This helps find what causes the short pause on big changes. Only sizes and times are written, at most a few lines a second. The notes on the sharing PC need **Update** there.
+
 ## v1.2.14 (14 Dec 2026)
 
 ### Changed

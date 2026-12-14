@@ -22,6 +22,7 @@ pub mod frames;
 pub mod identity;
 pub mod input;
 mod limiter;
+mod timing;
 pub use limiter::is_tailnet_or_local;
 pub mod totp;
 #[cfg(windows)]
@@ -485,10 +486,12 @@ fn capture_loop<S: FrameSource + Send>(
     mut size: DesktopSize,
 ) {
     let mut differ = frames::Differ::default();
+    let mut slow_log = timing::SlowLog::default();
     loop {
         // Fresh pictures only: wait until everything from the last grab has
         // been taken for sending (the encoder takes the next update only after
         // the previous one is written to the network).
+        let waiting = std::time::Instant::now();
         while tx.capacity() < tx.max_capacity() {
             if tx.is_closed() {
                 return;
@@ -498,11 +501,13 @@ fn capture_loop<S: FrameSource + Send>(
         if tx.is_closed() {
             return;
         }
+        let waited = waiting.elapsed();
         let started = std::time::Instant::now();
         let grab = match source.lock() {
             Ok(mut s) => s.grab(),
             Err(_) => return,
         };
+        let grabbed = started.elapsed();
         match grab {
             // The smoother capture found nothing new: nothing to send.
             Ok(frames::Grab::Unchanged) => {}
@@ -518,7 +523,25 @@ fn capture_loop<S: FrameSource + Send>(
                         return;
                     }
                 }
-                for update in differ.changes_in(frame, areas.as_deref()) {
+                let compare_start = std::time::Instant::now();
+                let updates = differ.changes_in(frame, areas.as_deref());
+                let compared = compare_start.elapsed();
+                let pixels: u64 = updates
+                    .iter()
+                    .map(|u| u64::from(u.width.get()) * u64::from(u.height.get()))
+                    .sum();
+                if timing::is_slow(waited + grabbed + compared) && slow_log.allow() {
+                    tracing::info!(
+                        "timing host: waited for previous send {} ms, screen read {} ms, compare {} ms, changed {} px of {}x{}",
+                        waited.as_millis(),
+                        grabbed.as_millis(),
+                        compared.as_millis(),
+                        pixels,
+                        size.width,
+                        size.height,
+                    );
+                }
+                for update in updates {
                     if tx.blocking_send(DisplayUpdate::Bitmap(update)).is_err() {
                         return;
                     }
