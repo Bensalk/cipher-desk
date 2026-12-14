@@ -1,0 +1,4 @@
+# IronRDP releases a person has already read and decided on.
+# Format: <crate> <version>. ironrdp-watch.sh stays quiet about a crate until
+# a version newer than the one listed here is released.
+ironrdp-server 0.14.0

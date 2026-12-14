@@ -1,0 +1,40 @@
+name: IronRDP watch
+
+# Once a month: look for newer IronRDP releases than the ones Cipher Desk
+# runs. Reports only (opens or updates one issue); it never changes code.
+
+on:
+  schedule:
+    - cron: "41 4 1 * *" # monthly, 1st, 04:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    name: Look for newer IronRDP releases
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Check crates.io
+        run: bash scripts/ironrdp-watch.sh "$RUNNER_TEMP/report.md"
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          report="$RUNNER_TEMP/report.md"
+          [ -f "$report" ] || { echo "Nothing new."; exit 0; }
+          title="New IronRDP releases to review"
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --body-file "$report"
+            echo "Updated issue #$existing"
+          else
+            gh issue create --title "$title" --body-file "$report"
+          fi
