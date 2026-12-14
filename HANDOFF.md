@@ -3,11 +3,11 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 15 Dec 2026 (v1.2.14 published and tested; v1.2.16 DRAFT: official IronRDP 0.13, waiting for Bensal; Video level groundwork on local branch `video-level`)._
+_Last updated: 15 Dec 2026 (v1.2.16 tested OK, official IronRDP 0.13; Video level groundwork on local branch `video-level`)._
 
 ## Current branch and build
 
-- **v1.2.16 DRAFT (waiting for Bensal)** (release run 49378842825 on main
+- **v1.2.16 TESTED OK by Bensal (15 Dec: Android + Windows same as before, tablet rotate fine, minimal shutter at Best on a 1080p host)**; he publishes it himself (release run 49378842825 on main
   `3afefed`; 10 assets; APK, MSI, ZIP checksums OK; same signing key). Draft:
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-a4b74c246eb22920013e
   Moves to the published IronRDP 0.13 connector/acceptor/async/tokio/blocking
