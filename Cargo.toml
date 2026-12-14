@@ -3,7 +3,7 @@ resolver = "2"
 members = ["rust/core", "rust/bridge", "rust/host", "rust/host-service"]
 
 [workspace.package]
-version = "1.2.16"
+version = "1.2.17"
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.97"
@@ -13,7 +13,7 @@ publish = false
 # IronRDP sub-crates are used directly at their latest matching releases: the `ironrdp`
 # umbrella crate (0.17) still pins older sub-crates (connector 0.10, session 0.11).
 ironrdp-connector = "0.13"
-ironrdp-session = "0.13"
+ironrdp-session = "0.14"
 ironrdp-graphics = "0.11"
 ironrdp-pdu = "0.11"
 ironrdp-core = "0.3"

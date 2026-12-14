@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.17 (15 Dec 2026)
+
+### Security
+- **Updated the viewer's screen-drawing and clipboard parts of the remote-desktop engine (IronRDP).** A malformed picture update from a remote computer can no longer crash the viewer, and the clipboard now limits how many entries the other side can announce. Nothing changes in how Cipher Desk looks or works. The sharing PC needs **Update** on its Share screen page to get the clipboard part.
+
 ## v1.2.16 (15 Dec 2026)
 
 ### Changed
