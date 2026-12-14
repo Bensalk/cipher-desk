@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 14 Dec 2026 (v1.2.12 published; v1.2.13 DRAFT waiting for Bensal's publish and test)._
+_Last updated: 14 Dec 2026 (v1.2.13 published and fully tested; v1.2.14 DRAFT waiting for Bensal's publish and test)._
 
 ## Current branch and build
 
@@ -16,7 +16,22 @@ _Last updated: 14 Dec 2026 (v1.2.12 published; v1.2.13 DRAFT waiting for Bensal'
   built-in keyboard top strip (Windows blocks it from another program; Ctrl+
   Shift+Esc opens Task Manager). Needs a tablet test: open the panel near the
   bottom, X stays visible and closes it.
-- **v1.2.13 DRAFT (waiting for Bensal)** (release run 49271349607 on main
+- **v1.2.14 DRAFT (waiting for Bensal)** (release run 49303252661 on main
+  `426347d`; 10 assets; APK, MSI, ZIP checksums OK; same signing key).
+  Draft: https://github.com/Bensalk/cipher-desk/releases/tag/untagged-0ea74c0c9a4a34fab30f
+  1. Fix: leaving full screen left the clipboard/files/Report Problem panel
+     open (with its round X). Cause: the two `_FloatingToggle`s sat at the
+     same Stack slot with no key, so Flutter handed the full-screen button's
+     state (`_open`, position) to the other one. Fixed with ValueKeys
+     `floating-fullscreen-controls` / `floating-clipboard-files`.
+  2. "Smoother capture" on by default, "(new)" dropped (config parses
+     `smooth` as on unless "off"). A v1.2.13 install already wrote
+     `smooth=off` into config.txt, so existing PCs keep their switch as set
+     (Bensal's Server PC has it on). Old full-compare path still in the code;
+     remove later only if Bensal agrees after more use.
+  Test for Bensal: on the viewer PC, go full screen and back 2-3 times; no
+  panel stays open. No host Update needed for that.
+- **v1.2.13 published, fully tested** (release run 49271349607 on main
   `00b12b0`; 10 assets; APK, MSI, ZIP checksums OK; same signing key; the
   Windows job needed one re-run for a crates.io download failure). Needs
   Bensal's test on the Server PC: Update, then compare Smoother capture off/on
@@ -395,6 +410,18 @@ _Last updated: 14 Dec 2026 (v1.2.12 published; v1.2.13 DRAFT waiting for Bensal'
   irrelevant to the actual GitHub repo.)
 
 ## Waiting for test results
+
+- v1.2.14: full-screen exit panel fix (see above).
+- Bensal's v1.2.13 results: smoother capture at 4K on the Intel UHD 630
+  host: about 1.3% CPU / 156 MB on vs 8.1% / 185 MB off; no shutter at 2K
+  and 4K with it on; small stutter only on first open of apps, worse at 4K
+  (host had 4 GB RAM at 87%; 16 GB upgrade planned). Cancel while sending
+  works ("Copy cancelled.", no half file). He uses 1080p day to day.
+- Next ideas he discussed (ask before starting, Opus): mouse pointer sent
+  separately, behind a switch off by default (must not upset tablet touch,
+  two-finger scroll or the touch pointer); look (read-only first) at why HQ
+  isn't identical to the host's picture and whether a lossless option is
+  realistic.
 
 Nothing currently outstanding. v1.0.1's quick connect + file-transfer sanity
 check was never explicitly confirmed back, but it's now superseded by
