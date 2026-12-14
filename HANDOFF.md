@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 15 Dec 2026 (v1.2.16 tested OK, official IronRDP 0.13; Video level groundwork on local branch `video-level`)._
+_Last updated: 15 Dec 2026 (v1.2.16 tested OK, official IronRDP 0.13; monthly IronRDP watch added; Video level groundwork on local branch `video-level`)._
 
 ## Current branch and build
 
@@ -310,6 +310,22 @@ _Last updated: 15 Dec 2026 (v1.2.16 tested OK, official IronRDP 0.13; Video leve
 - Branches: the merged branches are deleted (`deps-update` too); Dependabot closes #13, #14 and #15 itself (change already in main),
   #17 should be closed by hand. `gh api` cannot delete branches or close PRs,
   so this needs the GitHub web page.
+
+## IronRDP server 0.14.0 — decided to skip (15 Dec 2026)
+
+- Compared our vendored host engine (0.13.0 + Cipher Desk changes) with
+  ironrdp-server 0.14.0: its 5 security items are already covered (our own
+  30 s step timeouts and 10 s first-bytes limit) or concern parts we don't use
+  (touch/pen/graphics/audio-input channels, UDP, Preempt mode). 0.14.0 is ~5x
+  bigger (UDP, USB, drive sharing, web helper) and would need all our changes
+  re-applied, so we stay on the 0.13.0 copy. Revisit if a release has a security
+  item that applies, or when the Video level needs parts of 0.14.0.
+- Monthly watch: `.github/workflows/ironrdp-watch.yml` (1st of each month, also
+  "Run workflow") runs `scripts/ironrdp-watch.sh`, which compares the IronRDP
+  crates in `Cargo.lock` with crates.io and opens/updates ONE issue ("New IronRDP
+  releases to review"). It reports only. After reading a release, add its line to
+  `scripts/ironrdp-reviewed.txt` and close the issue. Open issue #21 (first run)
+  lists small newer versions not yet reviewed: read their Security items next.
 
 ## IronRDP rsa fix — now upstream (v1.2.16)
 
