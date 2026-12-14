@@ -3,10 +3,22 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 15 Dec 2026 (v1.2.16 tested OK, official IronRDP 0.13; monthly IronRDP watch added; Video level groundwork on local branch `video-level`)._
+_Last updated: 15 Dec 2026 (v1.2.17 DRAFT: IronRDP session 0.14.1 + cliprdr 0.9.1; v1.2.16 tested OK; monthly IronRDP watch added; Video level groundwork on local branch `video-level`)._
 
 ## Current branch and build
 
+- **v1.2.17 DRAFT (waiting for Bensal)** (release run 49411120659 on main
+  `33e34b0`; 10 assets; APK, MSI, ZIP checksums OK; same signing key). Draft:
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-b0ebf9620a46eb02738c
+  Security patch from issue #21: ironrdp-session 0.13 -> 0.14.1 (viewer no
+  longer crashes on an empty/inverted surface-bits destination) and
+  ironrdp-cliprdr 0.9.1 (remote format list capped); egfx/dvc/graphics/rdpei/
+  displaycontrol came along. No code change needed: new ActiveStageOutput
+  variants (KeyboardIndicators, PlaySound, ServerStatus...) fall into the
+  existing ignore arm. displaycontrol 0.10 (vendored server) and 0.11 (session)
+  both in the lock; cargo-deny OK. All 8 versions listed in
+  `scripts/ironrdp-reviewed.txt`. Test: normal connect + copy/paste both ways;
+  sharing PC needs Update for the clipboard part.
 - **v1.2.16 TESTED OK by Bensal (15 Dec: Android + Windows same as before, tablet rotate fine, minimal shutter at Best on a 1080p host)**; he publishes it himself (release run 49378842825 on main
   `3afefed`; 10 assets; APK, MSI, ZIP checksums OK; same signing key). Draft:
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-a4b74c246eb22920013e
