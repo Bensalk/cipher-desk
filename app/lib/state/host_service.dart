@@ -15,6 +15,7 @@ class HostServiceStatus {
     this.ask = false,
     this.tailscaleOnly = true,
     this.graphics = false,
+    this.smooth = false,
     this.needsUpdate = false,
   });
 
@@ -36,6 +37,10 @@ class HostServiceStatus {
   /// The screen is grabbed with the graphics chip (falls back to the usual
   /// way by itself when it can't be used).
   final bool graphics;
+
+  /// Smoother capture (new, being tried out): with graphics capture on,
+  /// Windows says what changed instead of the whole screen being compared.
+  final bool smooth;
 
   /// The installed service is older than this app (or in an unsafe place):
   /// offer to update it.
@@ -148,6 +153,7 @@ class HostService {
       ask: m['ASK'] == '1',
       tailscaleOnly: m['TAILSCALE_ONLY'] != '0',
       graphics: m['GRAPHICS'] == '1',
+      smooth: m['SMOOTH'] == '1',
       needsUpdate: m['NEEDS_UPDATE'] == '1',
     );
   }
@@ -242,6 +248,12 @@ class HostService {
   /// (restarts sharing).
   static Future<void> setGraphics(bool on) async {
     await _elevated('set graphics=${on ? 'on' : 'off'}');
+    await _readResult();
+  }
+
+  /// Smoother capture on or off (restarts sharing).
+  static Future<void> setSmooth(bool on) async {
+    await _elevated('set smooth=${on ? 'on' : 'off'}');
     await _readResult();
   }
 

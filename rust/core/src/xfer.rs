@@ -567,6 +567,11 @@ impl SendProgress {
         }
     }
 
+    /// Whether the host has started taking the files and not finished yet.
+    pub fn in_progress(&self) -> bool {
+        matches!(self.reported, Some(p) if p < 100)
+    }
+
     /// The host took `len` bytes of file `index` from `position`. Returns
     /// `(percent, done, total)` when it is worth showing. A paste that starts
     /// again after a finished one (the host pastes a second time) starts over.
@@ -714,6 +719,18 @@ mod tests {
         // The same piece again does not count twice.
         assert_eq!(p.on_piece(0, 0, 100), None);
         assert_eq!(p.on_piece(1, 0, 100), Some((100, 200, 200)));
+    }
+
+    #[test]
+    fn sending_is_in_progress_only_between_start_and_finish() {
+        let files = offered(&[1000]);
+        let mut p = SendProgress::new(&files);
+        assert!(!p.in_progress(), "nothing taken yet");
+        p.on_piece(0, 0, 400);
+        assert!(p.in_progress());
+        p.on_piece(0, 400, 600);
+        assert!(!p.in_progress(), "finished");
+        assert!(!SendProgress::new(&[]).in_progress());
     }
 
     #[test]

@@ -10,6 +10,11 @@
 //! inside it and sends them together, so the viewer gets a screen change as
 //! one piece instead of strip by strip (which showed as stutter: half old,
 //! half new picture).
+//!
+//! A source that knows where the screen changed (the smoother capture, see
+//! [`Grab`]) lets [`Differ`] compare only those areas. What the viewer has is
+//! kept separately from the newest grab, so a later full comparison still
+//! finds anything a source failed to report.
 
 use core::num::{NonZeroU16, NonZeroUsize};
 
@@ -31,12 +36,35 @@ impl Frame {
     }
 }
 
+/// A rectangle of the screen: `(x, y, width, height)` in pixels.
+pub type Area = (usize, usize, usize, usize);
+
+/// What one grab of the screen found.
+pub enum Grab {
+    /// Nothing changed since the last grab: there is nothing to send.
+    Unchanged,
+    /// A new picture. `areas`: where it changed, when the source can tell
+    /// (only those parts are compared); `None`: compare the whole picture.
+    Changed {
+        frame: Frame,
+        areas: Option<Vec<Area>>,
+    },
+}
+
 /// Something that can capture the screen.
 pub trait FrameSource: Send {
     /// Size of the screen in pixels.
     fn size(&mut self) -> (u16, u16);
     /// Captures the screen now.
     fn capture(&mut self) -> anyhow::Result<Frame>;
+    /// The newest picture, and where it changed when the source can tell.
+    /// May wait a little for the screen to change. Default: a full capture.
+    fn grab(&mut self) -> anyhow::Result<Grab> {
+        Ok(Grab::Changed {
+            frame: self.capture()?,
+            areas: None,
+        })
+    }
 }
 
 const TILE: usize = 64;
@@ -44,33 +72,54 @@ const TILE: usize = 64;
 /// Finds what changed between frames.
 #[derive(Default)]
 pub struct Differ {
+    /// The picture the viewer has now.
     previous: Option<Frame>,
 }
 
 impl Differ {
     /// Changed areas of `frame` (everything for the first frame or after a size change).
     pub fn changes(&mut self, frame: Frame) -> Vec<BitmapUpdate> {
+        self.changes_in(frame, None)
+    }
+
+    /// Like [`Self::changes`], but only looks inside `areas` when given (the
+    /// source said nothing else changed). Everything is still compared for
+    /// the first frame and after a size change.
+    pub fn changes_in(&mut self, frame: Frame, areas: Option<&[Area]>) -> Vec<BitmapUpdate> {
         let full = match &self.previous {
             Some(p) => p.width != frame.width || p.height != frame.height,
             None => true,
         };
-        let rects = if full {
-            vec![(0, 0, usize::from(frame.width), usize::from(frame.height))]
+        let rect = if full {
+            Some((0, 0, usize::from(frame.width), usize::from(frame.height)))
         } else {
-            bounding_box(&self.changed_tiles(&frame))
-                .into_iter()
-                .collect()
+            bounding_box(&self.changed_tiles(&frame, areas))
         };
-        let updates = rects
+        let updates = rect
+            .and_then(|(x, y, w, h)| region(&frame, x, y, w, h))
             .into_iter()
-            .filter_map(|(x, y, w, h)| region(&frame, x, y, w, h))
             .collect();
-        self.previous = Some(frame);
+        match (&mut self.previous, areas) {
+            // Only part of the picture was compared: the viewer now has the
+            // sent rectangle from the new picture and the old one elsewhere.
+            (Some(previous), Some(_)) if !full => {
+                if let Some((x, y, w, h)) = rect {
+                    let stride = usize::from(frame.width) * 4;
+                    for row in y..y + h {
+                        let at = row * stride + x * 4;
+                        previous.bgra[at..at + w * 4].copy_from_slice(&frame.bgra[at..at + w * 4]);
+                    }
+                }
+            }
+            // Everything outside the sent rectangle was compared and is equal.
+            _ => self.previous = Some(frame),
+        }
         updates
     }
 
-    /// Changed tiles, merged into one rectangle per row of tiles.
-    fn changed_tiles(&self, frame: &Frame) -> Vec<(usize, usize, usize, usize)> {
+    /// Changed tiles, merged into one rectangle per row of tiles. With
+    /// `areas`, only tiles touching one of them are compared.
+    fn changed_tiles(&self, frame: &Frame, areas: Option<&[Area]>) -> Vec<Area> {
         let Some(prev) = &self.previous else {
             return Vec::new();
         };
@@ -81,11 +130,17 @@ impl Differ {
             let mut run: Option<(usize, usize)> = None; // (first x, last x end)
             for tx in (0..w).step_by(TILE) {
                 let tw = TILE.min(w - tx);
-                let changed = (ty..ty + th).any(|y| {
-                    let a = &prev.row(y)[tx * 4..(tx + tw) * 4];
-                    let b = &frame.row(y)[tx * 4..(tx + tw) * 4];
-                    a != b
+                let wanted = areas.is_none_or(|areas| {
+                    areas.iter().any(|&(ax, ay, aw, ah)| {
+                        ax < tx + tw && tx < ax + aw && ay < ty + th && ty < ay + ah
+                    })
                 });
+                let changed = wanted
+                    && (ty..ty + th).any(|y| {
+                        let a = &prev.row(y)[tx * 4..(tx + tw) * 4];
+                        let b = &frame.row(y)[tx * 4..(tx + tw) * 4];
+                        a != b
+                    });
                 run = match (run, changed) {
                     (None, true) => Some((tx, tx + tw)),
                     (Some((start, _)), true) => Some((start, tx + tw)),
@@ -225,6 +280,56 @@ mod tests {
         assert_eq!(u.len(), 1);
         assert_eq!((u[0].x, u[0].y), (0, 0));
         assert_eq!((u[0].width.get(), u[0].height.get()), (256, 256));
+    }
+
+    #[test]
+    fn only_reported_areas_are_compared() {
+        let mut d = Differ::default();
+        let _ = d.changes(solid(256, 256, 1));
+        // Two changes, but the source only reported the first one.
+        let mut f = solid(256, 256, 1);
+        f.bgra[(10 * 256 + 10) * 4] = 9; // tile (0, 0): reported
+        f.bgra[(200 * 256 + 200) * 4] = 9; // tile (192, 192): not reported
+        let u = d.changes_in(f, Some(&[(0, 0, 20, 20)]));
+        assert_eq!(u.len(), 1);
+        assert_eq!((u[0].x, u[0].y), (0, 0));
+        assert_eq!((u[0].width.get(), u[0].height.get()), (64, 64));
+    }
+
+    #[test]
+    fn a_full_check_still_finds_what_was_not_reported() {
+        let mut d = Differ::default();
+        let _ = d.changes(solid(256, 256, 1));
+        let mut f = solid(256, 256, 1);
+        f.bgra[(200 * 256 + 200) * 4] = 9;
+        // Reported as unchanged: nothing goes out.
+        assert!(d.changes_in(f.clone(), Some(&[])).is_empty());
+        // The next full comparison sees the viewer still has the old picture.
+        let u = d.changes_in(f.clone(), None);
+        assert_eq!(u.len(), 1);
+        assert_eq!((u[0].x, u[0].y), (192, 192));
+        // And once sent, it is not sent again.
+        assert!(d.changes_in(f, None).is_empty());
+    }
+
+    #[test]
+    fn reported_areas_keep_what_the_viewer_has() {
+        let mut d = Differ::default();
+        let _ = d.changes(solid(256, 256, 1));
+        let mut f = solid(256, 256, 1);
+        f.bgra[(10 * 256 + 10) * 4] = 9;
+        assert_eq!(d.changes_in(f.clone(), Some(&[(0, 0, 64, 64)])).len(), 1);
+        // The same picture again, fully compared: already sent, nothing new.
+        assert!(d.changes_in(f, None).is_empty());
+    }
+
+    #[test]
+    fn a_size_change_is_sent_whole_even_with_areas() {
+        let mut d = Differ::default();
+        let _ = d.changes(solid(100, 100, 1));
+        let u = d.changes_in(solid(120, 100, 1), Some(&[]));
+        assert_eq!(u.len(), 1);
+        assert_eq!(u[0].width.get(), 120);
     }
 
     #[test]

@@ -429,8 +429,8 @@ pub fn elevate_self(args: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Changes one setting (`ask=on|off`, `networks=tailscale|any` or
-/// `graphics=on|off`) and
+/// Changes one setting (`ask=on|off`, `networks=tailscale|any`,
+/// `graphics=on|off` or `smooth=on|off`) and
 /// restarts sharing so it applies (a connected viewer is dropped).
 pub fn set(change: Option<String>) -> anyhow::Result<()> {
     let change = change.context("missing setting")?;
@@ -446,6 +446,8 @@ pub fn set(change: Option<String>) -> anyhow::Result<()> {
         "networks=any" => settings.tailnet_only = false,
         "graphics=on" => settings.graphics = true,
         "graphics=off" => settings.graphics = false,
+        "smooth=on" => settings.smooth = true,
+        "smooth=off" => settings.smooth = false,
         other => anyhow::bail!("unknown setting: {other}"),
     }
     crate::secure::lock_down(&crate::config::data_dir()?)?;
@@ -470,6 +472,7 @@ pub fn set(change: Option<String>) -> anyhow::Result<()> {
         if settings.tailnet_only { "1" } else { "0" },
     );
     r.set("GRAPHICS", if settings.graphics { "1" } else { "0" });
+    r.set("SMOOTH", if settings.smooth { "1" } else { "0" });
     r.finish("");
     Ok(())
 }
@@ -504,6 +507,7 @@ pub fn status() -> anyhow::Result<()> {
                 if settings.tailnet_only { "1" } else { "0" },
             );
             r.set("GRAPHICS", if settings.graphics { "1" } else { "0" });
+            r.set("SMOOTH", if settings.smooth { "1" } else { "0" });
             // The installed service is older than this app (or still runs
             // from the app's own folder): the app offers to update it.
             let installed = std::fs::read_to_string(dir.join("version.txt")).unwrap_or_default();

@@ -11,7 +11,7 @@ use core::ffi::c_void;
 
 use anyhow::Context as _;
 use windows::core::Interface as _;
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::{HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
@@ -24,7 +24,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 use windows::Win32::Graphics::Dxgi::{
     IDXGIAdapter, IDXGIDevice, IDXGIOutput1, IDXGIOutputDuplication, IDXGIResource,
-    DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+    DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_MOVE_RECT,
 };
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject,
@@ -49,7 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CYSCREEN,
 };
 
-use crate::frames::{Frame, FrameSource};
+use crate::frames::{Area, Frame, FrameSource, Grab};
 use crate::input::{Button, Input, InputSink};
 
 /// Makes this program aware of Windows display scaling (125 %, 150 %, ...).
@@ -462,27 +462,70 @@ impl InputSink for SendInputSink {
 /// large accessibility pointers).
 const POINTER_BOX: i32 = 192;
 
-/// Draws the mouse pointer into a picture grabbed by the graphics chip (it
-/// leaves the pointer out). Only the square around the pointer goes through
-/// GDI, so this stays cheap.
-fn draw_pointer_into(frame: &mut Frame) {
-    let (w, h) = (i32::from(frame.width), i32::from(frame.height));
+/// Where the mouse pointer is and which pointer picture it shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PointerState {
+    x: i32,
+    y: i32,
+    shape: usize,
+}
+
+/// The pointer now (`None`: hidden or not readable).
+fn pointer_state() -> Option<PointerState> {
     let mut ci = CURSORINFO {
         cbSize: u32::try_from(core::mem::size_of::<CURSORINFO>()).unwrap_or(0),
         ..Default::default()
     };
     // SAFETY: `ci` is a correctly sized CURSORINFO that Windows fills in.
     let showing = unsafe { GetCursorInfo(&mut ci).is_ok() } && ci.flags == CURSOR_SHOWING;
-    if !showing {
-        return;
-    }
+    showing.then(|| PointerState {
+        x: ci.ptScreenPos.x,
+        y: ci.ptScreenPos.y,
+        // Only compared, never used as a handle.
+        shape: ci.hCursor.0 as usize,
+    })
+}
+
+/// The square `(left, top, width, height)` the pointer is drawn into, inside
+/// a `w` × `h` picture.
+fn pointer_box(p: PointerState, w: i32, h: i32) -> Option<(i32, i32, i32, i32)> {
     let bw = POINTER_BOX.min(w);
     let bh = POINTER_BOX.min(h);
     if bw <= 0 || bh <= 0 {
-        return;
+        return None;
     }
-    let left = (ci.ptScreenPos.x - POINTER_BOX / 3).clamp(0, w - bw);
-    let top = (ci.ptScreenPos.y - POINTER_BOX / 3).clamp(0, h - bh);
+    let left = (p.x - POINTER_BOX / 3).clamp(0, w - bw);
+    let top = (p.y - POINTER_BOX / 3).clamp(0, h - bh);
+    Some((left, top, bw, bh))
+}
+
+/// [`pointer_box`] as an area of the picture.
+fn pointer_area(p: PointerState, w: u16, h: u16) -> Option<crate::frames::Area> {
+    let (left, top, bw, bh) = pointer_box(p, i32::from(w), i32::from(h))?;
+    Some((
+        usize::try_from(left).ok()?,
+        usize::try_from(top).ok()?,
+        usize::try_from(bw).ok()?,
+        usize::try_from(bh).ok()?,
+    ))
+}
+
+/// Draws the mouse pointer into a picture grabbed by the graphics chip (it
+/// leaves the pointer out). Only the square around the pointer goes through
+/// GDI, so this stays cheap.
+fn draw_pointer_into(frame: &mut Frame) {
+    draw_pointer_at(frame, pointer_state());
+}
+
+/// [`draw_pointer_into`] for a pointer state read already.
+fn draw_pointer_at(frame: &mut Frame, pointer: Option<PointerState>) {
+    let (w, h) = (i32::from(frame.width), i32::from(frame.height));
+    let Some(p) = pointer else {
+        return;
+    };
+    let Some((left, top, bw, bh)) = pointer_box(p, w, h) else {
+        return;
+    };
     let (bwu, bhu) = (bw as usize, bh as usize);
     let (lu, tu, fw) = (left as usize, top as usize, usize::from(frame.width));
     let info = BITMAPINFO {
@@ -641,6 +684,95 @@ impl Duplicator {
         frame.map(Some)
     }
 
+    /// Smoother capture: waits up to `wait_ms` for the screen to change, then
+    /// returns the new picture and where it changed (`None` inside: unknown).
+    /// `Ok(None)`: no new picture (nothing changed, or only the pointer
+    /// moved; with `need_picture`, a pointer-only change still copies the
+    /// picture). An error means this duplication can't be used any more.
+    fn next(
+        &mut self,
+        wait_ms: u32,
+        need_picture: bool,
+    ) -> anyhow::Result<Option<(Frame, Option<Vec<Area>>)>> {
+        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+        let mut resource: Option<IDXGIResource> = None;
+        // SAFETY: `info` and `resource` are locals the call fills in.
+        let acquired = unsafe {
+            self.duplication
+                .AcquireNextFrame(wait_ms, &mut info, &mut resource)
+        };
+        match acquired {
+            Ok(()) => {}
+            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
+            Err(e) => return Err(anyhow::Error::new(e).context("next screen picture")),
+        }
+        // A picture of its own only when the desktop was redrawn; otherwise
+        // just the pointer moved, and the last picture is still right.
+        let result = if info.LastPresentTime == 0 && !need_picture {
+            Ok(None)
+        } else {
+            let areas = self.changed_areas(&info);
+            self.copy(resource).map(|frame| Some((frame, areas)))
+        };
+        // SAFETY: a frame was acquired above and is released exactly once.
+        let _ = unsafe { self.duplication.ReleaseFrame() };
+        result
+    }
+
+    /// Where the acquired picture changed: moved parts (where they came
+    /// from and where they went) and redrawn parts. `None` if Windows didn't
+    /// say; then the whole picture is compared.
+    fn changed_areas(&self, info: &DXGI_OUTDUPL_FRAME_INFO) -> Option<Vec<Area>> {
+        let size = usize::try_from(info.TotalMetadataBufferSize).ok()?;
+        if size == 0 {
+            return None;
+        }
+        let (w, h) = (i32::from(self.width), i32::from(self.height));
+        let mut areas = Vec::new();
+
+        let move_size = core::mem::size_of::<DXGI_OUTDUPL_MOVE_RECT>();
+        let mut moves = vec![DXGI_OUTDUPL_MOVE_RECT::default(); size / move_size + 1];
+        let mut used = 0u32;
+        let bytes = u32::try_from(moves.len() * move_size).ok()?;
+        // SAFETY: `moves` is a local buffer of the byte size passed; Windows
+        // writes at most that many bytes and says how many in `used`.
+        let read = unsafe {
+            self.duplication
+                .GetFrameMoveRects(bytes, moves.as_mut_ptr(), &mut used)
+        };
+        read.ok()?;
+        let count = (usize::try_from(used).ok()? / move_size).min(moves.len());
+        for m in &moves[..count] {
+            let d = m.DestinationRect;
+            areas.extend(screen_area(d.left, d.top, d.right, d.bottom, w, h));
+            let (sx, sy) = (m.SourcePoint.x, m.SourcePoint.y);
+            areas.extend(screen_area(
+                sx,
+                sy,
+                sx.saturating_add(d.right - d.left),
+                sy.saturating_add(d.bottom - d.top),
+                w,
+                h,
+            ));
+        }
+
+        let rect_size = core::mem::size_of::<RECT>();
+        let mut dirty = vec![RECT::default(); size / rect_size + 1];
+        let mut used = 0u32;
+        let bytes = u32::try_from(dirty.len() * rect_size).ok()?;
+        // SAFETY: as above, for the redrawn rectangles.
+        let read = unsafe {
+            self.duplication
+                .GetFrameDirtyRects(bytes, dirty.as_mut_ptr(), &mut used)
+        };
+        read.ok()?;
+        let count = (usize::try_from(used).ok()? / rect_size).min(dirty.len());
+        for r in &dirty[..count] {
+            areas.extend(screen_area(r.left, r.top, r.right, r.bottom, w, h));
+        }
+        Some(areas)
+    }
+
     fn copy(&mut self, resource: Option<IDXGIResource>) -> anyhow::Result<Frame> {
         let texture = resource
             .context("no screen picture")?
@@ -689,6 +821,29 @@ impl Duplicator {
     }
 }
 
+/// A screen rectangle from Windows (`left, top, right, bottom`), kept inside
+/// a `w` × `h` screen. `None` if nothing of it is on screen.
+fn screen_area(left: i32, top: i32, right: i32, bottom: i32, w: i32, h: i32) -> Option<Area> {
+    let (l, t) = (left.clamp(0, w), top.clamp(0, h));
+    let (r, b) = (right.clamp(0, w), bottom.clamp(0, h));
+    if r <= l || b <= t {
+        return None;
+    }
+    Some((
+        usize::try_from(l).ok()?,
+        usize::try_from(t).ok()?,
+        usize::try_from(r - l).ok()?,
+        usize::try_from(b - t).ok()?,
+    ))
+}
+
+/// How long one smoother-capture grab waits for the screen to change.
+const SMOOTH_WAIT_MS: u32 = 50;
+
+/// How often the smoother capture still compares the whole picture, in case
+/// Windows left something out of what it said changed.
+const SMOOTH_FULL_CHECK: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Screen capture with the graphics chip (Windows "desktop duplication"). Only
 /// changed screens are copied, and the copy is done by the graphics chip, so a
 /// busy screen costs the processor less than GDI. Falls back to GDI by itself
@@ -701,6 +856,10 @@ pub struct GraphicsCapture {
     last: Option<Frame>,
     retry_at: Option<std::time::Instant>,
     last_error: Option<String>,
+    /// Smoother capture: the pointer drawn into the last picture sent.
+    pointer: Option<PointerState>,
+    /// Smoother capture: when to compare the whole picture next.
+    full_check_at: Option<std::time::Instant>,
 }
 
 impl GraphicsCapture {
@@ -718,10 +877,12 @@ impl GraphicsCapture {
         self.duplicator = None;
         self.last = None;
         self.retry_at = None;
+        self.pointer = None;
+        self.full_check_at = None;
     }
 
-    fn capture(&mut self, gdi: &mut ScreenCapture) -> anyhow::Result<Frame> {
-        let now = std::time::Instant::now();
+    /// Opens the duplication if it isn't open and it's time to (re)try.
+    fn open_if_due(&mut self, now: std::time::Instant) {
         if self.duplicator.is_none() && self.retry_at.is_none_or(|t| now >= t) {
             match Duplicator::open() {
                 Ok(d) => {
@@ -737,6 +898,11 @@ impl GraphicsCapture {
                 }
             }
         }
+    }
+
+    fn capture(&mut self, gdi: &mut ScreenCapture) -> anyhow::Result<Frame> {
+        let now = std::time::Instant::now();
+        self.open_if_due(now);
         if let Some(d) = self.duplicator.as_mut() {
             match d.grab() {
                 Ok(Some(frame)) => self.last = Some(frame),
@@ -756,6 +922,71 @@ impl GraphicsCapture {
         }
         gdi.capture()
     }
+
+    /// Smoother capture: waits for Windows to report a change instead of
+    /// grabbing on a timer, and passes on where the screen changed so only
+    /// those parts are compared. Says "unchanged" when neither the picture
+    /// nor the pointer changed. Every [`SMOOTH_FULL_CHECK`] the whole picture
+    /// is compared anyway. Falls back to GDI (whole picture) like
+    /// [`Self::capture`].
+    fn grab_smooth(&mut self, gdi: &mut ScreenCapture) -> anyhow::Result<Grab> {
+        let now = std::time::Instant::now();
+        self.open_if_due(now);
+        let Some(d) = self.duplicator.as_mut() else {
+            self.pointer = None;
+            self.full_check_at = None;
+            return Ok(Grab::Changed {
+                frame: gdi.capture()?,
+                areas: None,
+            });
+        };
+        let need_picture = self.last.is_none();
+        let mut areas = match d.next(SMOOTH_WAIT_MS, need_picture) {
+            Ok(Some((frame, areas))) => {
+                self.last = Some(frame);
+                areas
+            }
+            Ok(None) => Some(Vec::new()),
+            Err(e) => {
+                self.note(&e);
+                self.duplicator = None;
+                self.last = None;
+                self.pointer = None;
+                self.full_check_at = None;
+                self.retry_at = Some(now + std::time::Duration::from_secs(1));
+                return Ok(Grab::Changed {
+                    frame: gdi.capture()?,
+                    areas: None,
+                });
+            }
+        };
+        let Some(last) = &self.last else {
+            // No picture from the graphics chip yet.
+            return Ok(Grab::Changed {
+                frame: gdi.capture()?,
+                areas: None,
+            });
+        };
+        let pointer = pointer_state();
+        let full_check = self.full_check_at.is_none_or(|t| now >= t);
+        let nothing_new = areas.as_ref().is_some_and(Vec::is_empty);
+        if nothing_new && pointer == self.pointer && !full_check {
+            return Ok(Grab::Unchanged);
+        }
+        if full_check {
+            areas = None;
+            self.full_check_at = Some(now + SMOOTH_FULL_CHECK);
+        } else if let Some(areas) = areas.as_mut() {
+            // Where the pointer was and where it is now.
+            for p in [self.pointer, pointer].into_iter().flatten() {
+                areas.extend(pointer_area(p, last.width, last.height));
+            }
+        }
+        let mut frame = last.clone();
+        draw_pointer_at(&mut frame, pointer);
+        self.pointer = pointer;
+        Ok(Grab::Changed { frame, areas })
+    }
 }
 
 // -------- Host service: capture and input that follow the input desktop --------
@@ -765,17 +996,21 @@ impl GraphicsCapture {
 /// lock screens. Falls back to a plain grab if the desktop can't be followed.
 /// With `graphics` on, the normal desktop is grabbed with the graphics chip
 /// ([`GraphicsCapture`]); the sign-in and lock screens always use GDI.
+/// With `smooth` on as well, the graphics chip is used the smoother way
+/// ([`GraphicsCapture::grab_smooth`]).
 #[derive(Default)]
 pub struct ServiceScreenCapture {
     gdi: ScreenCapture,
     graphics: Option<GraphicsCapture>,
+    smooth: bool,
 }
 
 impl ServiceScreenCapture {
-    pub fn new(graphics: bool) -> Self {
+    pub fn new(graphics: bool, smooth: bool) -> Self {
         Self {
             gdi: ScreenCapture,
             graphics: graphics.then(GraphicsCapture::default),
+            smooth: graphics && smooth,
         }
     }
 }
@@ -800,6 +1035,35 @@ impl FrameSource for ServiceScreenCapture {
                 self.gdi.capture()
             }
             (None, _) => self.gdi.capture(),
+        }
+    }
+
+    fn grab(&mut self) -> anyhow::Result<Grab> {
+        if !self.smooth {
+            return Ok(Grab::Changed {
+                frame: self.capture()?,
+                areas: None,
+            });
+        }
+        let desktop = crate::win_desktop::follow_input_desktop();
+        if let Err(e) = &desktop {
+            tracing::debug!(error = %e, "could not follow the input desktop");
+        }
+        match (&mut self.graphics, desktop) {
+            (Some(g), Ok(name)) if name.eq_ignore_ascii_case("Default") => {
+                g.grab_smooth(&mut self.gdi)
+            }
+            (Some(g), _) => {
+                g.pause();
+                Ok(Grab::Changed {
+                    frame: self.gdi.capture()?,
+                    areas: None,
+                })
+            }
+            (None, _) => Ok(Grab::Changed {
+                frame: self.gdi.capture()?,
+                areas: None,
+            }),
         }
     }
 }

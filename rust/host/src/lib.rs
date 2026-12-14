@@ -43,7 +43,7 @@ use ironrdp_server::{
 };
 use rdpv_core::secret::SecretString;
 
-pub use frames::{Frame, FrameSource, SyntheticSource};
+pub use frames::{Area, Frame, FrameSource, Grab, SyntheticSource};
 pub use input::{Button, Input, InputSink, NoInput, RecordingSink};
 
 /// Shortest time between screen grabs while a viewer is connected (about 30
@@ -499,12 +499,14 @@ fn capture_loop<S: FrameSource + Send>(
             return;
         }
         let started = std::time::Instant::now();
-        let frame = match source.lock() {
-            Ok(mut s) => s.capture(),
+        let grab = match source.lock() {
+            Ok(mut s) => s.grab(),
             Err(_) => return,
         };
-        match frame {
-            Ok(frame) => {
+        match grab {
+            // The smoother capture found nothing new: nothing to send.
+            Ok(frames::Grab::Unchanged) => {}
+            Ok(frames::Grab::Changed { frame, areas }) => {
                 // The screen resolution changed: the viewer is told the new size
                 // first, then gets the whole new picture.
                 if (frame.width, frame.height) != (size.width, size.height) {
@@ -516,7 +518,7 @@ fn capture_loop<S: FrameSource + Send>(
                         return;
                     }
                 }
-                for update in differ.changes(frame) {
+                for update in differ.changes_in(frame, areas.as_deref()) {
                     if tx.blocking_send(DisplayUpdate::Bitmap(update)).is_err() {
                         return;
                     }

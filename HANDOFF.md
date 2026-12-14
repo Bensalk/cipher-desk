@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 14 Dec 2026 (v1.2.11 published and installed; v1.2.12 DRAFT waiting for Bensal)._
+_Last updated: 14 Dec 2026 (v1.2.12 published; v1.2.13 in progress on branch `next-update`)._
 
 ## Current branch and build
 
@@ -16,7 +16,32 @@ _Last updated: 14 Dec 2026 (v1.2.11 published and installed; v1.2.12 DRAFT waiti
   built-in keyboard top strip (Windows blocks it from another program; Ctrl+
   Shift+Esc opens Task Manager). Needs a tablet test: open the panel near the
   bottom, X stays visible and closes it.
-- **v1.2.12 DRAFT (waiting for Bensal to publish)** (release run 49170823040 on
+- **v1.2.13 (in progress, branch `next-update`, built on Opus)**:
+  1. Copy progress is a compact see-through box (max 380 px), draggable,
+     folds into a draggable chip; both have minimize/expand and X. Moved out
+     of the input `Listener` (a Stack above it) so taps/drags never reach the
+     remote. `_transferAt`, `_cancelTransfer`, `_sendCancelledAt` (ignores
+     late send-progress for 3 s).
+  2. X also stops SENDING: core `cancel_incoming_files` (name kept: no bridge
+     change) now also clears `outgoing` when `SendProgress::in_progress()`;
+     the host's next FileContentsRequest gets an error, its Receiver abandons
+     (deletes the .part) and moves on; finished files stay.
+  3. Send a file always shown; greyed with an explanation when Copy and
+     paste is off (`_explainSendOff`).
+  4. Host: `Backend` drop clears `inner.receiving` → the unfinished .part is
+     deleted when the viewer leaves (needs Update on the host).
+  5. "Smoother capture (new)": service setting `smooth=on|off` (default off,
+     only with graphics on; `SMOOTH` in status/set; switch key
+     `service-smooth`). `FrameSource::grab()` → `Grab::{Unchanged, Changed{
+     frame, areas}}`; `Differ::changes_in(frame, areas)` compares only tiles
+     touching the areas and keeps what the viewer has (patches `previous`
+     with the sent rectangle), so the full check every 2 s catches anything
+     Windows left out. `GraphicsCapture::grab_smooth`: AcquireNextFrame waits
+     up to 50 ms; dirty + move rects (source and destination) + old/new
+     pointer box; pointer-only change (LastPresentTime 0) re-uses the last
+     picture; "Unchanged" when neither picture nor pointer changed. Windows
+     code compiles only in CI (no Windows target here).
+- **v1.2.12 published** (was DRAFT) (release run 49170823040 on
   main `47f971f`; 10 assets; APK, MSI, ZIP checksums OK; same signing key; the
   Android job needed one re-run for a Gradle plugin download hiccup): the file progress bar in
   `session_screen.dart` has a minimize button; minimized it is a small see-through

@@ -2,6 +2,17 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.13 (14 Dec 2026)
+
+### New
+- **Smoother capture (new, off by default)** on the Share screen page, for always-on sharing with "Use graphics for screen capture" on. The Host waits for Windows to say the screen changed and checks only the parts that changed, instead of comparing the whole screen about 30 times a second. It should use less processor time on slower PCs. It is being tried out: turn it on to compare, and off again if the picture looks wrong. Needs **Update** on the PC that shares its screen.
+- **Stop a copy while sending.** The X on the copy progress now also works for files going to the remote computer: the half-copied file there is deleted right away, files that already finished are kept.
+- **"Send a file" stays visible** when Copy and paste is off for a connection. It is greyed out, and tapping it explains how to turn it on.
+
+### Changed
+- **The copy progress is a small see-through box** instead of a bar across the whole screen. Drag it anywhere; it folds into a smaller chip that can be dragged too. Tapping or dragging it no longer reaches the remote computer.
+- **A copy that is cut off when the connection drops** no longer leaves a half-written file on the sharing PC; it is deleted at once (needs **Update** on that PC).
+
 ## v1.2.12 (14 Dec 2026)
 
 ### New

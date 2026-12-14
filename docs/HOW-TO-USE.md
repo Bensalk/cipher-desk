@@ -134,8 +134,10 @@ computer itself.
 - **File transfer** (Private Remote Desktop, Windows host): drag a file onto the window
   or tap *Send file* in the toolbar. A bar at the top shows the progress, for files
   sent to the remote computer and for files coming from it; one file at a time, up
-  to 256 MB. Tap the small arrows button on the bar to fold it into a see-through
-  chip in the corner; tap the chip to open the bar again.
+  to 256 MB. The progress shows in a small see-through box you can drag anywhere;
+  tap its arrows button to fold it into a smaller chip (tap the chip to open it
+  again). The X stops the copy in either direction; the half-copied file is
+  deleted and files that already finished are kept.
 - **Network drops:** the app reconnects by itself (up to 3 tries) to the same computer
   with the same certificate. It never retries a wrong password.
 - **Idle:** sessions end after 30 minutes without input (change it in Settings).

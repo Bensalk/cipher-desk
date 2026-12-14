@@ -52,6 +52,10 @@ pub struct Settings {
     /// Grab the screen with the graphics chip (DXGI) instead of GDI. On unless
     /// turned off; falls back to GDI by itself when it can't be used.
     pub graphics: bool,
+    /// Smoother capture (new, being tried out): with graphics capture, ask
+    /// Windows what changed and wait for changes instead of comparing the
+    /// whole screen on a timer. Off unless turned on.
+    pub smooth: bool,
 }
 
 impl Default for Settings {
@@ -63,6 +67,7 @@ impl Default for Settings {
             tailnet_only: true,
             twostep: false,
             graphics: true,
+            smooth: false,
         }
     }
 }
@@ -89,6 +94,7 @@ pub fn parse_settings(text: &str) -> Settings {
             "networks" => s.tailnet_only = value != "any",
             "twostep" => s.twostep = value == "on",
             "graphics" => s.graphics = value != "off",
+            "smooth" => s.smooth = value == "on",
             _ => {}
         }
     }
@@ -106,13 +112,14 @@ fn on_off(b: bool) -> &'static str {
 /// The text written to `config.txt`.
 pub fn settings_text(s: &Settings) -> String {
     format!(
-        "username={}\nport={}\nask={}\nnetworks={}\ntwostep={}\ngraphics={}\n",
+        "username={}\nport={}\nask={}\nnetworks={}\ntwostep={}\ngraphics={}\nsmooth={}\n",
         s.username,
         s.port,
         on_off(s.ask),
         if s.tailnet_only { "tailscale" } else { "any" },
         on_off(s.twostep),
         on_off(s.graphics),
+        on_off(s.smooth),
     )
 }
 
@@ -277,6 +284,7 @@ mod tests {
             s.graphics,
             "graphics screen grabbing is on unless turned off"
         );
+        assert!(!s.smooth, "smoother capture is off unless turned on");
     }
 
     #[test]
@@ -288,6 +296,7 @@ mod tests {
             tailnet_only: false,
             twostep: true,
             graphics: false,
+            smooth: true,
         };
         assert_eq!(parse_settings(&settings_text(&s)), s);
     }

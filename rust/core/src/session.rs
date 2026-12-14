@@ -467,10 +467,14 @@ impl Session {
     /// Offers files to the remote computer, which downloads them. Does nothing
     /// if clipboard sharing to the remote is off for this connection, or if no
     /// path is a readable file within the size limit.
-    /// Stops a copy arriving from the remote right now, if there is one.
-    /// The file being written is removed; anything already fully received
-    /// from the same copy is left alone. Does nothing if nothing is arriving
-    /// (for example, it already finished just before this call).
+    /// Stops a copy in progress right now, in either direction.
+    ///
+    /// Arriving from the remote: the file being written here is removed.
+    /// Going to the remote: the files are no longer offered, so the remote's
+    /// next request for a piece gets an error and it throws away the file it
+    /// was writing. In both cases anything already fully copied is left
+    /// alone. Returns whether a copy was stopped (nothing happens if it had
+    /// already finished just before this call).
     pub fn cancel_incoming_files(&mut self) -> bool {
         let Some(clip) = self.clip.as_mut() else {
             return false;
@@ -479,7 +483,13 @@ impl Session {
         if was_receiving {
             tracing::info!("clip: file receive cancelled from this side");
         }
-        was_receiving
+        let was_sending = clip.sending.in_progress();
+        if was_sending {
+            clip.outgoing.clear();
+            clip.sending = crate::xfer::SendProgress::new(&[]);
+            tracing::info!("clip: file send cancelled from this side");
+        }
+        was_receiving || was_sending
     }
 
     pub fn send_files(&mut self, paths: Vec<PathBuf>) -> Result<(), ConnectionError> {

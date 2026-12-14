@@ -669,6 +669,13 @@ ironrdp_core::impl_as_any!(Backend);
 
 impl Drop for Backend {
     fn drop(&mut self) {
+        // A copy still arriving when the viewer leaves can never finish: drop
+        // it now, which deletes its half-written file (see xfer::Receiver).
+        if let Ok(mut r) = self.inner.receiving.lock() {
+            if r.take().is_some() {
+                tracing::info!("host clip: unfinished file copy dropped (viewer left)");
+            }
+        }
         // Not joined: the threads may be mid-sleep and will exit on their own.
         for p in [self.poller.take(), self.text_poller.take()]
             .into_iter()

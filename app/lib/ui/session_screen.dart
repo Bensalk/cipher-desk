@@ -283,6 +283,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// The bar can be folded into a small see-through chip so it does not cover
   /// the remote screen during a long copy. It stays as the person left it.
   bool _transferMinimized = false;
+  /// Where the person dragged the progress box (null: top-left corner).
+  Offset? _transferAt;
+  /// When sending was stopped here; late progress from just before is ignored.
+  DateTime? _sendCancelledAt;
   /// Hides the sending bar if the remote stops asking for more (its paste
   /// was cancelled there).
   Timer? _sendWatch;
@@ -615,6 +619,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       case UpdateKind.filesIncoming:
         if (!mounted) return;
         if (u.label == 'send-progress') {
+          final stopped = _sendCancelledAt;
+          if (stopped != null && DateTime.now().difference(stopped) < const Duration(seconds: 3)) {
+            return;
+          }
           _sendWatch?.cancel();
           final finished = u.x >= 100;
           setState(() {
@@ -1406,7 +1414,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     return LayoutBuilder(
       builder: (context, constraints) {
         final box = constraints.biggest;
-        return Focus(
+        final view = Focus(
           focusNode: _focus,
           autofocus: true,
           onKeyEvent: _onKey,
@@ -1489,7 +1497,125 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             ),
           ),
         );
+        // The copy progress sits above the picture, outside the input
+        // listener, so tapping or dragging it never reaches the remote.
+        if (_transferProgress == null) return view;
+        return Stack(
+          fit: StackFit.expand,
+          children: [view, _transferOverlay(box)],
+        );
       },
+    );
+  }
+
+  static const _transferStart = Offset(8, 8);
+
+  /// Keeps the progress box (or chip) at least partly on screen.
+  Offset _clampTransfer(Offset at, Size box) => Offset(
+        at.dx.clamp(0.0, math.max(0.0, box.width - 90)),
+        at.dy.clamp(0.0, math.max(0.0, box.height - 44)),
+      );
+
+  void _cancelTransfer() {
+    if (_transferSending) _sendCancelledAt = DateTime.now();
+    _sendWatch?.cancel();
+    _session.cancelIncomingFiles();
+    setState(() => _transferProgress = null);
+  }
+
+  /// The copy progress: a small see-through box that can be dragged anywhere,
+  /// or folded into a smaller chip. Both have a cancel button.
+  Widget _transferOverlay(Size box) {
+    final at = _clampTransfer(_transferAt ?? _transferStart, box);
+    final scheme = Theme.of(context).colorScheme;
+    final percent = '${(_transferProgress! * 100).round()}%';
+    Widget small(String key, IconData icon, String tip, VoidCallback onTap) => IconButton(
+          key: Key(key),
+          icon: Icon(icon),
+          tooltip: tip,
+          iconSize: 18,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+          onPressed: onTap,
+        );
+    final cancelTip = _transferSending ? 'Stop sending' : 'Cancel this copy';
+    final Widget body;
+    if (_transferMinimized) {
+      body = Material(
+        key: const Key('transfer-progress-min'),
+        color: scheme.surface.withAlpha(110),
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => setState(() => _transferMinimized = false),
+          child: Padding(
+            padding: const EdgeInsets.only(left: 10, right: 2),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(value: _transferProgress, strokeWidth: 2.5),
+                ),
+                const SizedBox(width: 8),
+                Text(percent),
+                small('transfer-expand', Icons.open_in_full, 'Show more', () {
+                  setState(() => _transferMinimized = false);
+                }),
+                small('transfer-cancel', Icons.close, cancelTip, _cancelTransfer),
+              ],
+            ),
+          ),
+        ),
+      );
+    } else {
+      body = Material(
+        key: const Key('transfer-progress'),
+        color: scheme.surface.withAlpha(130),
+        borderRadius: BorderRadius.circular(12),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: math.min(380.0, math.max(160.0, box.width - 16))),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 2, 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Flexible(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${_transferSending ? 'Sending files' : 'Receiving files'}… $percent'
+                        '${_transferText.isEmpty ? '' : ' ($_transferText)'}',
+                      ),
+                      const SizedBox(height: 4),
+                      LinearProgressIndicator(value: _transferProgress),
+                    ],
+                  ),
+                ),
+                small('transfer-minimize', Icons.close_fullscreen, 'Make smaller', () {
+                  setState(() => _transferMinimized = true);
+                }),
+                small('transfer-cancel', Icons.close, cancelTip, _cancelTransfer),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return Positioned(
+      left: at.dx,
+      top: at.dy,
+      child: GestureDetector(
+        key: const Key('transfer-drag'),
+        onPanUpdate: (d) => setState(() {
+          _transferAt = _clampTransfer((_transferAt ?? _transferStart) + d.delta, box);
+        }),
+        child: body,
+      ),
     );
   }
 
@@ -1581,95 +1707,6 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                     : FilterQuality.medium,
               ),
             ),
-            if (_transferProgress != null && _transferMinimized)
-              Positioned(
-                left: 6,
-                top: 6,
-                child: Material(
-                  key: const Key('transfer-progress-min'),
-                  color: Theme.of(context).colorScheme.surface.withAlpha(130),
-                  borderRadius: BorderRadius.circular(16),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(16),
-                    onTap: () => setState(() => _transferMinimized = false),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              value: _transferProgress,
-                              strokeWidth: 2.5,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text('${(_transferProgress! * 100).round()}%'),
-                          const SizedBox(width: 6),
-                          const Icon(Icons.open_in_full, size: 14),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            if (_transferProgress != null && !_transferMinimized)
-              Positioned(
-                left: 0,
-                right: 0,
-                top: 0,
-                child: Material(
-                  key: const Key('transfer-progress'),
-                  color: Theme.of(context).colorScheme.surface.withAlpha(170),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 6, 4, 8),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${_transferSending ? 'Sending files' : 'Receiving files'}… '
-                                '${(_transferProgress! * 100).round()}%'
-                                '${_transferText.isEmpty ? '' : ' ($_transferText)'}',
-                              ),
-                              const SizedBox(height: 4),
-                              LinearProgressIndicator(value: _transferProgress),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          key: const Key('transfer-minimize'),
-                          icon: const Icon(Icons.close_fullscreen),
-                          tooltip: 'Make smaller',
-                          iconSize: 20,
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                          onPressed: () => setState(() => _transferMinimized = true),
-                        ),
-                        if (!_transferSending)
-                          IconButton(
-                            key: const Key('transfer-cancel'),
-                            icon: const Icon(Icons.close),
-                            tooltip: 'Cancel this copy',
-                            iconSize: 20,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                            onPressed: () {
-                              _session.cancelIncomingFiles();
-                              setState(() => _transferProgress = null);
-                            },
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
             // The touch pointer: its tip is exactly on the touched spot.
             if (spot != null)
               Positioned(
@@ -1709,13 +1746,17 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                 icon: const Icon(Icons.content_paste_go_outlined),
                 onPressed: _offerLocalClipboard,
               ),
-            if (_sendsClipboard)
-              IconButton(
-                key: const Key('button-send-file'),
-                tooltip: 'Send a file to the remote computer',
-                icon: const Icon(Icons.upload_file_outlined),
-                onPressed: _sendFiles,
+            IconButton(
+              key: const Key('button-send-file'),
+              tooltip: _sendsClipboard
+                  ? 'Send a file to the remote computer'
+                  : 'Send a file (off: Copy and paste is off for this connection)',
+              icon: Icon(
+                Icons.upload_file_outlined,
+                color: _sendsClipboard ? null : Theme.of(context).disabledColor,
               ),
+              onPressed: _sendsClipboard ? _sendFiles : _explainSendOff,
+            ),
             IconButton(
               key: const Key('button-report-problem-keys'),
               tooltip: 'Report Problem (save the log)',
@@ -1727,6 +1768,15 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       ),
     );
   }
+
+  /// Send a file needs Copy and paste on; say so instead of hiding the button.
+  void _explainSendOff() => _notice(const SnackBar(
+        content: Text(
+          'Sending files is off for this connection. To use it, turn on Copy and paste '
+          'in the connection settings (pencil icon), then connect again.',
+        ),
+        duration: Duration(seconds: 6),
+      ));
 
   /// Back button / back gesture while connected: ask first, because on phones
   /// a stray swipe would otherwise end the session.

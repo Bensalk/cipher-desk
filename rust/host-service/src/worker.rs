@@ -88,6 +88,7 @@ pub fn run() -> anyhow::Result<()> {
             tailnet_only: settings.tailnet_only,
         },
         settings.graphics,
+        settings.smooth,
         &tx,
     )
     .context("start sharing")?;
@@ -110,6 +111,7 @@ pub fn run() -> anyhow::Result<()> {
                 tailnet_only: settings.tailnet_only,
             },
             settings.graphics,
+            settings.smooth,
             &tx,
         ) {
             Ok(h) => Some(h),
@@ -124,6 +126,7 @@ pub fn run() -> anyhow::Result<()> {
     }
     tracing::info!(
         graphics = settings.graphics,
+        smooth = settings.graphics && settings.smooth,
         "screen capture with the graphics chip"
     );
     // "Unblock" in the tray menu clears the wrong-password blocks of both
@@ -246,6 +249,7 @@ fn start(
     door: Door,
     config: HostConfig,
     graphics: bool,
+    smooth: bool,
     tx: &mpsc::Sender<(Door, HostEvent)>,
 ) -> anyhow::Result<HostHandle> {
     let (host_tx, host_rx) = mpsc::channel::<HostEvent>();
@@ -262,7 +266,7 @@ fn start(
         .context("event thread")?;
     rdpv_host::start(
         config,
-        ServiceScreenCapture::new(graphics),
+        ServiceScreenCapture::new(graphics, smooth),
         ServiceSendInputSink::default(),
         host_tx,
     )

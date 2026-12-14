@@ -460,6 +460,23 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
           onChanged: (on) => _runService(() => HostService.setGraphics(on),
               'Not changed (the admin prompt was declined).'),
         ),
+        SwitchListTile(
+          key: const Key('service-smooth'),
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.speed_outlined),
+          title: const Text('Smoother capture (new)'),
+          subtitle: Text(!_service.graphics
+              ? 'Needs "Use graphics for screen capture" on.'
+              : _service.smooth
+                  ? 'On — only the changed parts of the screen are checked. '
+                      'Turn off if the picture looks wrong.'
+                  : 'Off — being tried out. Turn on to compare.'),
+          value: _service.graphics && _service.smooth,
+          onChanged: _service.graphics
+              ? (on) => _runService(() => HostService.setSmooth(on),
+                  'Not changed (the admin prompt was declined).')
+              : null,
+        ),
         if (_serviceFingerprint != null)
           ListTile(
             contentPadding: EdgeInsets.zero,
