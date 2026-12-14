@@ -15,7 +15,7 @@ publish = false
 # test host gets the same security updates (sspi 0.24, rsa 0.10).
 ironrdp-server = { path = "../../rust/third_party/ironrdp-server" }
 ironrdp-cliprdr = "0.9"
-ironrdp-connector = "0.12"
+ironrdp-connector = "0.13"
 ironrdp-core = "0.3"
 x509-cert = "0.3"
 anyhow = "1"
@@ -23,7 +23,3 @@ async-trait = "0.1"
 pico-args = "0.5"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "sync"] }
 tracing = "0.1"
-
-[patch.crates-io]
-ironrdp-connector = { path = "../../rust/third_party/ironrdp-connector" }
-ironrdp-acceptor = { path = "../../rust/third_party/ironrdp-acceptor" }

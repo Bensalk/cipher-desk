@@ -34,9 +34,9 @@ rayon = { version = "1.12", optional = true }
 anyhow = "1.0"
 async-trait = "0.1"
 bytes = "1"
-ironrdp-acceptor = "0.12"
+ironrdp-acceptor = "0.13"
 ironrdp-ainput = "0.10"
-ironrdp-async = "0.12"
+ironrdp-async = "0.13"
 ironrdp-cliprdr = "0.9"
 ironrdp-core = "0.3"
 ironrdp-displaycontrol = "0.10"
@@ -46,8 +46,8 @@ ironrdp-graphics = "0.11"
 ironrdp-pdu = "0.11"
 ironrdp-rdpsnd = "0.11"
 ironrdp-svc = "0.10"
-ironrdp-connector = "0.12"
-ironrdp-tokio = { version = "0.12", default-features = false }
+ironrdp-connector = "0.13"
+ironrdp-tokio = { version = "0.13", default-features = false }
 tokio = { version = "1", features = ["net", "macros", "sync", "rt", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tracing = "0.1"

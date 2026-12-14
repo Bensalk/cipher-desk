@@ -12,12 +12,12 @@ publish = false
 [workspace.dependencies]
 # IronRDP sub-crates are used directly at their latest matching releases: the `ironrdp`
 # umbrella crate (0.17) still pins older sub-crates (connector 0.10, session 0.11).
-ironrdp-connector = "0.12"
+ironrdp-connector = "0.13"
 ironrdp-session = "0.13"
 ironrdp-graphics = "0.11"
 ironrdp-pdu = "0.11"
 ironrdp-core = "0.3"
-ironrdp-blocking = "0.12"
+ironrdp-blocking = "0.13"
 ironrdp-input = "0.9"
 ironrdp-cliprdr = "0.9"
 ironrdp-svc = "0.10"
@@ -50,6 +50,3 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 
-[patch.crates-io]
-ironrdp-connector = { path = "rust/third_party/ironrdp-connector" }
-ironrdp-acceptor = { path = "rust/third_party/ironrdp-acceptor" }

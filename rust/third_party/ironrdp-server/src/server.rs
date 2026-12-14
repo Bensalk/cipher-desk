@@ -1534,7 +1534,12 @@ impl RdpServer {
             );
         }
 
-        self.static_channels = result.static_channels;
+        // Cipher Desk: ironrdp-acceptor 0.13 returns the static channels only
+        // on the first activation; after a reactivation they stay with us
+        // (same as upstream ironrdp-server 0.14).
+        if let Some(channels) = result.static_channels {
+            self.static_channels = channels;
+        }
         if !result.reactivation {
             for (_type_id, channel, channel_id) in self.static_channels.iter_mut() {
                 debug!(?channel, ?channel_id, "Start");
@@ -1878,11 +1883,9 @@ impl RdpServer {
                     // specification, but apparently, we must keep the channel
                     // state as they were during reactivation. This fixes
                     // various state issues during client resize.
-                    acceptor = Acceptor::new_deactivation_reactivation(
-                        acceptor,
-                        core::mem::take(&mut self.static_channels),
-                        desktop_size,
-                    )?;
+                    // Cipher Desk: acceptor 0.13 keeps the channels with the
+                    // server across a reactivation, so they are not handed over.
+                    acceptor = Acceptor::new_deactivation_reactivation(acceptor, desktop_size)?;
                     framed = unsplit_tokio_framed(reader, writer);
                     continue;
                 }

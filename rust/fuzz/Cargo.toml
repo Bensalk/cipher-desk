@@ -60,6 +60,3 @@ name = "safe_file_name"
 path = "fuzz_targets/safe_file_name.rs"
 test = false
 doc = false
-
-[patch.crates-io]
-ironrdp-connector = { path = "../third_party/ironrdp-connector" }

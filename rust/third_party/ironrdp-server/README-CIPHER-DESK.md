@@ -10,11 +10,15 @@ folder and use the crates.io release once one is published for the 0.12 crates.
 
 Changes from 0.13.0:
 
+- `server.rs`: works with ironrdp-acceptor 0.13: the static channels come back
+  only on the first activation (kept on a reactivation) and
+  `Acceptor::new_deactivation_reactivation` no longer takes them, the same as
+  upstream ironrdp-server 0.14.0.
 - `server.rs`: `dispatch_display_update` writes a timing note to the log
   (`slow_update_note`) when one picture update takes 40 ms or more to encode
   and write to the network: encode time, write time, size in KB and the area.
   At most 5 notes a second; nothing else about the picture is logged.
-- `Cargo.toml`: IronRDP 0.12 crate family; optional helpers removed (their
+- `Cargo.toml`: IronRDP 0.13 crate family (acceptor, async, connector, tokio); optional helpers removed (their
   features are kept as empty names so the source still builds). The lossless
   `qoi` / `qoiz` codecs are kept, with the same libraries as the viewer side.
   The `rayon` feature works again as upstream (RemoteFX tiles encoded on all

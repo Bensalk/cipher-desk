@@ -1185,10 +1185,13 @@ fn picture_settings(
         lossy_compression: !matches!(quality, Quality::Best),
         color_depth,
         codecs,
+        // Drawing orders are for servers without the graphics pipeline: off, as before.
+        drawing_orders: false,
     };
     (connection_type, bitmap, effects)
 }
 
+#[allow(deprecated)] // enable_audio_playback: still set (off) for clarity; audio_playback_mode is None
 fn connector_config(
     username: &Username,
     password: &SecretString,
@@ -1248,6 +1251,10 @@ fn connector_config(
         autologon: false,
         // S3: audio redirection off.
         enable_audio_playback: false,
+        // None: follows enable_audio_playback (off), as before.
+        audio_playback_mode: None,
+        // The same version the older connector announced.
+        rdp_version: ironrdp_pdu::gcc::RdpVersion::V5_PLUS,
         enable_audio_capture: false,
         performance_flags,
         license_cache: None,
@@ -1654,7 +1661,11 @@ mod tests {
         let c = connector_config(&user, &pw, 1024, 768, Quality::Balanced);
         assert!(c.enable_credssp);
         assert!(!c.enable_standard_rdp_security);
-        assert!(!c.enable_audio_playback && !c.enable_audio_capture);
+        assert_eq!(
+            c.audio_playback_mode(),
+            ironrdp_connector::AudioPlaybackMode::Disabled
+        );
+        assert!(!c.enable_audio_capture);
         assert_eq!(c.client_name, "rdpv");
         assert_eq!(c.domain.as_deref(), Some("CORP"));
         let upn = Username {
