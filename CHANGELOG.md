@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.16 (15 Dec 2026)
+
+### Changed
+- **Updated the remote-desktop engine (IronRDP) to its latest published release.** The sign-in security fix that Cipher Desk carried in its own patched copies is now part of the official IronRDP release, so those copies are gone. Nothing changes in how Cipher Desk looks or works. The sharing PC needs **Update** on its Share screen page to get it.
+
 ## v1.2.15 (14 Dec 2026)
 
 ### Changed
