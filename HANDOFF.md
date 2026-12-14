@@ -3,9 +3,43 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 14 Dec 2026 (v1.2.14 published and tested OK; v1.2.15 DRAFT (timing notes) waiting for Bensal)._
+_Last updated: 15 Dec 2026 (v1.2.14 published and tested; v1.2.16 DRAFT: official IronRDP 0.13, waiting for Bensal; Video level groundwork on local branch `video-level`)._
 
 ## Current branch and build
+
+- **v1.2.16 DRAFT (waiting for Bensal)** (release run 49378842825 on main
+  `3afefed`; 10 assets; APK, MSI, ZIP checksums OK; same signing key). Draft:
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-a4b74c246eb22920013e
+  Moves to the published IronRDP 0.13 connector/acceptor/async/tokio/blocking
+  (sspi 0.24, rsa 0.10 fix is upstream); the temporary copies
+  `rust/third_party/ironrdp-connector` and `ironrdp-acceptor`, their
+  `[patch.crates-io]` entries and `scripts/check-ironrdp-copies.sh` are gone.
+  The vendored ironrdp-server (still 0.13.0 + our changes) was adapted to
+  acceptor 0.13 in 2 spots (static channels only returned on first
+  activation; `new_deactivation_reactivation(acceptor, desktop_size)`), same as
+  upstream ironrdp-server 0.14.0. Viewer `connector_config` sets the new
+  connector fields to the old behaviour (`drawing_orders: false`,
+  `audio_playback_mode: None`, `rdp_version: V5_PLUS`). All CI, Security
+  (incl. the vendored-drift check, now green) and CodeQL green.
+  Test: connect to the always-on host and the laptop as usual, resize/rotate
+  the tablet once during a session (reactivation path changed).
+  NOTE: earlier handoff text said no matching ironrdp-pdu was published; that
+  was wrong (pdu 0.11.1 + svc 0.10.1 were needed in the lock files).
+  Possible later cleanup: re-base the server copy onto ironrdp-server 0.14.0
+  (published; needs Rust 1.94+, CI uses 1.97).
+- **v1.2.15 DRAFT** is superseded by v1.2.16 (same picture code plus timing
+  notes). Bensal can delete that draft or leave it.
+- **Video picture level (test)** — branch `video-level` (local commit
+  `c835438`, NOT pushed): new `Quality::Video` between Best and Balanced,
+  currently behaves exactly like Best (groundwork only; Best unchanged).
+  Plan: Windows Media Foundation H.264 GPU encoder on the host (any GPU
+  vendor; GPU default with a CPU option in host settings, GPU name shown),
+  Media Foundation decoder on Windows viewers, Android MediaCodec later, Linux
+  viewers stay on Best/Balanced. Negotiated; falls back to Best automatically.
+  Bensal's rules: never change Best; test with portable ZIP on a nearby PC
+  first, then tablet, always-on host last (he will be there in person);
+  merging to main is fine once he has tested. Weekly usage limit is tight
+  (resets Thursday); each step is small and tested before the next.
 
 - **v1.2.9 published (Latest until v1.2.10)** (release run 49134457541 on
   main `7c534b2`; 10 assets; APK, MSI and ZIP checksums OK; same signing key).
@@ -277,32 +311,24 @@ _Last updated: 14 Dec 2026 (v1.2.14 published and tested OK; v1.2.15 DRAFT (timi
   #17 should be closed by hand. `gh api` cannot delete branches or close PRs,
   so this needs the GitHub web page.
 
-## Temporary IronRDP copies (rsa fix) — REMOVE when upstream releases
+## IronRDP rsa fix — now upstream (v1.2.16)
 
-- RUSTSEC-2023-0071 (rsa Marvin, the 3 Dependabot alerts) is **fixed**, not
-  ignored: `rust/third_party/ironrdp-connector` and `ironrdp-acceptor` are
-  crates.io 0.12.0 patched to sspi 0.24 / picky rc.31 (→ rsa 0.10.0) with the
-  same changes as upstream Devolutions/IronRDP#2699 (64e7e5a). Used via
-  `[patch.crates-io]` in `Cargo.toml`, `rust/fuzz/Cargo.toml` and
-  `tools/rdp-test-host/Cargo.toml`. Every change listed in their
-  README-CIPHER-DESK.md.
-- `scripts/check-ironrdp-copies.sh` (Security workflow, weekly + every push)
-  **fails** once a published ironrdp-connector uses sspi ≥ 0.24. Then: delete
-  both copies and the 3 patch sections, bump ironrdp-* to that release, rerun
-  everything. Bensal was told GitHub will email him when it turns red.
-- Test host moved from `ironrdp` 0.17 to the app's own vendored server parts
+- RUSTSEC-2023-0071 (rsa Marvin) stays **fixed**: the published IronRDP 0.13
+  connector/acceptor use sspi 0.24 / picky rc.31 (→ rsa 0.10.0). The temporary
+  patched copies, their `[patch.crates-io]` sections and
+  `scripts/check-ironrdp-copies.sh` were removed in v1.2.16.
+- Test host (`tools/rdp-test-host`) uses the app's own vendored server parts
   (own PEM loader in `tools/rdp-test-host/src/tls.rs`; vendored server's
   `helper` stays off).
-- sspi 0.24 redacts secrets from its logs, so live_host t7's control now plants
+- sspi 0.24 redacts secrets from its logs, so live_host t7's control plants
   a credential event on the `sspi` target instead of relying on the leak.
 - rustls 0.23.49 (needed by sspi 0.24) deprecates `ring::default_provider`;
   same provider kept, 3 calls marked `#[allow(deprecated)]`. Moving to
-  aws-lc-rs (post-quantum) is a possible v1.2.0 item — ask Bensal.
+  aws-lc-rs (post-quantum) is a possible later item — ask Bensal.
 - cargo-deny: `webpki-root-certs` allowed CDLA-Permissive-2.0 (that crate only).
   gitleaks: 5 upstream test sample lines allowed by exact path AND line.
 - Remaining accepted (pre-existing, not rsa) advisories: heapless/atomic-polyfill
-  via winscard, zbus 5 unmaintained crates, pin-utils — re-review by 31 Jan 2027
-  (v1.2.0 item 17). Branch `rsa-fix` on GitHub can be deleted (merged).
+  via winscard, zbus 5 unmaintained crates, pin-utils — re-review by 31 Jan 2027.
 
 ## Done this session (12 Dec 2026)
 
