@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 14 Dec 2026 (v1.2.12 published; v1.2.13 in progress on branch `next-update`)._
+_Last updated: 14 Dec 2026 (v1.2.12 published; v1.2.13 DRAFT waiting for Bensal's publish and test)._
 
 ## Current branch and build
 
@@ -16,7 +16,13 @@ _Last updated: 14 Dec 2026 (v1.2.12 published; v1.2.13 in progress on branch `ne
   built-in keyboard top strip (Windows blocks it from another program; Ctrl+
   Shift+Esc opens Task Manager). Needs a tablet test: open the panel near the
   bottom, X stays visible and closes it.
-- **v1.2.13 (in progress, branch `next-update`, built on Opus)**:
+- **v1.2.13 DRAFT (waiting for Bensal)** (release run 49271349607 on main
+  `00b12b0`; 10 assets; APK, MSI, ZIP checksums OK; same signing key; the
+  Windows job needed one re-run for a crates.io download failure). Needs
+  Bensal's test on the Server PC: Update, then compare Smoother capture off/on
+  (feel + CPU of cipher-desk-host-service in Task Manager), watch for old
+  patches that stay; cancel a big send halfway. If smooth is good for a
+  release or two, make it the default and later drop the old path. Contents:
   1. Copy progress is a compact see-through box (max 380 px), draggable,
      folds into a draggable chip; both have minimize/expand and X. Moved out
      of the input `Listener` (a Stack above it) so taps/drags never reach the
