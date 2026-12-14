@@ -478,7 +478,7 @@ fn pointer_state() -> Option<PointerState> {
     };
     // SAFETY: `ci` is a correctly sized CURSORINFO that Windows fills in.
     let showing = unsafe { GetCursorInfo(&mut ci).is_ok() } && ci.flags == CURSOR_SHOWING;
-    showing.then(|| PointerState {
+    showing.then_some(PointerState {
         x: ci.ptScreenPos.x,
         y: ci.ptScreenPos.y,
         // Only compared, never used as a handle.
