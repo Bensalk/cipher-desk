@@ -48,12 +48,12 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 - **Two-step verification** (Share screen) – add Google Authenticator to the shared computer's password door. Scan the QR code, enter a 6-digit code once, and the device is remembered for 30 days.
 - **Wrong-password protection that doesn't punish typos** (Share screen) – five wrong passwords in a row from one device locks out *that device* for 15 minutes; everyone else can still connect. A flood of wrong passwords from many different devices at once locks out everyone, as a separate safety net against a real attack.
 - **Exit, right from the tray icon** (Share screen) – stops sharing and removes the icon until you reopen Cipher Desk or restart. Reopening the app turns sharing back on with no prompt.
-- **Picture quality** per connection – *Best quality* (lossless, sharpest text), *Balanced* (default) or *Speed* (least data). Change it live from the session toolbar; switches without disconnecting.
+- **Picture quality** per connection – *Best quality* (lossless, sharpest text), *Balanced* (default; new Share screen connections start at Best quality) or *Speed* (least data). Change it live from the session toolbar; switches without disconnecting.
 - **View modes** – *Original size* (one remote pixel per screen pixel), *Shrink to fit* and *Stretch to fill*, switchable from the session toolbar.
 - **Online / offline dot** on each saved connection – a green dot means the computer answers right now, red means it doesn't. Checked every 15 seconds.
 - **Always-on sharing** – Share screen keeps working in the background as a Windows service, even when no one is signed in. Set it to start when Windows starts; approve trusted devices to connect without being asked each time.
 - **Clipboard sharing** – two-way text clipboard, on by default for new connections; turn it off in Settings or per connection, or limit it to one direction.
-- **Works on touch screens** – tap to click, long-press to right-click, two-finger scroll, pinch to zoom up to 4×, and a built-in Windows-style keyboard (on every device) with Ctrl, Alt and Shift that stay held (for Ctrl+C or Alt+Tab), Windows key, Esc, F1–F12, arrows and a number pad.
+- **Works on touch screens** – tap to click, long-press to right-click, two-finger scroll, pinch to zoom up to 4×, and a touch pointer (an arrow that follows your finger, size in Settings), a keyboard button that opens the device keyboard on Android, and a built-in Windows-style keyboard (on every device) with Ctrl, Alt and Shift that stay held (for Ctrl+C or Alt+Tab), Windows key, Esc, F1–F12, arrows and a number pad.
 - **Saved connections** – search, Wake-on-LAN, a *Check readiness* test, connection history, and export / import without passwords.
 - **Reliable** – reconnects by itself after a network drop (retries for about 1.5 minutes before giving up), and never retries a wrong password, so accounts don't get locked.
 - **Clear errors** – every message says what happened and what to do next; *Settings → What error messages mean* lists them all.
@@ -114,7 +114,7 @@ Latest: **v1.2.17** – all files and checksums are on the [Releases page](https
 | **Debian / Ubuntu** | [cipher-desk_1.2.17_amd64.deb](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.17/cipher-desk_1.2.17_amd64.deb) | `sudo apt install ./cipher-desk_1.2.17_amd64.deb` |
 | **Other Linux** | [cipher-desk-1.2.17-x86_64.AppImage](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.17/cipher-desk-1.2.17-x86_64.AppImage) | Make it executable and run it |
 
-- Check a download with `SHA256SUMS` from the same release (`sha256sum -c SHA256SUMS`, or `Get-FileHash` on Windows).
+- Check a download with `SHA256SUMS.txt` from the same release (`sha256sum -c --ignore-missing SHA256SUMS.txt`, or `Get-FileHash` on Windows).
 - The Windows files are not code-signed yet, so Windows SmartScreen may warn you: choose *More info → Run anyway* after checking the checksum.
 - Updates install over the existing app and keep your connections.
 

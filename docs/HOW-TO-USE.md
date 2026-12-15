@@ -23,7 +23,7 @@ Only connect over your own network or a VPN such as Tailscale.
 ## 1. Install
 
 Download from the project's **Releases** page and check the file against
-`SHA256SUMS` (`sha256sum -c SHA256SUMS` on Linux, `Get-FileHash` on Windows).
+`SHA256SUMS.txt` (`sha256sum -c --ignore-missing SHA256SUMS.txt` on Linux, `Get-FileHash` on Windows).
 
 | System | File | Notes |
 |--------|------|-------|

@@ -25,9 +25,9 @@
    - `.deb` installed, launched and removed on a clean runner;
    - MSI installed per user, checked and uninstalled silently;
    - APK signature verified, never the debug key;
-   - SBOM (CycloneDX) and `SHA256SUMS` generated.
+   - SBOM (CycloneDX) and `SHA256SUMS.txt` generated.
    It then creates a **draft** release.
-5. Review the draft: download a few files, check `sha256sum -c SHA256SUMS`, try the
+5. Review the draft: download a few files, check `sha256sum -c --ignore-missing SHA256SUMS.txt`, try the
    installers (see the manual checklist below), then **Publish**.
 
 ### Manual checklist per release (needs real devices)
