@@ -7,6 +7,11 @@ _Last updated: 15 Dec 2026 (v1.2.17 DRAFT: IronRDP session 0.14.1 + cliprdr 0.9.
 
 ## Current branch and build
 
+- **Screenshots rule (Bensal, 15 Dec):** the Screenshots workflow only pushes to its
+  own `screenshots` branch; never make it write to `main` or `docs/screenshots`.
+  After a run, look at the new PNGs, copy only the good ones into `docs/screenshots`
+  by hand, never replace a good picture with a worse one, and tell Bensal which
+  pictures changed.
 - **README (15 Dec):** checksum file is `SHA256SUMS.txt` (README + docs fixed),
   default quality note, touch pointer/keyboard line, and a "Built-in keyboard"
   screenshot section (`docs/screenshots/desktop-keyboard.png`, `phone-keyboard.png`).
