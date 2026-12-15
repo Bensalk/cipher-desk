@@ -284,6 +284,8 @@ void main() {
       // The built-in keyboard (Ctrl/Alt/Shift that stay held, Windows key, F-keys,
       // arrows, number pad).
       await t.tap(find.byKey(const Key('button-soft-keyboard')));
+      // Clear the "Copy and paste is off" note so it does not cover the keys.
+      ScaffoldMessenger.of(t.element(find.byType(Scaffold).first)).clearSnackBars();
       await pumpFor(t, const Duration(seconds: 1));
       await shot(t, device, 'keyboard');
       await t.tap(find.byKey(const Key('button-soft-keyboard')));
