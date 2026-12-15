@@ -7,7 +7,7 @@ _Last updated: 15 Dec 2026 (v1.2.17 DRAFT: IronRDP session 0.14.1 + cliprdr 0.9.
 
 ## Current branch and build
 
-- **Screenshots rule (Bensal, 15 Dec):** the Screenshots workflow only pushes to its
+- **Screenshots rule (Bensal, 15 Dec):** do NOT take screenshots after every feature; run the workflow only when Bensal asks (or ask him first when a change clearly alters the look). The Screenshots workflow only pushes to its
   own `screenshots` branch; never make it write to `main` or `docs/screenshots`.
   After a run, look at the new PNGs, copy only the good ones into `docs/screenshots`
   by hand, never replace a good picture with a worse one, and tell Bensal which
