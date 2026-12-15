@@ -7,6 +7,12 @@ _Last updated: 15 Dec 2026 (v1.2.17 DRAFT: IronRDP session 0.14.1 + cliprdr 0.9.
 
 ## Current branch and build
 
+- **On main, not released yet:** About-page label and old notes corrected to
+  IronRDP connector 0.13 / session 0.14 (`rust/core/src/version.rs` `ENGINE`;
+  it is a hand-typed string, update it whenever those crates change). v1.2.17
+  as published still shows the old "connector 0.12, session 0.13" label; the
+  real versions inside are connector 0.13.0 and session 0.14.1. Goes out with
+  the next release (no extra build needed).
 - **v1.2.17 DRAFT (waiting for Bensal)** (release run 49411120659 on main
   `33e34b0`; 10 assets; APK, MSI, ZIP checksums OK; same signing key). Draft:
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-b0ebf9620a46eb02738c
