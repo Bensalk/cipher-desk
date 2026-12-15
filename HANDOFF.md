@@ -7,6 +7,14 @@ _Last updated: 15 Dec 2026 (v1.2.17 DRAFT: IronRDP session 0.14.1 + cliprdr 0.9.
 
 ## Current branch and build
 
+- **README (15 Dec):** checksum file is `SHA256SUMS.txt` (README + docs fixed),
+  default quality note, touch pointer/keyboard line, and a "Built-in keyboard"
+  screenshot section (`docs/screenshots/desktop-keyboard.png`, `phone-keyboard.png`).
+  The Screenshots workflow's live-session test now also taps the keyboard button
+  (`button-soft-keyboard`) and clears the clipboard snackbar before the shot.
+  Known: its form test fails at `ensureVisible(button-save)` (screenshots_test.dart
+  ~line 206) on every run lately, but the pictures are pushed to the `screenshots`
+  branch before it fails; look at it before the next full screenshot refresh.
 - **On main, not released yet:** About-page label and old notes corrected to
   IronRDP connector 0.13 / session 0.14 (`rust/core/src/version.rs` `ENGINE`;
   it is a hand-typed string, update it whenever those crates change). v1.2.17
