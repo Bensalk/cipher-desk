@@ -7,7 +7,7 @@ pub const APP_NAME: &str = "Cipher Desk";
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The RDP engine this build uses.
-pub const ENGINE: &str = "IronRDP (connector 0.12, session 0.13)";
+pub const ENGINE: &str = "IronRDP (connector 0.13, session 0.14)";
 
 /// Short one-line description, e.g. "Cipher Desk 0.1.0 (IronRDP 0.17, release)".
 pub fn summary() -> String {

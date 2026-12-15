@@ -4,9 +4,11 @@ A copy of [ironrdp-server 0.13.0](https://crates.io/crates/ironrdp-server) from
 [Devolutions IronRDP](https://github.com/Devolutions/IronRDP) (MIT OR Apache-2.0,
 see `LICENSE-MIT` and `LICENSE-APACHE`). It runs the "Share screen" Host.
 
-Why a copy: the published 0.13.0 needs the IronRDP 0.10 crates, while the rest of
-Cipher Desk uses the 0.12 crates, and both cannot be in one program. Remove this
-folder and use the crates.io release once one is published for the 0.12 crates.
+Why a copy: Cipher Desk needs changes inside the host engine that upstream does
+not have (see the list below: ask-to-connect refusal, two-step cookie check,
+silent-connection limit, input blocked before approval, RemoteFX quality, one-piece
+picture updates, lossless Best quality). The rest of Cipher Desk uses the published
+IronRDP 0.13 crates; only this crate is a copy.
 
 Changes from 0.13.0:
 
@@ -29,7 +31,7 @@ Changes from 0.13.0:
   16-bit colour ("Speed").
   Upstream always uses the default values.
 - `server.rs`: `set_honor_client_desktop_size` takes an optional size in
-  acceptor 0.12; `serve()` added so the caller binds the port itself; CredSSP
+  acceptor 0.12 and later; `serve()` added so the caller binds the port itself; CredSSP
   uses a network client that refuses all requests (no Kerberos, so no HTTP
   client is needed).
 - `server.rs`: when the display handler refuses a viewer (`updates()` fails,

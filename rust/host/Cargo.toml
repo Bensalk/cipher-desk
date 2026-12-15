@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 rdpv-core = { path = "../core" }
-# Copy of the IronRDP server for the 0.12 crates (see its README). QOIZ is the
+# Copy of the IronRDP server for the 0.13 crates (see its README). QOIZ is the
 # lossless codec behind the viewer's "Best quality" setting.
 ironrdp-server = { path = "../third_party/ironrdp-server", features = ["qoiz", "rayon"] }
 ironrdp-cliprdr.workspace = true

@@ -1,5 +1,5 @@
 # Copy of ironrdp-server 0.13.0 (Devolutions IronRDP, MIT OR Apache-2.0), moved to the
-# IronRDP 0.12 crate family used by the rest of Cipher Desk. Changes: see README-CIPHER-DESK.md.
+# IronRDP 0.13 crate family used by the rest of Cipher Desk. Changes: see README-CIPHER-DESK.md.
 [package]
 name = "ironrdp-server"
 version = "0.13.0-cipherdesk.1"
@@ -21,7 +21,7 @@ egfx = []
 helper = []
 nscodec = []
 # Lossless codecs (Cipher Desk "Best quality"). Same libraries and versions as
-# the viewer side (ironrdp-session 0.13).
+# the viewer side (ironrdp-session 0.14).
 qoi = ["dep:qoicoubeh", "ironrdp-pdu/qoi"]
 qoiz = ["dep:zstd-safe", "qoi", "ironrdp-pdu/qoiz"]
 # RemoteFX encoding on all CPU cores (upstream default; Cipher Desk turns it on
