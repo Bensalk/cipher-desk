@@ -85,6 +85,12 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 |:---:|:---:|
 | <img src="docs/screenshots/tablet-connections.png" width="300"> | <img src="docs/screenshots/tablet-settings.png" width="300"> |
 
+**Built-in keyboard** (every device: Ctrl, Alt and Shift stay held, Windows key, F-keys, arrows, number pad)
+
+| Desktop | Phone |
+|:---:|:---:|
+| <img src="docs/screenshots/desktop-keyboard.png" width="420"> | <img src="docs/screenshots/phone-keyboard.png" width="230"> |
+
 > Screenshots are taken automatically from the real app by the [Screenshots workflow](.github/workflows/screenshots.yml), on Linux at phone, tablet and desktop sizes. The remote desktop shown is the project's local test computer. Only sample names and documentation addresses (`example.com`, `192.0.2.x`) are used. Run it again from the Actions tab after UI changes.
 
 ## How To Use
