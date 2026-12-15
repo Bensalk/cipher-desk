@@ -281,6 +281,14 @@ void main() {
       await pumpFor(t, const Duration(seconds: 4)); // let the first screen updates arrive
       await shot(t, device, 'session');
 
+      // The built-in keyboard (Ctrl/Alt/Shift that stay held, Windows key, F-keys,
+      // arrows, number pad).
+      await t.tap(find.byKey(const Key('button-soft-keyboard')));
+      await pumpFor(t, const Duration(seconds: 1));
+      await shot(t, device, 'keyboard');
+      await t.tap(find.byKey(const Key('button-soft-keyboard')));
+      await pumpFor(t, const Duration(milliseconds: 500));
+
       await t.tap(find.byKey(const Key('button-disconnect')));
       await pumpUntil(t, find.text('Back to connections'), seconds: 20);
       await t.tap(find.text('Back to connections'));
