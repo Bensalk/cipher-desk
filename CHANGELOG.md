@@ -2,6 +2,17 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.18 (17 Dec 2026) — test build
+
+### New (test)
+- **"Video (test)" picture level.** A new choice between Best quality and Balanced. With a Share screen PC, the screen is sent as video made by the computer's graphics chip (its video engine), or by the processor when the graphics chip has none. Moving pictures, scrolling and videos should look smoother and use less data. Text with fine colours can look a little softer than with Best quality, which stays exactly as it was.
+- Works from a **Windows viewer** to a **Share screen PC** with this version. On Android and Linux viewers, "Video (test)" works exactly like Best quality for now.
+- If the sharing PC cannot make video, or anything goes wrong, the picture falls back to the usual quality by itself.
+- The sharing PC needs **Update** on its Share screen page to send video.
+
+### Changed
+- The About page now names the remote-desktop engine versions correctly (connector 0.13, session 0.14).
+
 ## v1.2.17 (15 Dec 2026)
 
 ### Security

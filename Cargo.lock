@@ -548,7 +548,7 @@ dependencies = [
 
 [[package]]
 name = "cipher-desk-host-service"
-version = "1.2.17"
+version = "1.2.18"
 dependencies = [
  "anyhow",
  "rdpv-core",
@@ -3015,7 +3015,7 @@ dependencies = [
 
 [[package]]
 name = "rdpv-core"
-version = "1.2.17"
+version = "1.2.18"
 dependencies = [
  "bytes",
  "ironrdp-blocking",
@@ -3051,7 +3051,7 @@ dependencies = [
 
 [[package]]
 name = "rdpv-host"
-version = "1.2.17"
+version = "1.2.18"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3078,7 +3078,7 @@ dependencies = [
 
 [[package]]
 name = "rdpv-media"
-version = "1.2.17"
+version = "1.2.18"
 dependencies = [
  "ironrdp-egfx",
  "thiserror 2.0.21",
@@ -3207,7 +3207,7 @@ dependencies = [
 
 [[package]]
 name = "rust_lib_cipher_desk"
-version = "1.2.17"
+version = "1.2.18"
 dependencies = [
  "flutter_rust_bridge",
  "rdpv-core",
