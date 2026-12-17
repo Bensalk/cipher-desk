@@ -3,9 +3,30 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 15 Dec 2026 (v1.2.17 DRAFT: IronRDP session 0.14.1 + cliprdr 0.9.1; v1.2.16 tested OK; monthly IronRDP watch added; Video level groundwork on local branch `video-level`)._
+_Last updated: 17 Dec 2026 (v1.2.18 TEST DRAFT from branch `video-step1`: Video picture level; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
+
+- **v1.2.18 TEST DRAFT (17 Dec) — Video level step 1**, built from branch
+  `video-step1` (NOT merged; Bensal's rule: merge to main only after he has
+  tested). Release run 50092565211; 10 assets; APK, MSI, ZIP checksums OK;
+  same signing key. Draft:
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-fd0ab4282946ba002175
+  What it is: new crate `rust/media` (Windows Media Foundation H.264 encoder:
+  graphics chip first, then the processor's "H264 Encoder MFT"; MS decoder;
+  BGRA->NV12 BT.709 full range in `yuv.rs`; unsafe only in `mf.rs`). Host
+  `rust/host/src/video.rs`: EGFX (vendored server feature `egfx`), declines
+  the pipeline without AVC, falls back to the usual pictures on any failure,
+  shared surface across capture restarts, skips unchanged frames. Viewer:
+  "Video (test)" on Windows adds DrdynvcClient + GraphicsPipelineClient;
+  ironrdp-session 0.14 paints the video into DecodedImage itself (do NOT
+  paint again). Elsewhere Video = Best. Loopback tests (Windows CI really
+  uses MF): picture, resize, stress (10 switching sessions + 20 s busy
+  session with input). Note: 4:2:0 colour sharing makes fine coloured detail
+  softer than Best (expected). Not yet: manual encoder choice on the host,
+  Android MediaCodec, Linux viewer.
+  Next: Bensal tests; if OK, merge `video-step1` to main (it contains the
+  v1.2.18 bump/CHANGELOG/README).
 
 - **Screenshots rule (Bensal, 15 Dec):** do NOT take screenshots after every feature; run the workflow only when Bensal asks (or ask him first when a change clearly alters the look). The Screenshots workflow only pushes to its
   own `screenshots` branch; never make it write to `main` or `docs/screenshots`.
