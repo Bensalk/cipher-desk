@@ -77,6 +77,16 @@ pub struct Differ {
 }
 
 impl Differ {
+    /// The whole picture the viewer should have, sent again (after the viewer
+    /// may have lost it). Nothing before the first picture.
+    pub fn whole_again(&self) -> Vec<BitmapUpdate> {
+        self.previous
+            .as_ref()
+            .and_then(|f| region(f, 0, 0, usize::from(f.width), usize::from(f.height)))
+            .into_iter()
+            .collect()
+    }
+
     /// Changed areas of `frame` (everything for the first frame or after a size change).
     pub fn changes(&mut self, frame: Frame) -> Vec<BitmapUpdate> {
         self.changes_in(frame, None)
@@ -244,6 +254,21 @@ mod tests {
             height: h,
             bgra: vec![v; usize::from(w) * usize::from(h) * 4],
         }
+    }
+
+    #[test]
+    fn the_whole_picture_can_be_sent_again() {
+        let mut d = Differ::default();
+        assert!(
+            d.whole_again().is_empty(),
+            "nothing before the first picture"
+        );
+        d.changes(solid(200, 100, 1));
+        assert!(d.changes(solid(200, 100, 1)).is_empty());
+        let again = d.whole_again();
+        assert_eq!(again.len(), 1);
+        assert_eq!((again[0].x, again[0].y), (0, 0));
+        assert_eq!((again[0].width.get(), again[0].height.get()), (200, 100));
     }
 
     #[test]

@@ -163,8 +163,8 @@ pub(crate) struct VideoSender {
     surface: Option<(u16, u16, u16)>,
     /// The encoder could not be used: stay on the usual pictures.
     failed: bool,
-    /// Video just stopped after the viewer had prepared for it (its picture
-    /// may be empty): the usual pictures must start with the whole screen.
+    /// Video stopped after the viewer had cleared its picture for it: the
+    /// usual pictures must start with the whole screen (see `capture_loop`).
     fell_back: bool,
     /// The newest picture still owed to the viewer, and how often it was tried.
     pending: Option<(Frame, u32)>,
@@ -269,26 +269,14 @@ impl VideoSender {
             }
         }
 
-        // 3. The surface the pictures go to (first picture or a new size).
-        if self.surface.map(|(_, w, h)| (w, h)) != Some((width, height)) {
-            let Ok(mut gfx) = server.lock() else {
-                return Sent::NotVideo(frame);
-            };
-            if self.surface.is_some() {
-                // Removes the old surface and tells the viewer the new size.
-                gfx.resize(width, height);
-            }
-            let Some(id) = gfx.create_surface(width, height) else {
-                drop(gfx);
-                self.give_up(&server, &events, "no surface");
-                return Sent::NotVideo(frame);
-            };
-            gfx.map_surface_to_output(id, 0, 0);
-            self.set_surface(Some((id, width, height)));
+        // 3. Encode first (without holding the pipeline: the network side
+        //    needs it). Nothing has been shown on the viewer for a new surface
+        //    yet: if the encoder fails on its first picture, the viewer never
+        //    clears its picture for video.
+        let needs_surface = self.surface.map(|(_, w, h)| (w, h)) != Some((width, height));
+        if needs_surface {
             key_frame = true;
         }
-
-        // 4. Encode (without holding the pipeline: the network side needs it).
         let Some(encoder) = self.encoder.as_mut() else {
             return Sent::NotVideo(frame);
         };
@@ -309,6 +297,24 @@ impl VideoSender {
             // The encoder keeps everything to itself: not usable.
             self.give_up(&server, &events, "encoder gives no pictures");
             return Sent::NotVideo(frame);
+        }
+
+        // 4. The surface the pictures go to (first picture or a new size).
+        if needs_surface {
+            let Ok(mut gfx) = server.lock() else {
+                return Sent::NotVideo(frame);
+            };
+            if self.surface.is_some() {
+                // Removes the old surface and tells the viewer the new size.
+                gfx.resize(width, height);
+            }
+            let Some(id) = gfx.create_surface(width, height) else {
+                drop(gfx);
+                self.give_up(&server, &events, "no surface");
+                return Sent::NotVideo(frame);
+            };
+            gfx.map_surface_to_output(id, 0, 0);
+            self.set_surface(Some((id, width, height)));
         }
 
         // 5. Send it.
@@ -360,11 +366,13 @@ impl VideoSender {
             "video: not available, using the usual pictures"
         );
         self.failed = true;
-        self.fell_back = true;
         self.encoder = None;
         self.pending = None;
         self.last = None;
         if let Some((id, _, _)) = self.surface {
+            // The viewer cleared its picture for video: it needs the whole
+            // screen again.
+            self.fell_back = true;
             self.set_surface(None);
             if let Ok(mut gfx) = server.lock() {
                 gfx.delete_surface(id);

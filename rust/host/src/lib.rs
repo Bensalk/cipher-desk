@@ -504,6 +504,10 @@ fn capture_loop<S: FrameSource + Send>(
     // True while pictures go out as video: when that stops, the usual
     // pictures restart with a whole picture.
     let mut was_video = false;
+    // After video stopped: when to send the whole screen once more. The
+    // viewer may handle the end of video (which can clear its picture) after
+    // the first whole screen, as the two travel separately.
+    let mut whole_again_at: Option<std::time::Instant> = None;
     let mut slow_log = timing::SlowLog::default();
     loop {
         // Fresh pictures only: wait until everything from the last grab has
@@ -526,6 +530,14 @@ fn capture_loop<S: FrameSource + Send>(
             Err(_) => return,
         };
         let grabbed = started.elapsed();
+        if whole_again_at.is_some_and(|t| t <= std::time::Instant::now()) {
+            whole_again_at = None;
+            for update in differ.whole_again() {
+                if tx.blocking_send(DisplayUpdate::Bitmap(update)).is_err() {
+                    return;
+                }
+            }
+        }
         match grab {
             // The smoother capture found nothing new: nothing to send, except
             // a picture still owed to a video viewer.
@@ -534,7 +546,9 @@ fn capture_loop<S: FrameSource + Send>(
                     if let video::Sent::NotVideo(frame) = video.send(frame, tries) {
                         // Video stopped: the whole screen as usual pictures,
                         // so nothing stays empty on the viewer.
-                        video.take_fell_back();
+                        if video.take_fell_back() {
+                            whole_again_at = Some(std::time::Instant::now() + WHOLE_AGAIN_AFTER);
+                        }
                         was_video = false;
                         differ = frames::Differ::default();
                         for update in differ.changes_in(frame, None) {
@@ -568,7 +582,11 @@ fn capture_loop<S: FrameSource + Send>(
                 };
                 // Video stopped (or never got going after the viewer prepared
                 // for it): start again from the whole screen.
-                let whole = video.take_fell_back() || was_video;
+                let fell_back = video.take_fell_back();
+                if fell_back {
+                    whole_again_at = Some(std::time::Instant::now() + WHOLE_AGAIN_AFTER);
+                }
+                let whole = fell_back || was_video;
                 if whole {
                     was_video = false;
                     differ = frames::Differ::default();
@@ -604,6 +622,10 @@ fn capture_loop<S: FrameSource + Send>(
         continue_after(started);
     }
 }
+
+/// After video stops, the whole screen goes out at once and again this much
+/// later (see `whole_again_at` in [`capture_loop`]).
+const WHOLE_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Waits for what is left of the capture interval (grabbing takes time too).
 fn continue_after(started: std::time::Instant) {
