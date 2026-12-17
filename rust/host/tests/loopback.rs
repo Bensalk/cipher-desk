@@ -541,8 +541,62 @@ fn picture_error(quality: Quality) -> f64 {
     picture_error_and_path(quality).0
 }
 
+/// Log lines about video from every host and viewer in this test run, for
+/// failure messages (the host logs from its own threads).
+fn video_log() -> String {
+    use std::sync::OnceLock;
+    static LOG: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
+    #[derive(Clone)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if let Ok(mut l) = self.0.lock() {
+                l.extend_from_slice(buf);
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let log = LOG.get_or_init(|| {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let sink = Sink(Arc::clone(&log));
+        let _ = tracing_subscriber::fmt()
+            .with_writer(move || sink.clone())
+            .with_ansi(false)
+            .with_env_filter("info,ironrdp_egfx=debug,ironrdp_dvc=debug,ironrdp_server=debug")
+            .try_init();
+        log
+    });
+    let text = log
+        .lock()
+        .map(|l| String::from_utf8_lossy(&l).into_owned())
+        .unwrap_or_default();
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| {
+            let l = l.to_lowercase();
+            [
+                "video",
+                "gfx",
+                "h264",
+                "h.264",
+                "avc",
+                "dvc",
+                "surface",
+                "capabilit",
+            ]
+            .iter()
+            .any(|k| l.contains(k))
+        })
+        .collect();
+    lines[lines.len().saturating_sub(30)..].join("\n")
+}
+
 /// Like [`picture_error`], and also whether the picture came as video.
 fn picture_error_and_path(quality: Quality) -> (f64, bool) {
+    video_log(); // starts collecting
     let picture = DetailedPicture {
         width: 320,
         height: 192,
@@ -557,6 +611,17 @@ fn picture_error_and_path(quality: Quality) -> (f64, bool) {
     ))
     .unwrap_or_else(|f| panic!("connect failed ({quality:?}): {f:?}"));
     assert_eq!(s.size(), (320, 192));
+    // Video pictures replace the first usual picture once the pipeline is up.
+    if matches!(quality, Quality::Video) && cfg!(windows) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline && !s.showing_video() {
+            for e in s.poll().0 {
+                if let SessionEvent::Ended(err) = e {
+                    panic!("session ended ({quality:?}): {err:?}");
+                }
+            }
+        }
+    }
 
     // Updates keep arriving until the whole picture is in; take the error once
     // it stops changing.
@@ -607,7 +672,11 @@ fn video_level_shows_the_picture_on_every_system() {
             !rdpv_media::encoders().is_empty(),
             "this Windows has no H.264 encoder"
         );
-        assert!(video, "the Video level did not use video pictures");
+        assert!(
+            video,
+            "the Video level did not use video pictures. Log:\n{}",
+            video_log()
+        );
         // Measured on this deliberately hard picture; plain screens do far better.
         assert!(error < 12.0, "video picture too far off: {error}");
     } else {
@@ -623,6 +692,7 @@ fn video_level_shows_the_picture_on_every_system() {
 /// on Windows, video pictures again.
 #[test]
 fn video_level_survives_a_resolution_change() {
+    video_log(); // starts collecting
     let switched = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let r = start_with(Resizable {
         small: SyntheticSource::new(640, 480),
@@ -666,7 +736,12 @@ fn video_level_survives_a_resolution_change() {
         "the viewer did not adopt the new size"
     );
     let video_after = wait_for_video(&mut s);
-    assert_eq!(video_before, cfg!(windows), "video before the change");
+    assert_eq!(
+        video_before,
+        cfg!(windows),
+        "video before the change. Log:\n{}",
+        video_log()
+    );
     assert_eq!(video_after, cfg!(windows), "video after the change");
     assert!(!s.is_ended(), "session ended after the resize");
     s.disconnect();

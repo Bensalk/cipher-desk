@@ -760,7 +760,10 @@ impl Decoder {
         if self.inner.is_none() && !self.failed {
             if startup() {
                 match OpenDecoder::open() {
-                    Ok(d) => self.inner = Some(d),
+                    Ok(d) => {
+                        tracing::info!("video decoder ready");
+                        self.inner = Some(d);
+                    }
                     Err(e) => {
                         tracing::info!(error = %failed("decoder", &e), "video decoder could not start");
                         self.failed = true;
