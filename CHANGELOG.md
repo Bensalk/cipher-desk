@@ -2,13 +2,16 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
-## v1.2.18 (17 Dec 2026) — test build
+## v1.2.19 (17 Dec 2026) — test build
 
 ### New (test)
-- **"Video (test)" picture level.** A new choice between Best quality and Balanced. With a Share screen PC, the screen is sent as video made by the computer's graphics chip (its video engine), or by the processor when the graphics chip has none. Moving pictures, scrolling and videos should look smoother and use less data. Text with fine colours can look a little softer than with Best quality, which stays exactly as it was.
+- **"Video (test)" picture level.** A new choice between Best quality and Balanced. With a Share screen PC, the screen is sent as video made by the sharing PC's graphics chip (its video engine) and shown with the viewing PC's graphics chip. Moving pictures, scrolling and videos should look smoother and use less data. Text with fine colours can look a little softer than with Best quality, which stays exactly as it was.
+- **Graphics chip only.** If either PC has no graphics chip that can do it, or anything goes wrong, the picture uses Best quality by itself. The processor is never used for video.
+- **You can see what is happening.** During a connection, a small sign next to "Connected" says "GPU video" or "Video off" (tap or point at it for the reason and the graphics chip's name). Settings shows what this PC can do for video.
+- **Choose the encoder.** The Share screen page has a "Video encoder" choice: Automatic, or one of this PC's graphics chips.
 - Works from a **Windows viewer** to a **Share screen PC** with this version. On Android and Linux viewers, "Video (test)" works exactly like Best quality for now.
-- If the sharing PC cannot make video, or anything goes wrong, the picture falls back to the usual quality by itself.
 - The sharing PC needs **Update** on its Share screen page to send video.
+- v1.2.18 was an earlier test build of this and was not published.
 
 ### Changed
 - The About page now names the remote-desktop engine versions correctly (connector 0.13, session 0.14).
