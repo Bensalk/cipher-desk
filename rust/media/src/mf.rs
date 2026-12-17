@@ -23,12 +23,12 @@ use windows::Win32::Media::MediaFoundation::{
     MFMediaType_Video, MFStartup, MFTEnumEx, MFT_FRIENDLY_NAME_Attribute, MFVideoFormat_H264,
     MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFSTARTUP_LITE, MFT_CATEGORY_VIDEO_ENCODER,
     MFT_ENUM_FLAG, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
-    MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER,
     MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
     MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NO_WAIT, MF_E_NOTACCEPTING, MF_E_NO_EVENTS_AVAILABLE,
-    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_LOW_LATENCY,
-    MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_E_TRANSFORM_TYPE_NOT_SET,
+    MF_LOW_LATENCY, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
     MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO,
     MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
 };
@@ -681,10 +681,12 @@ impl OpenDecoder {
         if let Ok(api) = t.cast::<ICodecAPI>() {
             set_codec_value(&api, &CODECAPI_AVLowLatencyMode, 1);
         }
-        let input = new_type(&MFVideoFormat_H264, 0, 0)?;
+        // A size to start with; the decoder announces the real one (a
+        // format change) when the first picture says otherwise.
+        let input = new_type(&MFVideoFormat_H264, 1920, 1088)?;
         // SAFETY: hands our media type to the decoder.
         unsafe { t.SetInputType(0, &input, 0) }?;
-        let (width, height, stride) = choose_nv12(&t).unwrap_or((0, 0, 0));
+        let (width, height, stride) = choose_nv12(&t)?;
         let mut tf = Transform {
             t,
             provides_samples: false,
@@ -707,51 +709,81 @@ impl OpenDecoder {
         let mut picture = None;
         let mut sent = false;
         for _ in 0..3 {
-            if !sent {
-                match self.tf.input(&sample) {
-                    Ok(()) => sent = true,
-                    Err(e) if e.code() == MF_E_NOTACCEPTING => {}
-                    Err(e) => return Err(e),
+            match self.tf.input(&sample) {
+                Ok(()) => sent = true,
+                // Still holding pictures: read them, then try again.
+                Err(e) if e.code() == MF_E_NOTACCEPTING => {}
+                Err(e) if e.code() == MF_E_TRANSFORM_TYPE_NOT_SET => {
+                    (self.width, self.height, self.stride) = choose_nv12(&self.tf.t)?;
+                    self.tf.update_output_info()?;
                 }
+                Err(e) => return Err(e),
             }
-            loop {
-                let min = self.stride.max(16) * self.height.max(16) * 3 / 2;
-                let (w, h, s) = (&mut self.width, &mut self.height, &mut self.stride);
-                let mut on_change = |t: &IMFTransform| -> windows::core::Result<()> {
-                    let (nw, nh, ns) = choose_nv12(t)?;
-                    (*w, *h, *s) = (nw, nh, ns);
-                    Ok(())
-                };
-                match self.tf.pull(min, &mut on_change)? {
-                    Pulled::Data(bytes) => {
-                        let (Ok(w), Ok(h)) =
-                            (u16::try_from(self.width), u16::try_from(self.height))
-                        else {
-                            continue;
-                        };
-                        // Rows may be wider than the picture: the buffer holds
-                        // exactly 1.5 x height rows, which gives their length.
-                        let rows = usize::from(h) * 3 / 2;
-                        let derived = bytes.len() / rows.max(1);
-                        let stride = if derived >= usize::from(w) && derived * rows == bytes.len() {
-                            derived
-                        } else {
-                            self.stride as usize
-                        };
-                        // The newest picture wins when several come out at once.
-                        if let Some(f) = crate::yuv::nv12_to_yuv420(&bytes, w, h, stride) {
-                            picture = Some(f);
-                        }
-                    }
-                    Pulled::Changed => {}
-                    Pulled::NeedInput => break,
-                }
+            if let Some(p) = self.read_pictures()? {
+                picture = Some(p);
             }
             if sent {
                 break;
             }
         }
+        if picture.is_none() && sent {
+            // The decoder holds the picture back for later ones: ask for it now.
+            // SAFETY: a standard message; the decoder then gives out what it
+            // holds and keeps decoding the stream that follows.
+            unsafe { self.tf.t.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0) }?;
+            picture = self.read_pictures()?;
+        }
         Ok(picture)
+    }
+
+    /// Reads every finished picture; returns the newest.
+    fn read_pictures(&mut self) -> windows::core::Result<Option<Yuv420Frame>> {
+        let mut picture = None;
+        loop {
+            let min = self.stride.max(16) * self.height.max(16) * 3 / 2;
+            let (w, h, s) = (&mut self.width, &mut self.height, &mut self.stride);
+            let mut on_change = |t: &IMFTransform| -> windows::core::Result<()> {
+                (*w, *h, *s) = choose_nv12(t)?;
+                Ok(())
+            };
+            match self.tf.pull(min, &mut on_change)? {
+                Pulled::Data(bytes) => {
+                    if let Some(f) = self.to_frame(&bytes) {
+                        picture = Some(f);
+                    }
+                }
+                Pulled::Changed => {}
+                Pulled::NeedInput => return Ok(picture),
+            }
+        }
+    }
+
+    /// An NV12 output buffer as separate planes.
+    fn to_frame(&self, bytes: &[u8]) -> Option<Yuv420Frame> {
+        let (w, h) = (
+            u16::try_from(self.width).ok()?,
+            u16::try_from(self.height).ok()?,
+        );
+        // Rows may be wider than the picture: the buffer holds exactly
+        // 1.5 x height rows, which gives their length.
+        let rows = usize::from(h) * 3 / 2;
+        let derived = bytes.len() / rows.max(1);
+        let stride = if derived >= usize::from(w) && derived * rows == bytes.len() {
+            derived
+        } else {
+            self.stride as usize
+        };
+        let frame = crate::yuv::nv12_to_yuv420(bytes, w, h, stride);
+        if frame.is_none() {
+            tracing::debug!(
+                w,
+                h,
+                stride,
+                bytes = bytes.len(),
+                "video decoder output has an unexpected size"
+            );
+        }
+        frame
     }
 }
 
@@ -788,11 +820,15 @@ impl H264Decoder for Decoder {
         };
         match d.decode(data) {
             Ok(Some(frame)) => Ok(frame),
-            Ok(None) => Err(DecoderError::msg("no picture yet")),
-            Err(e) => Err(DecoderError::msg(format!(
-                "decode failed: {:#010x}",
-                e.code().0
-            ))),
+            Ok(None) => {
+                tracing::debug!(bytes = data.len(), "video decode gave no picture");
+                Err(DecoderError::msg("no picture yet"))
+            }
+            Err(e) => {
+                let code = format!("{:#010x}", e.code().0);
+                tracing::debug!(code = %code, "video decode failed");
+                Err(DecoderError::msg(format!("decode failed: {code}")))
+            }
         }
     }
 

@@ -565,7 +565,7 @@ fn video_log() -> String {
         let _ = tracing_subscriber::fmt()
             .with_writer(move || sink.clone())
             .with_ansi(false)
-            .with_env_filter("info,ironrdp_egfx=debug,ironrdp_dvc=debug,ironrdp_server=debug")
+            .with_env_filter("info,rdpv_media=debug,ironrdp_egfx::client=debug")
             .try_init();
         log
     });
