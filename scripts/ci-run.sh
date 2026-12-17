@@ -13,6 +13,8 @@ log=$(mktemp)
 status=${PIPESTATUS[0]}
 if [ "$status" -ne 0 ]; then
   {
+    # Test panics first: annotations are cut at about 4 KB.
+    grep -n -A5 'panicked' "$log" | head -n 40
     grep -n -i -E -B2 -A6 \
       'error[:\[ ]|error:|FAILED|failed|panicked|undefined reference|cannot find|not found|Exception|Expected:|Actual:|Timed out|What went wrong|e: file|\[E\]|assert' \
       "$log" | grep -v -E '^[0-9]+-\s*$' | head -n 120
