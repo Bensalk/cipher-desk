@@ -3,17 +3,35 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 18 Dec 2026 (v1.2.19 TEST DRAFT from branch `video-step1`: Video level, graphics chip only; main still = v1.2.17 + label fix)._
+_Last updated: 18 Dec 2026 (v1.2.20 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
-- **v1.2.19 TEST DRAFT (18 Dec) — Video level**, built from branch
-  `video-step1` (NOT merged; merge to main only after Bensal has tested; it
-  carries the v1.2.19 bump/CHANGELOG/README). Release run 50130842286 (Android
-  rerun after a Maven 429); 10 assets; APK/MSI/ZIP checksums OK; same key.
-  Draft: https://github.com/Bensalk/cipher-desk/releases/tag/untagged-f79cae136d29e3939c3d
-  Old v1.2.18 test draft (https://github.com/Bensalk/cipher-desk/releases/tag/untagged-fd0ab4282946ba002175)
-  can be deleted via Bensal's Chrome once he agrees (never published).
+- **v1.2.20 TEST DRAFT (18 Dec), waiting for Bensal's test** (release run
+  50157102224; 10 assets; APK/MSI/ZIP checksums OK; same key). Draft:
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-840b616b28a0a10be45d
+  Branch `video-step1` (NOT merged; merge only after he tested). Changes:
+  file pieces 512 KB (`xfer::CHUNK`; was 4 MB: the sender reads nothing while
+  sending a piece, which froze video during his 57 MB copy); vendored server:
+  TCP keepalive at accept + `WRITE_STALL_LIMIT` 30 s in `SharedWriter` (the
+  stuck session held the host until he restarted the service); video:
+  `changed_area` (16-px blocks) per picture, region = union of the last 4
+  inputs (graphics chip encoders lag), whole repaint every 2 s, `idle()` pushes
+  out held pictures when the screen goes still, `encode` returns `Encoded {
+  h264, pictures }`, max 4 frames in flight; timing summaries every 5 s
+  ("video host: … pictures/s …", "video viewer: … unpack avg …");
+  `displayVideoName` cleans the driver's garbled "IntelÂ®" (exact name kept
+  for choosing).
+- v1.2.19 tested by Bensal (18 Dec, laptop viewer -> Server PC): GPU video on
+  both ends, no shutter, but ~2-4 picture changes/s on YouTube (frame-by-frame
+  count of his recording) and the pointer felt choppy; a 57 MB copy during
+  Video froze the session; host held the dead session ~6 min (fixed above).
+  Old drafts v1.2.18/v1.2.19 can be deleted via his Chrome when he agrees.
+- **Planned v1.2.21** (agreed): "Picture made by" switch on the Share screen
+  page (Automatic / Graphics chip with chip choice / Processor; default
+  Processor; "Video (test)" leaves the viewer quality list), mouse pointer sent
+  separately (behind a switch, tablet touch untouched), lossless sharpen when
+  the screen is still. Then the tablet part (Android MediaCodec).
 - v1.2.18 field test (Bensal, laptop viewer -> Server PC): video never ran.
   Intel Quick Sync failed with 0x8000ffff (we called ProcessOutput again after
   MF_E_TRANSFORM_STREAM_CHANGE without waiting for METransformHaveOutput), and
