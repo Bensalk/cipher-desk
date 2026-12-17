@@ -8,7 +8,7 @@
 //! usual pictures (Best / Balanced / Speed) exactly as before.
 
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ironrdp_egfx::pdu::{
     Avc420Region, CapabilitiesAdvertisePdu, CapabilitiesV103Flags, CapabilitiesV104Flags,
@@ -153,6 +153,137 @@ pub(crate) enum Sent {
     NotVideo(Frame),
 }
 
+/// A part of the picture: left, top, right, bottom (right and bottom
+/// exclusive), in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Area {
+    left: u16,
+    top: u16,
+    right: u16,
+    bottom: u16,
+}
+
+impl Area {
+    fn whole(width: u16, height: u16) -> Self {
+        Self {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        }
+    }
+
+    fn union(self, other: Self) -> Self {
+        Self {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+
+    fn pixels(self) -> u64 {
+        u64::from(self.right - self.left) * u64::from(self.bottom - self.top)
+    }
+}
+
+/// Size of the blocks a change is rounded out to (H.264 works in 16 x 16).
+const BLOCK: usize = 16;
+
+/// The part of the picture that changed from `old` to `new` (both BGRA,
+/// `width` x `height`), rounded out to whole 16-pixel blocks; `None` when
+/// nothing changed. Pictures of another size count as changed everywhere.
+pub(crate) fn changed_area(old: &[u8], new: &[u8], width: u16, height: u16) -> Option<Area> {
+    let (w, h) = (usize::from(width), usize::from(height));
+    let stride = w * 4;
+    if w == 0 || h == 0 || old.len() != new.len() || new.len() < stride * h {
+        return Some(Area::whole(width, height));
+    }
+    let row = |y: usize| y * stride..(y + 1) * stride;
+    let top = (0..h).find(|&y| old[row(y)] != new[row(y)])?;
+    let bottom = (top..h)
+        .rev()
+        .find(|&y| old[row(y)] != new[row(y)])
+        .unwrap_or(top)
+        + 1;
+    let block_differs = |b: usize| {
+        let (x0, x1) = (b * BLOCK * 4, ((b + 1) * BLOCK).min(w) * 4);
+        (top..bottom)
+            .any(|y| old[y * stride + x0..y * stride + x1] != new[y * stride + x0..y * stride + x1])
+    };
+    let blocks = w.div_ceil(BLOCK);
+    let first = (0..blocks).find(|&b| block_differs(b)).unwrap_or(0);
+    let last = (first..blocks)
+        .rev()
+        .find(|&b| block_differs(b))
+        .unwrap_or(first);
+    let round_down = |v: usize| v / BLOCK * BLOCK;
+    let round_up = |v: usize, max: usize| v.div_ceil(BLOCK).saturating_mul(BLOCK).min(max);
+    let to_u16 = |v: usize| u16::try_from(v).unwrap_or(u16::MAX);
+    Some(Area {
+        left: to_u16(first * BLOCK),
+        top: to_u16(round_down(top)),
+        right: to_u16(((last + 1) * BLOCK).min(w)),
+        bottom: to_u16(round_up(bottom, h)),
+    })
+}
+
+/// How many recent pictures' changes each video picture repaints on the
+/// viewer: a graphics chip gives each picture out a little later, so the
+/// H.264 sent now can be for one of the last few pictures.
+const RECENT_PICTURES: usize = 4;
+
+/// The whole picture is repainted from the video this often, so any part a
+/// change area missed heals by itself.
+const WHOLE_REPAINT_EVERY: Duration = Duration::from_secs(2);
+
+/// Pictures that may be on their way to the viewer before the host waits for
+/// its confirmations (the pipeline's own default is 3).
+const MAX_IN_FLIGHT: u32 = 4;
+
+/// How often the video timing summary is written to the log.
+const SUMMARY_EVERY: Duration = Duration::from_secs(5);
+
+/// Counts for the video timing summary (one line every [`SUMMARY_EVERY`]).
+#[derive(Default)]
+struct Stats {
+    since: Option<Instant>,
+    pictures: u32,
+    sent: u32,
+    bytes: u64,
+    encode: Duration,
+    encode_max: Duration,
+    waits: u32,
+    area: u64,
+}
+
+impl Stats {
+    fn note(&mut self, width: u16, height: u16) {
+        let since = *self.since.get_or_insert_with(Instant::now);
+        if since.elapsed() < SUMMARY_EVERY {
+            return;
+        }
+        if self.pictures > 0 || self.waits > 0 {
+            let secs = since.elapsed().as_secs_f64();
+            let whole = u64::from(width) * u64::from(height);
+            tracing::info!(
+                "video host: {:.1} pictures/s encoded, {:.1}/s sent, encode avg {} ms (max {} ms), {} KB/s, waited for the viewer {} times, changed area avg {}%",
+                f64::from(self.pictures) / secs,
+                f64::from(self.sent) / secs,
+                self.encode.as_millis() / u128::from(self.pictures.max(1)),
+                self.encode_max.as_millis(),
+                (self.bytes as f64 / 1024.0 / secs).round(),
+                self.waits,
+                self.area * 100 / (whole.max(1) * u64::from(self.sent.max(1))),
+            );
+        }
+        *self = Self {
+            since: Some(Instant::now()),
+            ..Self::default()
+        };
+    }
+}
+
 /// The capture thread's side: one per session.
 pub(crate) struct VideoSender {
     link: VideoLink,
@@ -168,8 +299,16 @@ pub(crate) struct VideoSender {
     fell_back: bool,
     /// The newest picture still owed to the viewer, and how often it was tried.
     pending: Option<(Frame, u32)>,
-    /// The last picture sent, so an unchanged screen is not sent again.
-    last: Option<Vec<u8>>,
+    /// The last picture given to the encoder (to find what changed, and to
+    /// give again when the encoder still holds pictures).
+    last: Option<Frame>,
+    /// Change areas of the last few pictures given to the encoder.
+    recent: std::collections::VecDeque<Area>,
+    /// Pictures given to the encoder that have not come out yet.
+    outstanding: u32,
+    /// When the whole picture was last repainted on the viewer.
+    last_whole: Instant,
+    stats: Stats,
     started: Instant,
 }
 
@@ -192,6 +331,10 @@ impl VideoSender {
             fell_back: false,
             pending: None,
             last: None,
+            recent: std::collections::VecDeque::with_capacity(RECENT_PICTURES),
+            outstanding: 0,
+            last_whole: Instant::now(),
+            stats: Stats::default(),
             started: Instant::now(),
         }
     }
@@ -204,6 +347,25 @@ impl VideoSender {
     /// The newest picture the viewer has not had yet, if any.
     pub(crate) fn take_pending(&mut self) -> Option<(Frame, u32)> {
         self.pending.take()
+    }
+
+    /// Called when the screen did not change: gives the last picture to the
+    /// encoder again when it still holds pictures (so the last movement is not
+    /// left one step behind) or when the regular whole repaint is due.
+    /// Returns a picture for the usual path when video stopped meanwhile.
+    pub(crate) fn idle(&mut self) -> Option<Frame> {
+        if self.failed || self.surface.is_none() {
+            return None;
+        }
+        let due = self.outstanding > 0 || self.last_whole.elapsed() >= WHOLE_REPAINT_EVERY;
+        if !due {
+            return None;
+        }
+        let last = self.last.clone()?;
+        match self.send(last, 0) {
+            Sent::NotVideo(frame) => Some(frame),
+            Sent::Video | Sent::Later => None,
+        }
     }
 
     /// Sends `frame` as video when the viewer and this computer can.
@@ -225,21 +387,31 @@ impl VideoSender {
             _ => return Sent::NotVideo(frame),
         };
         let (width, height) = (frame.width, frame.height);
-        let same_size = self.surface.map(|(_, w, h)| (w, h)) == Some((width, height));
-        if same_size && self.last.as_deref() == Some(frame.bgra.as_slice()) {
-            // Nothing changed since the last picture the viewer got.
+        let needs_surface = self.surface.map(|(_, w, h)| (w, h)) != Some((width, height));
+        let whole_due = needs_surface || self.last_whole.elapsed() >= WHOLE_REPAINT_EVERY;
+        // What changed since the last picture given to the encoder.
+        let change = match &self.last {
+            Some(last) if (last.width, last.height) == (width, height) => {
+                changed_area(&last.bgra, &frame.bgra, width, height)
+            }
+            _ => Some(Area::whole(width, height)),
+        };
+        if change.is_none() && self.outstanding == 0 && !whole_due {
+            // Nothing changed and nothing is owed to the viewer.
             return Sent::Video;
         }
 
         // 1. The viewer confirmed H.264 and keeps up.
         {
-            let Ok(gfx) = server.lock() else {
+            let Ok(mut gfx) = server.lock() else {
                 return Sent::NotVideo(frame);
             };
             if !gfx.is_ready() || !gfx.supports_avc420() {
                 return Sent::NotVideo(frame);
             }
+            gfx.set_max_frames_in_flight(MAX_IN_FLIGHT);
             if gfx.should_backpressure() {
+                self.stats.waits += 1;
                 self.pending = Some((frame, tries));
                 return Sent::Later;
             }
@@ -247,9 +419,11 @@ impl VideoSender {
 
         // 2. An encoder for this size (before anything is shown on the
         //    viewer, so a computer without one never shows an empty picture).
-        let mut key_frame = false;
+        let mut key_frame = needs_surface;
         if self.encoder.as_ref().map(rdpv_media::VideoEncoder::size) != Some((width, height)) {
             self.encoder = None;
+            self.outstanding = 0;
+            self.recent.clear();
             match rdpv_media::VideoEncoder::open(width, height) {
                 Ok(e) => {
                     tracing::info!(
@@ -273,21 +447,30 @@ impl VideoSender {
         //    needs it). Nothing has been shown on the viewer for a new surface
         //    yet: if the encoder fails on its first picture, the viewer never
         //    clears its picture for video.
-        let needs_surface = self.surface.map(|(_, w, h)| (w, h)) != Some((width, height));
-        if needs_surface {
-            key_frame = true;
-        }
         let Some(encoder) = self.encoder.as_mut() else {
             return Sent::NotVideo(frame);
         };
-        let h264 = match encoder.encode(&frame.bgra, key_frame) {
-            Ok(h) => h,
+        let encode_started = Instant::now();
+        let encoded = match encoder.encode(&frame.bgra, key_frame) {
+            Ok(e) => e,
             Err(e) => {
                 self.give_up(&server, &events, &e.to_string());
                 return Sent::NotVideo(frame);
             }
         };
-        if h264.is_empty() {
+        let took = encode_started.elapsed();
+        self.stats.pictures += 1;
+        self.stats.encode += took;
+        self.stats.encode_max = self.stats.encode_max.max(took);
+        if self.recent.len() == RECENT_PICTURES {
+            self.recent.pop_front();
+        }
+        if let Some(area) = change {
+            self.recent.push_back(area);
+        }
+        self.outstanding = (self.outstanding + 1).saturating_sub(encoded.pictures);
+        if encoded.h264.is_empty() {
+            self.last = Some(frame.clone());
             // Still encoding: offer the picture again shortly so what the
             // encoder holds comes out.
             if tries < MAX_PENDING_TRIES {
@@ -317,18 +500,29 @@ impl VideoSender {
             self.set_surface(Some((id, width, height)));
         }
 
-        // 5. Send it.
+        // 5. Send it, repainting on the viewer only what changed in the last
+        //    few pictures (or everything, regularly).
         let Some((surface, _, _)) = self.surface else {
             return Sent::NotVideo(frame);
+        };
+        let area = if whole_due {
+            Area::whole(width, height)
+        } else {
+            self.recent
+                .iter()
+                .copied()
+                .reduce(Area::union)
+                .unwrap_or_else(|| Area::whole(width, height))
         };
         let ms = u32::try_from(self.started.elapsed().as_millis() % 0x8000_0000).unwrap_or(0);
         let messages = {
             let Ok(mut gfx) = server.lock() else {
                 return Sent::NotVideo(frame);
             };
-            let region = Avc420Region::new(0, 0, width, height, QP, QUALITY);
+            let region =
+                Avc420Region::new(area.left, area.top, area.right, area.bottom, QP, QUALITY);
             if gfx
-                .send_avc420_frame(surface, &h264, &[region], ms)
+                .send_avc420_frame(surface, &encoded.h264, &[region], ms)
                 .is_none()
             {
                 drop(gfx);
@@ -338,7 +532,14 @@ impl VideoSender {
             drain(&mut gfx)
         };
         if messages.is_some_and(|m| send_messages(&events, m)) {
-            self.last = Some(frame.bgra);
+            if whole_due {
+                self.last_whole = Instant::now();
+            }
+            self.stats.sent += 1;
+            self.stats.bytes += encoded.h264.len() as u64;
+            self.stats.area += area.pixels();
+            self.stats.note(width, height);
+            self.last = Some(frame);
             Sent::Video
         } else {
             self.give_up(&server, &events, "picture not sent");
@@ -368,7 +569,8 @@ impl VideoSender {
         self.failed = true;
         self.encoder = None;
         self.pending = None;
-        self.last = None;
+        self.outstanding = 0;
+        self.recent.clear();
         if let Some((id, _, _)) = self.surface {
             // The viewer cleared its picture for video: it needs the whole
             // screen again.
@@ -411,6 +613,7 @@ pub(crate) fn available() -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -437,6 +640,79 @@ mod tests {
         }));
     }
 
+    fn picture(w: u16, h: u16, v: u8) -> Vec<u8> {
+        vec![v; usize::from(w) * usize::from(h) * 4]
+    }
+
+    #[test]
+    fn an_unchanged_picture_has_no_change_area() {
+        let a = picture(100, 50, 7);
+        assert_eq!(changed_area(&a, &a, 100, 50), None);
+    }
+
+    #[test]
+    fn a_change_is_rounded_out_to_whole_blocks() {
+        let a = picture(100, 50, 7);
+        let mut b = a.clone();
+        // One pixel at (37, 21).
+        b[(21 * 100 + 37) * 4] = 9;
+        let area = changed_area(&a, &b, 100, 50).expect("changed");
+        assert_eq!(
+            area,
+            Area {
+                left: 32,
+                top: 16,
+                right: 48,
+                bottom: 32
+            }
+        );
+        // Near the right and bottom edges the area stops at the picture.
+        let mut c = a.clone();
+        c[(49 * 100 + 99) * 4] = 9;
+        let area = changed_area(&a, &c, 100, 50).expect("changed");
+        assert_eq!((area.right, area.bottom), (100, 50));
+        assert_eq!((area.left, area.top), (96, 48));
+        // Two far-apart changes give one area covering both.
+        b[(2 * 100 + 3) * 4] = 9;
+        let area = changed_area(&a, &b, 100, 50).expect("changed");
+        assert_eq!(
+            (area.left, area.top, area.right, area.bottom),
+            (0, 0, 48, 32)
+        );
+    }
+
+    #[test]
+    fn a_picture_of_another_size_changes_everywhere() {
+        let area = changed_area(&picture(10, 10, 1), &picture(20, 10, 1), 20, 10);
+        assert_eq!(area, Some(Area::whole(20, 10)));
+    }
+
+    #[test]
+    fn areas_join_into_one_covering_both() {
+        let a = Area {
+            left: 16,
+            top: 0,
+            right: 32,
+            bottom: 16,
+        };
+        let b = Area {
+            left: 0,
+            top: 32,
+            right: 16,
+            bottom: 48,
+        };
+        assert_eq!(
+            a.union(b),
+            Area {
+                left: 0,
+                top: 0,
+                right: 32,
+                bottom: 48
+            }
+        );
+        assert_eq!(a.union(b).pixels(), 32 * 48);
+    }
+
     #[test]
     fn without_a_viewer_pipeline_pictures_stay_as_before() {
         let mut v = VideoSender::new(VideoLink::default());
@@ -448,5 +724,6 @@ mod tests {
         assert!(matches!(v.send(frame, 0), Sent::NotVideo(_)));
         // Nothing was prepared on a viewer: no whole-screen restart needed.
         assert!(!v.take_fell_back());
+        assert!(v.idle().is_none(), "no video: nothing to do when idle");
     }
 }

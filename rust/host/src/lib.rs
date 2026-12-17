@@ -542,19 +542,26 @@ fn capture_loop<S: FrameSource + Send>(
             // The smoother capture found nothing new: nothing to send, except
             // a picture still owed to a video viewer.
             Ok(frames::Grab::Unchanged) => {
-                if let Some((frame, tries)) = video.take_pending() {
-                    if let video::Sent::NotVideo(frame) = video.send(frame, tries) {
-                        // Video stopped: the whole screen as usual pictures,
-                        // so nothing stays empty on the viewer.
-                        if video.take_fell_back() {
-                            whole_again_at = Some(std::time::Instant::now() + WHOLE_AGAIN_AFTER);
-                        }
-                        was_video = false;
-                        differ = frames::Differ::default();
-                        for update in differ.changes_in(frame, None) {
-                            if tx.blocking_send(DisplayUpdate::Bitmap(update)).is_err() {
-                                return;
-                            }
+                // A picture owed to a video viewer, or the encoder still
+                // holding the last movement (or the regular whole repaint).
+                let back = match video.take_pending() {
+                    Some((frame, tries)) => match video.send(frame, tries) {
+                        video::Sent::NotVideo(frame) => Some(frame),
+                        video::Sent::Video | video::Sent::Later => None,
+                    },
+                    None => video.idle(),
+                };
+                if let Some(frame) = back {
+                    // Video stopped: the whole screen as usual pictures,
+                    // so nothing stays empty on the viewer.
+                    if video.take_fell_back() {
+                        whole_again_at = Some(std::time::Instant::now() + WHOLE_AGAIN_AFTER);
+                    }
+                    was_video = false;
+                    differ = frames::Differ::default();
+                    for update in differ.changes_in(frame, None) {
+                        if tx.blocking_send(DisplayUpdate::Bitmap(update)).is_err() {
+                            return;
                         }
                     }
                 }

@@ -58,6 +58,14 @@ class HostServiceStatus {
   static const none = HostServiceStatus(installed: false, running: false);
 }
 
+/// An encoder or graphics chip name as people should read it. Some drivers
+/// register their name with the ® or ™ sign garbled ("IntelÂ®"); the
+/// app keeps the exact name for choosing, and shows it cleaned up.
+String displayVideoName(String name) => name
+    .replaceAll('Â®', '®')
+    .replaceAll('Â©', '©')
+    .replaceAll('â„¢', '™');
+
 /// What this PC can do for the "Video" picture level.
 class VideoSupport {
   const VideoSupport({required this.decoder, required this.encoders});

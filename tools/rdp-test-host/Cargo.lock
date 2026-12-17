@@ -1321,6 +1321,7 @@ dependencies = [
  "ironrdp-rdpsnd",
  "ironrdp-svc",
  "ironrdp-tokio",
+ "socket2",
  "tokio",
  "tokio-rustls",
  "tracing",

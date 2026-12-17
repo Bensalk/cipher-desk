@@ -41,6 +41,23 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// closes at once; only a connection meant to hold the queue stays silent.
 const FIRST_BYTES_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Cipher Desk: longest one write to the viewer may wait. Reading, sending
+/// pictures and sending events share one writer, so a viewer that stopped
+/// reading (gone, or stuck) would otherwise hold the host, and the next
+/// connection, for minutes. The session ends instead.
+const WRITE_STALL_LIMIT: Duration = Duration::from_secs(30);
+
+/// Cipher Desk: a viewer that vanished without closing the connection (Wi-Fi
+/// off, sleep, a dropped route) is noticed after about 30 s of silence: the
+/// system probes after 15 s, every 5 s, and gives up after 3 unanswered.
+fn set_keepalive(stream: &tokio::net::TcpStream) -> std::io::Result<()> {
+    let ka = socket2::TcpKeepalive::new()
+        .with_time(Duration::from_secs(15))
+        .with_interval(Duration::from_secs(5))
+        .with_retries(3);
+    socket2::SockRef::from(stream).set_tcp_keepalive(&ka)
+}
+
 /// Cipher Desk: the error a connection handler gets for a connection that
 /// sent nothing within [`FIRST_BYTES_TIMEOUT`].
 pub const SILENT_CONNECTION: &str = "sent nothing after connecting";
@@ -1024,6 +1041,9 @@ impl RdpServer {
                 Ok((stream, peer)) = listener.accept() => {
                     debug!(?peer, "Received connection");
                     drop(ev_receiver);
+                    if let Err(error) = set_keepalive(&stream) {
+                        debug!(%error, "Could not turn on keepalive");
+                    }
 
                     // Cipher Desk: the specific interface this connection came in
                     // on, not just the listener's own (possibly 0.0.0.0) address.
@@ -2028,7 +2048,16 @@ where
         Box::pin(async {
             let mut writer = self.writer.lock().await;
 
-            writer.write_all(buf).await?;
+            // Cipher Desk: never wait forever on a viewer that stopped reading.
+            match tokio::time::timeout(WRITE_STALL_LIMIT, writer.write_all(buf)).await {
+                Ok(result) => result?,
+                Err(_) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "the viewer stopped reading for 30 seconds",
+                    ));
+                }
+            }
             Ok(())
         })
     }

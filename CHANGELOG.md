@@ -2,6 +2,17 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.20 (18 Dec 2026) — test build
+
+### Fixed
+- **Copying a big file no longer freezes the session.** Files now travel in smaller pieces, so the picture (and video) keeps moving during a copy, even on a slow upload.
+- **A stuck or vanished viewer no longer blocks the sharing PC for minutes.** The sharing PC notices within about 30 seconds and is free for the next connection. The sharing PC needs **Update** on its Share screen page for this.
+- Graphics chip names with a garbled ® or ™ sign (for example "Intel® Quick Sync") are shown correctly.
+
+### Changed (Video test level)
+- **Smoother video.** Each video picture now repaints only the part of the screen that changed, so a moving mouse pointer or a small change no longer redraws the whole screen. The whole picture is still refreshed every 2 seconds. Up to 4 pictures can be on their way at once, and the last movement is no longer left one step behind.
+- Both sides write a short video timing summary to their log every 5 seconds (pictures per second, encode and unpack times). Only counts and times are written.
+
 ## v1.2.19 (17 Dec 2026) — test build
 
 ### New (test)

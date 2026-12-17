@@ -13,9 +13,12 @@ use ironrdp_cliprdr::pdu::{
     FileContentsRequest, FileDescriptor,
 };
 
-/// Most bytes sent or asked for in one piece. Files of any size travel as a
-/// series of pieces written straight to disk, so memory use stays small.
-pub const CHUNK: u32 = 4 * 1024 * 1024;
+/// Most bytes asked for in one piece. Files of any size travel as a series of
+/// pieces written straight to disk, so memory use stays small. Small enough
+/// that one piece crosses a slow upload in about a second: the other side
+/// sends it in one go and reads nothing meanwhile (picture updates and video
+/// confirmations wait), so big pieces froze the picture during a copy.
+pub const CHUNK: u32 = 512 * 1024;
 
 /// Most bytes answered for one request (a peer may ask for more than
 /// [`CHUNK`]; it then simply asks again for the rest).

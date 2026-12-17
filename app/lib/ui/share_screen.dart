@@ -204,7 +204,10 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
                 child: Text('Automatic (best graphics chip)'),
               ),
               for (final name in encoders)
-                DropdownMenuItem<String?>(value: name, child: Text(name, overflow: TextOverflow.ellipsis)),
+                DropdownMenuItem<String?>(
+                  value: name,
+                  child: Text(displayVideoName(name), overflow: TextOverflow.ellipsis),
+                ),
             ],
             onChanged: _serviceBusy
                 ? null

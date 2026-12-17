@@ -443,7 +443,14 @@ impl Encoder {
         self.current.hardware
     }
 
-    pub(crate) fn encode(&mut self, nv12: &[u8], key_frame: bool) -> Result<Vec<u8>, MediaError> {
+    /// H.264 for the pictures the encoder finished during this call (which
+    /// may be earlier ones: a graphics chip gives each out a little later),
+    /// and how many pictures that is.
+    pub(crate) fn encode(
+        &mut self,
+        nv12: &[u8],
+        key_frame: bool,
+    ) -> Result<(Vec<u8>, u32), MediaError> {
         match self
             .current
             .encode(nv12, key_frame, self.width, self.height)
@@ -607,7 +614,7 @@ impl OpenEncoder {
         key_frame: bool,
         width: u32,
         height: u32,
-    ) -> Result<Vec<u8>, MediaError> {
+    ) -> Result<(Vec<u8>, u32), MediaError> {
         let min_size = width * height * 3 / 2;
         if key_frame {
             if let Some(api) = &self.codec {
@@ -617,6 +624,7 @@ impl OpenEncoder {
         let time = self.next_time();
         let sample = sample_from(nv12, time).map_err(|e| failed("picture", &e))?;
         let mut out = Vec::new();
+        let mut pictures = 0u32;
 
         if self.events.is_none() {
             // Processor encoder: in, then read until it wants more.
@@ -632,7 +640,9 @@ impl OpenEncoder {
                         while self
                             .pull_into(&mut out, min_size)
                             .map_err(|e| failed("read", &e))?
-                        {}
+                        {
+                            pictures += 1;
+                        }
                     }
                     Err(e) => return Err(failed("write", &e)),
                 }
@@ -643,8 +653,10 @@ impl OpenEncoder {
             while self
                 .pull_into(&mut out, min_size)
                 .map_err(|e| failed("read", &e))?
-            {}
-            return Ok(out);
+            {
+                pictures += 1;
+            }
+            return Ok((out, pictures));
         }
 
         // Graphics chip encoder: it says when it wants a picture and when
@@ -656,7 +668,9 @@ impl OpenEncoder {
             match self.next_event().map_err(|e| failed("event", &e))? {
                 Some(t) if t == need => self.wanted += 1,
                 Some(t) if t == have => {
-                    self.pull_event(&mut out, min_size)?;
+                    if self.pull_event(&mut out, min_size)? {
+                        pictures += 1;
+                    }
                 }
                 Some(_) => {}
                 None if Instant::now() > deadline => {
@@ -675,7 +689,10 @@ impl OpenEncoder {
         loop {
             match self.next_event().map_err(|e| failed("event", &e))? {
                 Some(t) if t == have => {
-                    got |= self.pull_event(&mut out, min_size)?;
+                    if self.pull_event(&mut out, min_size)? {
+                        got = true;
+                        pictures += 1;
+                    }
                 }
                 Some(t) if t == need => self.wanted += 1,
                 Some(_) => {}
@@ -683,7 +700,7 @@ impl OpenEncoder {
                 None => std::thread::sleep(Duration::from_millis(1)),
             }
         }
-        Ok(out)
+        Ok((out, pictures))
     }
 }
 
@@ -710,6 +727,38 @@ fn encoder_format_changed(t: &IMFTransform, ours: &IMFMediaType) -> windows::cor
 pub(crate) struct Decoder {
     inner: Option<OpenDecoder>,
     failed: bool,
+    stats: DecodeStats,
+}
+
+/// Counts for the viewer's video timing summary (one line every 5 seconds).
+#[derive(Default)]
+struct DecodeStats {
+    since: Option<Instant>,
+    pictures: u32,
+    total: Duration,
+    max: Duration,
+}
+
+impl DecodeStats {
+    fn note(&mut self, took: Duration) {
+        let since = *self.since.get_or_insert_with(Instant::now);
+        self.pictures += 1;
+        self.total += took;
+        self.max = self.max.max(took);
+        if since.elapsed() >= Duration::from_secs(5) {
+            let secs = since.elapsed().as_secs_f64();
+            tracing::info!(
+                "video viewer: {:.1} pictures/s unpacked, unpack avg {} ms (max {} ms)",
+                f64::from(self.pictures) / secs,
+                self.total.as_millis() / u128::from(self.pictures.max(1)),
+                self.max.as_millis(),
+            );
+            *self = Self {
+                since: Some(Instant::now()),
+                ..Self::default()
+            };
+        }
+    }
 }
 
 // SAFETY: as for `Encoder`: created in the multithreaded apartment on the
@@ -1050,10 +1099,13 @@ impl H264Decoder for Decoder {
     }
 
     fn decode_yuv420(&mut self, data: &[u8]) -> DecoderResult<Yuv420Frame> {
+        let started = Instant::now();
         let Some(d) = self.ready() else {
             return Err(DecoderError::msg("no video decoder"));
         };
-        match d.decode(data) {
+        let result = d.decode(data);
+        self.stats.note(started.elapsed());
+        match result {
             Ok(Some(frame)) => Ok(frame),
             Ok(None) => {
                 tracing::debug!(bytes = data.len(), "video decode gave no picture");

@@ -74,6 +74,16 @@ pub fn encoders() -> Vec<EncoderInfo> {
     }
 }
 
+/// What one [`VideoEncoder::encode`] call gave back.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Encoded {
+    /// H.264 (Annex B) for the finished pictures; empty when none finished.
+    pub h264: Vec<u8>,
+    /// How many pictures that is. A graphics chip gives each picture out a
+    /// little later, so this can be 0 now and 2 on the next call.
+    pub pictures: u32,
+}
+
 /// Turns screen pictures of one size into H.264.
 pub struct VideoEncoder {
     width: u16,
@@ -158,11 +168,11 @@ impl VideoEncoder {
         }
     }
 
-    /// Encodes one BGRA picture of [`Self::size`]. Returns H.264 (Annex B),
-    /// which can be empty while the encoder is still working on it; what it
-    /// finishes later comes with a later call. `key_frame` asks for a picture
-    /// that does not depend on earlier ones.
-    pub fn encode(&mut self, bgra: &[u8], key_frame: bool) -> Result<Vec<u8>, MediaError> {
+    /// Encodes one BGRA picture of [`Self::size`]. Returns the H.264 of the
+    /// pictures finished so far, which can be none while the encoder is still
+    /// working; what it finishes later comes with a later call. `key_frame`
+    /// asks for a picture that does not depend on earlier ones.
+    pub fn encode(&mut self, bgra: &[u8], key_frame: bool) -> Result<Encoded, MediaError> {
         if self.fail_for_test {
             return Err(MediaError::Failed("read: failure for a test".into()));
         }
@@ -171,7 +181,8 @@ impl VideoEncoder {
         };
         #[cfg(windows)]
         {
-            self.inner.encode(&self.nv12, key_frame)
+            let (h264, pictures) = self.inner.encode(&self.nv12, key_frame)?;
+            Ok(Encoded { h264, pictures })
         }
         #[cfg(not(windows))]
         {

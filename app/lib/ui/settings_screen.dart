@@ -583,10 +583,10 @@ class _VideoSupportTileState extends State<_VideoSupportTile> {
         } else {
           final show = info.decoder == null
               ? 'Showing video: no graphics chip can do it here; Video gives Best quality.'
-              : 'Showing video: graphics chip (${info.decoder}).';
+              : 'Showing video: graphics chip (${displayVideoName(info.decoder!)}).';
           final send = info.encoders.isEmpty
               ? 'Sending video (Share screen): no graphics chip encoder; viewers get Best quality.'
-              : 'Sending video (Share screen): ${info.encoders.join(', ')}.';
+              : 'Sending video (Share screen): ${info.encoders.map(displayVideoName).join(', ')}.';
           text = '$show\n$send';
         }
         final on = info?.decoder != null;

@@ -64,6 +64,12 @@ Changes from 0.13.0:
   stays silent is closed and reported to the connection handler with
   `SILENT_CONNECTION` (exported), so the lockout counts it. Connections are
   served one at a time, so a silent one used to block everyone for 30 seconds.
+- `server.rs`, `Cargo.toml` (`socket2`): accepted connections get TCP
+  keepalive (probe after 15 s of silence, every 5 s, 3 tries), and one write
+  to the viewer may wait at most 30 seconds (`WRITE_STALL_LIMIT`, in
+  `SharedWriter`). Reading, pictures and events share one writer, so a viewer
+  that stopped reading used to hold the host, and the next connection, for
+  minutes.
 - `server.rs`: all parts of one display update are encoded first and then
   written in one go (upstream writes each part as soon as it is encoded), so
   the viewer gets a screen change as one piece instead of strip by strip.
