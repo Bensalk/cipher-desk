@@ -661,6 +661,36 @@ fn best_quality_arrives_pixel_for_pixel() {
     assert!(error == 0.0, "Best must be lossless, average error {error}");
 }
 
+/// Average difference per colour value that 4:2:0 colour sharing alone
+/// causes on `picture` (no H.264 involved).
+fn colour_sharing_error(picture: &DetailedPicture) -> f64 {
+    let (w, h) = (picture.width, picture.height);
+    let expected = picture.rgb();
+    let bgra: Vec<u8> = expected
+        .iter()
+        .flat_map(|[r, g, b]| [*b, *g, *r, 0xFF])
+        .collect();
+    let mut nv12 = Vec::new();
+    let (pw, ph) = rdpv_media::yuv::bgra_to_nv12(&bgra, w, h, &mut nv12).expect("nv12");
+    let rgba = rdpv_media::yuv::nv12_to_yuv420(&nv12, pw, ph, usize::from(pw))
+        .expect("planes")
+        .to_rgba();
+    let (w, pw) = (usize::from(w), usize::from(pw));
+    let total: u64 = expected
+        .iter()
+        .enumerate()
+        .map(|(i, want)| {
+            let got = &rgba.data()[((i / w) * pw + i % w) * 4..][..3];
+            (0..3)
+                .map(|c| u64::from(want[c].abs_diff(got[c])))
+                .sum::<u64>()
+        })
+        .sum();
+    #[allow(clippy::cast_precision_loss)]
+    let error = total as f64 / (expected.len() * 3) as f64;
+    error
+}
+
 /// "Video" level: on Windows the picture comes as H.264 (Windows' own
 /// encoder and decoder) and is close to the original; elsewhere it works
 /// exactly like Best.
@@ -677,8 +707,17 @@ fn video_level_shows_the_picture_on_every_system() {
             "the Video level did not use video pictures. Log:\n{}",
             video_log()
         );
-        // Measured on this deliberately hard picture; plain screens do far better.
-        assert!(error < 12.0, "video picture too far off: {error}");
+        // Video shares colour between 2 x 2 pixels (4:2:0), which alone
+        // costs a lot on this deliberately hard picture of coloured noise;
+        // H.264 itself may only add a little on top.
+        let floor = colour_sharing_error(&DetailedPicture {
+            width: 320,
+            height: 192,
+        });
+        assert!(
+            error < floor + 6.0,
+            "video picture too far off: {error} (colour sharing alone: {floor})"
+        );
     } else {
         assert!(!video, "no video pictures expected here");
         assert!(
