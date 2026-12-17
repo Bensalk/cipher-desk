@@ -2575,12 +2575,15 @@ dependencies = [
  "ironrdp-cliprdr",
  "ironrdp-connector",
  "ironrdp-core",
+ "ironrdp-dvc",
+ "ironrdp-egfx",
  "ironrdp-graphics",
  "ironrdp-input",
  "ironrdp-pdu",
  "ironrdp-session",
  "ironrdp-svc",
  "keyring-core",
+ "rdpv-media",
  "rustls",
  "serde",
  "serde_json",
@@ -2604,6 +2607,16 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "rdpv-core",
+]
+
+[[package]]
+name = "rdpv-media"
+version = "1.2.17"
+dependencies = [
+ "ironrdp-egfx",
+ "thiserror 2.0.21",
+ "tracing",
+ "windows",
 ]
 
 [[package]]

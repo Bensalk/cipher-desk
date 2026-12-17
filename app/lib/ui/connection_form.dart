@@ -340,7 +340,7 @@ class _ConnectionFormScreenState extends State<ConnectionFormScreen> {
                       helperMaxLines: 3,
                     ),
                     items: [
-                      for (final q in PictureQuality.values)
+                      for (final q in pictureQualityOrder)
                         DropdownMenuItem(value: q, child: Text(q.label)),
                     ],
                     onChanged: (v) => setState(() {

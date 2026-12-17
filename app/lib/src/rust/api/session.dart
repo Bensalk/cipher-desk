@@ -155,6 +155,9 @@ enum PictureQuality {
 
   /// Least data and quickest response on slow links.
   speed,
+
+  /// Video (test): for now the same as Best.
+  video,
 }
 
 /// Something the UI should show. Only the fields named for its `kind` are set.

@@ -45,6 +45,9 @@ pub enum Quality {
     Balanced,
     /// Least data and quickest response on slow links; softer picture.
     Speed,
+    /// Video (test): shown between Best and Balanced. For now it behaves exactly
+    /// like [`Quality::Best`]; the graphics-chip video path comes in later steps.
+    Video,
 }
 
 /// How a connection is made. Older files have no method: they are Private Remote Desktop.

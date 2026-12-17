@@ -1,0 +1,208 @@
+//! Colour conversion between the screen's BGRA pixels and the NV12 pictures
+//! H.264 encoders and decoders work with.
+//!
+//! The graphics pipeline specifies full-range BT.709 for AVC420 pictures
+//! ([MS-RDPEGFX] 3.3.8.3.1), and the viewer converts back with that same
+//! transform, so the host must convert with it too.
+
+use ironrdp_egfx::decode::Yuv420Frame;
+
+/// Encoders work on whole 16 x 16 blocks: pictures are padded to this.
+pub const BLOCK: u16 = 16;
+
+/// `v` rounded up to a whole number of blocks (at least one block).
+#[must_use]
+pub fn padded(v: u16) -> u16 {
+    v.max(1).div_ceil(BLOCK).saturating_mul(BLOCK)
+}
+
+/// Fixed-point (x256) BT.709 full-range coefficients.
+const Y_R: i32 = 54;
+const Y_G: i32 = 183;
+const Y_B: i32 = 19;
+const U_R: i32 = -29;
+const U_G: i32 = -99;
+const U_B: i32 = 128;
+const V_R: i32 = 128;
+const V_G: i32 = -116;
+const V_B: i32 = -12;
+
+fn clamp(v: i32) -> u8 {
+    u8::try_from(v.clamp(0, 255)).unwrap_or(u8::MAX)
+}
+
+/// Converts a `width` x `height` BGRA picture (4 bytes per pixel, rows
+/// packed) into NV12 at the padded size ([`padded`]), into `out`. The
+/// padding repeats the last column and row, so the edges stay clean.
+///
+/// Returns the padded width and height, or `None` when `bgra` is too short.
+pub fn bgra_to_nv12(bgra: &[u8], width: u16, height: u16, out: &mut Vec<u8>) -> Option<(u16, u16)> {
+    let (w, h) = (usize::from(width), usize::from(height));
+    if w == 0 || h == 0 || bgra.len() < w * h * 4 {
+        return None;
+    }
+    let (pw, ph) = (padded(width), padded(height));
+    let (pwu, phu) = (usize::from(pw), usize::from(ph));
+    out.clear();
+    out.resize(pwu * phu * 3 / 2, 0);
+    let (luma, chroma) = out.split_at_mut(pwu * phu);
+
+    // Source pixel for padded coordinates (edges repeated).
+    let px = |x: usize, y: usize| -> (i32, i32, i32) {
+        let i = (y.min(h - 1) * w + x.min(w - 1)) * 4;
+        match bgra.get(i..i + 3) {
+            Some([b, g, r]) => (i32::from(*r), i32::from(*g), i32::from(*b)),
+            _ => (0, 0, 0),
+        }
+    };
+
+    for (y, row) in luma.chunks_exact_mut(pwu).enumerate() {
+        for (x, out_px) in row.iter_mut().enumerate() {
+            let (r, g, b) = px(x, y);
+            *out_px = clamp((Y_R * r + Y_G * g + Y_B * b + 128) >> 8);
+        }
+    }
+    for (cy, row) in chroma.chunks_exact_mut(pwu).enumerate() {
+        for (cx, pair) in row.chunks_exact_mut(2).enumerate() {
+            // Average of the 2 x 2 block this chroma sample covers.
+            let (mut r, mut g, mut b) = (0, 0, 0);
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (pr, pg, pb) = px(cx * 2 + dx, cy * 2 + dy);
+                r += pr;
+                g += pg;
+                b += pb;
+            }
+            let u = (U_R * r + U_G * g + U_B * b + 512) >> 10;
+            let v = (V_R * r + V_G * g + V_B * b + 512) >> 10;
+            if let [pu, pv] = pair {
+                *pu = clamp(u + 128);
+                *pv = clamp(v + 128);
+            }
+        }
+    }
+    Some((pw, ph))
+}
+
+/// Splits an NV12 picture (`stride` bytes per row, luma rows then the
+/// interleaved chroma rows) into the separate planes the graphics pipeline
+/// converts to RGB.
+pub fn nv12_to_yuv420(data: &[u8], width: u16, height: u16, stride: usize) -> Option<Yuv420Frame> {
+    let (w, h) = (usize::from(width), usize::from(height));
+    if w == 0 || h == 0 || stride < w {
+        return None;
+    }
+    let cw = w.div_ceil(2);
+    let ch = h.div_ceil(2);
+    let luma_len = stride.checked_mul(h)?;
+    let chroma = data.get(luma_len..)?;
+    if chroma.len() < stride.checked_mul(ch.saturating_sub(1))? + cw * 2 {
+        return None;
+    }
+
+    let mut y = Vec::with_capacity(w * h);
+    for row in data.get(..luma_len)?.chunks(stride).take(h) {
+        y.extend_from_slice(row.get(..w)?);
+    }
+    let mut u = Vec::with_capacity(cw * ch);
+    let mut v = Vec::with_capacity(cw * ch);
+    for row in chroma.chunks(stride).take(ch) {
+        for pair in row.get(..cw * 2)?.chunks_exact(2) {
+            u.push(pair[0]);
+            v.push(pair[1]);
+        }
+    }
+    Yuv420Frame::new(width, height, y, w, u, v, cw).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    fn picture(w: u16, h: u16) -> Vec<u8> {
+        let mut bgra = Vec::new();
+        for y in 0..usize::from(h) {
+            for x in 0..usize::from(w) {
+                // Smooth gradients (H.264-friendly) in all three colours.
+                let b = u8::try_from((x * 255) / usize::from(w)).unwrap();
+                let g = u8::try_from((y * 255) / usize::from(h)).unwrap();
+                let r = u8::try_from(((x + y) * 255) / usize::from(w + h)).unwrap();
+                bgra.extend_from_slice(&[b, g, r, 0xFF]);
+            }
+        }
+        bgra
+    }
+
+    #[test]
+    fn sizes_are_padded_to_whole_blocks() {
+        assert_eq!(padded(1920), 1920);
+        assert_eq!(padded(1080), 1088);
+        assert_eq!(padded(1366), 1376);
+        assert_eq!(padded(1), 16);
+        assert_eq!(padded(0), 16);
+    }
+
+    #[test]
+    fn colours_survive_the_round_trip_through_nv12() {
+        let (w, h) = (70, 37); // odd sizes on purpose: padding and edge chroma
+        let bgra = picture(w, h);
+        let mut nv12 = Vec::new();
+        let (pw, ph) = bgra_to_nv12(&bgra, w, h, &mut nv12).unwrap();
+        assert_eq!((pw, ph), (80, 48));
+        assert_eq!(nv12.len(), 80 * 48 * 3 / 2);
+
+        let frame = nv12_to_yuv420(&nv12, pw, ph, usize::from(pw)).unwrap();
+        let rgba = frame.to_rgba();
+        assert_eq!((rgba.width(), rgba.height()), (80, 48));
+        let data = rgba.data();
+        let mut worst = 0u8;
+        for y in 0..usize::from(h) {
+            for x in 0..usize::from(w) {
+                let src = &bgra[(y * usize::from(w) + x) * 4..][..3];
+                let got = &data[(y * usize::from(pw) + x) * 4..][..3];
+                // src is BGR, got is RGB.
+                for (a, b) in [(src[2], got[0]), (src[1], got[1]), (src[0], got[2])] {
+                    worst = worst.max(a.abs_diff(b));
+                }
+            }
+        }
+        // Chroma is shared by 2 x 2 pixels, so a few steps of difference are expected.
+        assert!(worst <= 12, "colour changed too much: {worst}");
+    }
+
+    #[test]
+    fn grey_stays_grey() {
+        let bgra = [128u8, 128, 128, 255].repeat(16 * 16);
+        let mut nv12 = Vec::new();
+        bgra_to_nv12(&bgra, 16, 16, &mut nv12).unwrap();
+        assert!(nv12[..256].iter().all(|&v| v == 128));
+        assert!(nv12[256..].iter().all(|&v| v == 128));
+    }
+
+    #[test]
+    fn short_or_empty_input_is_refused() {
+        let mut out = Vec::new();
+        assert!(bgra_to_nv12(&[0; 12], 2, 2, &mut out).is_none());
+        assert!(bgra_to_nv12(&[], 0, 0, &mut out).is_none());
+        assert!(nv12_to_yuv420(&[0; 10], 16, 16, 16).is_none());
+        assert!(nv12_to_yuv420(&[0; 384], 16, 16, 8).is_none());
+    }
+
+    #[test]
+    fn strides_wider_than_the_picture_are_skipped() {
+        let (w, h, stride) = (16u16, 16u16, 32usize);
+        let mut data = vec![0u8; stride * 16 * 3 / 2];
+        for row in 0..16 {
+            data[row * stride..row * stride + 16].fill(200);
+        }
+        for row in 0..8 {
+            let start = 16 * stride + row * stride;
+            data[start..start + 16].copy_from_slice(&[90, 160].repeat(8));
+        }
+        let f = nv12_to_yuv420(&data, w, h, stride).unwrap();
+        assert!(f.luma_row(3).unwrap().iter().all(|&v| v == 200));
+        assert!(f.u_row(2).unwrap().iter().all(|&v| v == 90));
+        assert!(f.v_row(2).unwrap().iter().all(|&v| v == 160));
+    }
+}

@@ -1,0 +1,187 @@
+//! Cipher Desk's video picture level ("Video"): H.264 pictures made and shown
+//! by the computer's graphics chip where it has a video engine, through
+//! Windows Media Foundation. The processor is used when there is none.
+//!
+//! - The Share screen host turns screen pictures into H.264 with
+//!   [`VideoEncoder`].
+//! - The Windows viewer plugs [`decoder`] into the graphics pipeline.
+//!
+//! Only Windows' own encoders and decoders are used (no extra codec library).
+//! On other systems nothing is available and both sides keep using the
+//! picture levels they always had.
+
+pub mod yuv;
+
+#[cfg(windows)]
+mod mf;
+
+use ironrdp_egfx::decode::H264Decoder;
+
+/// Why video could not be used.
+#[derive(Debug, thiserror::Error)]
+pub enum MediaError {
+    /// This computer has no H.264 encoder or decoder we can use.
+    #[error("no video encoder or decoder on this computer")]
+    Unavailable,
+    /// The encoder or decoder failed.
+    #[error("video {0}")]
+    Failed(String),
+}
+
+/// An H.264 encoder found on this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EncoderInfo {
+    /// The name the driver gives it (for example the graphics chip's encoder).
+    pub name: String,
+    /// True for a graphics chip's video engine, false for the processor.
+    pub hardware: bool,
+}
+
+/// The H.264 encoders this computer has, graphics chips first.
+#[must_use]
+pub fn encoders() -> Vec<EncoderInfo> {
+    #[cfg(windows)]
+    {
+        mf::encoder_list()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// Turns screen pictures of one size into H.264.
+pub struct VideoEncoder {
+    width: u16,
+    height: u16,
+    nv12: Vec<u8>,
+    #[cfg(windows)]
+    inner: mf::Encoder,
+}
+
+impl core::fmt::Debug for VideoEncoder {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("VideoEncoder")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("name", &self.name())
+            .finish_non_exhaustive()
+    }
+}
+
+impl VideoEncoder {
+    /// Opens the best encoder for `width` x `height` pictures: a graphics
+    /// chip's video engine first, then the processor.
+    pub fn open(width: u16, height: u16) -> Result<Self, MediaError> {
+        if width < 2 || height < 2 {
+            return Err(MediaError::Failed("picture too small".into()));
+        }
+        #[cfg(windows)]
+        {
+            let inner = mf::Encoder::open(yuv::padded(width), yuv::padded(height))?;
+            Ok(Self {
+                width,
+                height,
+                nv12: Vec::new(),
+                inner,
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            Err(MediaError::Unavailable)
+        }
+    }
+
+    /// Size of the pictures this encoder takes.
+    #[must_use]
+    pub fn size(&self) -> (u16, u16) {
+        (self.width, self.height)
+    }
+
+    /// Name of the encoder in use (shown in the log).
+    #[must_use]
+    pub fn name(&self) -> &str {
+        #[cfg(windows)]
+        {
+            self.inner.name()
+        }
+        #[cfg(not(windows))]
+        {
+            ""
+        }
+    }
+
+    /// True when a graphics chip does the work.
+    #[must_use]
+    pub fn hardware(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.inner.hardware()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    /// Encodes one BGRA picture of [`Self::size`]. Returns H.264 (Annex B),
+    /// which can be empty while the encoder is still working on it; what it
+    /// finishes later comes with a later call. `key_frame` asks for a picture
+    /// that does not depend on earlier ones.
+    pub fn encode(&mut self, bgra: &[u8], key_frame: bool) -> Result<Vec<u8>, MediaError> {
+        let Some(_) = yuv::bgra_to_nv12(bgra, self.width, self.height, &mut self.nv12) else {
+            return Err(MediaError::Failed("picture has the wrong size".into()));
+        };
+        #[cfg(windows)]
+        {
+            self.inner.encode(&self.nv12, key_frame)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = key_frame;
+            Err(MediaError::Unavailable)
+        }
+    }
+}
+
+/// True when this computer can show video pictures.
+#[must_use]
+pub fn decoding_available() -> bool {
+    cfg!(windows)
+}
+
+/// A decoder for the graphics pipeline, or `None` where there is none.
+/// Media Foundation is started on the thread that first decodes.
+#[must_use]
+pub fn decoder() -> Option<Box<dyn H264Decoder>> {
+    #[cfg(windows)]
+    {
+        Some(Box::new(mf::Decoder::default()))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tiny_pictures_are_refused() {
+        assert!(VideoEncoder::open(1, 100).is_err());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn nothing_is_available_off_windows() {
+        assert!(encoders().is_empty());
+        assert!(decoder().is_none());
+        assert!(!decoding_available());
+        assert!(matches!(
+            VideoEncoder::open(64, 64),
+            Err(MediaError::Unavailable)
+        ));
+    }
+}

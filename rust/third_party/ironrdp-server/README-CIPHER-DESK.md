@@ -25,6 +25,9 @@ Changes from 0.13.0:
   `qoi` / `qoiz` codecs are kept, with the same libraries as the viewer side.
   The `rayon` feature works again as upstream (RemoteFX tiles encoded on all
   CPU cores); Cipher Desk's host turns it on.
+  The `egfx` feature works again as upstream (graphics pipeline with
+  ironrdp-egfx 0.5, no OpenH264); Cipher Desk's host turns it on for the
+  "Video" picture level and brings its own H.264 encoder (`rust/media`).
 - `encoder/rfx.rs`, `encoder/mod.rs`, `server.rs`: RemoteFX quantisation
   follows the viewer's quality setting (`RfxQuality`): sharpest values for a
   32-bit colour viewer, the usual (default) values for a viewer that asks for

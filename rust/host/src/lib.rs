@@ -23,6 +23,7 @@ pub mod identity;
 pub mod input;
 mod limiter;
 mod timing;
+mod video;
 pub use limiter::is_tailnet_or_local;
 pub mod totp;
 #[cfg(windows)]
@@ -289,6 +290,11 @@ where
         .map(|a| a.port())
         .unwrap_or(config.port);
 
+    // "Video" picture level: only offered when this computer has an H.264
+    // encoder (see video.rs); otherwise nothing changes for any viewer.
+    let video_link = video::VideoLink::default();
+    let video_factory = video::available().then(|| video::VideoFactory::new(video_link.clone()));
+
     // Approval channel: the UI answers ApprovalRequested through HostHandle.
     let (approve_tx, approve_rx) = tokio::sync::mpsc::unbounded_channel::<bool>();
     let peer = limiter::Peer::default();
@@ -300,6 +306,7 @@ where
         peer: peer.clone(),
         viewer_size: None,
         approved_connection: None,
+        video: video_link.clone(),
     };
     let username = config.username.trim().to_owned();
     let password = config.password;
@@ -347,6 +354,9 @@ where
             // Clipboard and file transfer are Windows-only (only Windows hosts).
             #[cfg(windows)]
             let builder = builder.with_cliprdr_factory(Some(Box::new(host_clip)));
+            let builder = builder.with_gfx_factory(
+                video_factory.map(|f| Box::new(f) as Box<dyn ironrdp_server::GfxServerFactory>),
+            );
             let mut server = builder.build();
             server
                 .set_cookie_check(second_factor.map(|g| g as Arc<dyn ironrdp_server::CookieCheck>));
@@ -409,6 +419,8 @@ struct ScreenDisplay<S: FrameSource> {
     /// size change restarts the picture within the same connection; it must
     /// not ask again or count as a new viewer.
     approved_connection: Option<u64>,
+    /// The graphics pipeline of the current connection ("Video" level).
+    video: video::VideoLink,
 }
 
 #[async_trait]
@@ -464,6 +476,7 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         }
         let (tx, rx) = tokio::sync::mpsc::channel::<DisplayUpdate>(16);
         let source = Arc::clone(&self.source);
+        let video = self.video.clone();
         // Start from the size the viewer has. If the screen is already
         // different, the first grab sends a resize.
         let size = match self.viewer_size.take() {
@@ -474,7 +487,7 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         // itself when the session ends (the receiver is dropped).
         std::thread::Builder::new()
             .name("cipher-desk-capture".into())
-            .spawn(move || capture_loop(&source, &tx, size))
+            .spawn(move || capture_loop(&source, &tx, size, video))
             .context("capture thread")?;
         Ok(Box::new(Updates { rx }))
     }
@@ -484,8 +497,13 @@ fn capture_loop<S: FrameSource + Send>(
     source: &Mutex<S>,
     tx: &tokio::sync::mpsc::Sender<DisplayUpdate>,
     mut size: DesktopSize,
+    video: video::VideoLink,
 ) {
     let mut differ = frames::Differ::default();
+    let mut video = video::VideoSender::new(video);
+    // True while pictures go out as video: when that stops, the usual
+    // pictures restart with a whole picture.
+    let mut was_video = false;
     let mut slow_log = timing::SlowLog::default();
     loop {
         // Fresh pictures only: wait until everything from the last grab has
@@ -509,8 +527,15 @@ fn capture_loop<S: FrameSource + Send>(
         };
         let grabbed = started.elapsed();
         match grab {
-            // The smoother capture found nothing new: nothing to send.
-            Ok(frames::Grab::Unchanged) => {}
+            // The smoother capture found nothing new: nothing to send, except
+            // a picture still owed to a video viewer.
+            Ok(frames::Grab::Unchanged) => {
+                if let Some((frame, tries)) = video.take_pending() {
+                    if let video::Sent::NotVideo(_) = video.send(frame, tries) {
+                        differ = frames::Differ::default();
+                    }
+                }
+            }
             Ok(frames::Grab::Changed { frame, areas }) => {
                 // The screen resolution changed: the viewer is told the new size
                 // first, then gets the whole new picture.
@@ -522,6 +547,20 @@ fn capture_loop<S: FrameSource + Send>(
                     if tx.blocking_send(DisplayUpdate::Resize(size)).is_err() {
                         return;
                     }
+                }
+                // "Video" level: the whole picture goes to the encoder.
+                let frame = match video.send(frame, 0) {
+                    video::Sent::Video | video::Sent::Later => {
+                        was_video = true;
+                        continue_after(started);
+                        continue;
+                    }
+                    video::Sent::NotVideo(frame) => frame,
+                };
+                if was_video {
+                    // Video stopped: start again from a whole picture.
+                    was_video = false;
+                    differ = frames::Differ::default();
                 }
                 let compare_start = std::time::Instant::now();
                 let updates = differ.changes_in(frame, areas.as_deref());
@@ -551,10 +590,14 @@ fn capture_loop<S: FrameSource + Send>(
             // keep the last picture and try again.
             Err(e) => tracing::debug!(error = %e, "capture failed"),
         }
-        // Grabbing takes time too; only wait for what is left of the interval.
-        if let Some(rest) = CAPTURE_INTERVAL.checked_sub(started.elapsed()) {
-            std::thread::sleep(rest);
-        }
+        continue_after(started);
+    }
+}
+
+/// Waits for what is left of the capture interval (grabbing takes time too).
+fn continue_after(started: std::time::Instant) {
+    if let Some(rest) = CAPTURE_INTERVAL.checked_sub(started.elapsed()) {
+        std::thread::sleep(rest);
     }
 }
 

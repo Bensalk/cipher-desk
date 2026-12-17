@@ -1979,6 +1979,7 @@ dependencies = [
  "ironrdp-displaycontrol 0.10.0",
  "ironrdp-dvc",
  "ironrdp-echo",
+ "ironrdp-egfx",
  "ironrdp-graphics",
  "ironrdp-pdu",
  "ironrdp-rdpsnd",
@@ -3021,12 +3022,15 @@ dependencies = [
  "ironrdp-cliprdr",
  "ironrdp-connector",
  "ironrdp-core",
+ "ironrdp-dvc",
+ "ironrdp-egfx",
  "ironrdp-graphics",
  "ironrdp-input",
  "ironrdp-pdu",
  "ironrdp-session",
  "ironrdp-svc",
  "keyring-core",
+ "rdpv-media",
  "rustls",
  "serde",
  "serde_json",
@@ -3054,17 +3058,31 @@ dependencies = [
  "bytes",
  "ironrdp-cliprdr",
  "ironrdp-core",
+ "ironrdp-dvc",
+ "ironrdp-egfx",
  "ironrdp-pdu",
  "ironrdp-server",
+ "ironrdp-svc",
  "qrcode",
  "rcgen",
  "rdpv-core",
+ "rdpv-media",
  "ring",
  "tempfile",
  "tokio",
  "tracing",
  "windows",
  "zeroize",
+]
+
+[[package]]
+name = "rdpv-media"
+version = "1.2.17"
+dependencies = [
+ "ironrdp-egfx",
+ "thiserror 2.0.21",
+ "tracing",
+ "windows",
 ]
 
 [[package]]

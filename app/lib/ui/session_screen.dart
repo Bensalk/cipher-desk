@@ -1666,7 +1666,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           Navigator.of(context).pop(true);
         },
         itemBuilder: (_) => [
-          for (final q in PictureQuality.values)
+          for (final q in pictureQualityOrder)
             CheckedPopupMenuItem(
               value: q,
               checked: q == widget.profile.quality,

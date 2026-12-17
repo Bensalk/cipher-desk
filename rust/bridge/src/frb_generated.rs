@@ -2855,6 +2855,7 @@ impl SseDecode for crate::api::session::PictureQuality {
             0 => crate::api::session::PictureQuality::Best,
             1 => crate::api::session::PictureQuality::Balanced,
             2 => crate::api::session::PictureQuality::Speed,
+            3 => crate::api::session::PictureQuality::Video,
             _ => unreachable!("Invalid variant for PictureQuality: {}", inner),
         };
     }
@@ -3436,6 +3437,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::session::PictureQuality {
             Self::Best => 0.into_dart(),
             Self::Balanced => 1.into_dart(),
             Self::Speed => 2.into_dart(),
+            Self::Video => 3.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -3986,6 +3988,7 @@ impl SseEncode for crate::api::session::PictureQuality {
                 crate::api::session::PictureQuality::Best => 0,
                 crate::api::session::PictureQuality::Balanced => 1,
                 crate::api::session::PictureQuality::Speed => 2,
+                crate::api::session::PictureQuality::Video => 3,
                 _ => {
                     unimplemented!("");
                 }

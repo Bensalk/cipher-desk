@@ -538,6 +538,11 @@ impl rdpv_host::FrameSource for DetailedPicture {
 /// the average difference per colour value (0 = exact) once the picture has
 /// arrived.
 fn picture_error(quality: Quality) -> f64 {
+    picture_error_and_path(quality).0
+}
+
+/// Like [`picture_error`], and also whether the picture came as video.
+fn picture_error_and_path(quality: Quality) -> (f64, bool) {
     let picture = DetailedPicture {
         width: 320,
         height: 192,
@@ -580,14 +585,91 @@ fn picture_error(quality: Quality) -> f64 {
         last = error;
         std::thread::sleep(Duration::from_millis(50));
     }
+    let video = s.showing_video();
     s.disconnect();
-    last
+    (last, video)
 }
 
 #[test]
 fn best_quality_arrives_pixel_for_pixel() {
     let error = picture_error(Quality::Best);
     assert!(error == 0.0, "Best must be lossless, average error {error}");
+}
+
+/// "Video" level: on Windows the picture comes as H.264 (Windows' own
+/// encoder and decoder) and is close to the original; elsewhere it works
+/// exactly like Best.
+#[test]
+fn video_level_shows_the_picture_on_every_system() {
+    let (error, video) = picture_error_and_path(Quality::Video);
+    if cfg!(windows) {
+        assert!(
+            !rdpv_media::encoders().is_empty(),
+            "this Windows has no H.264 encoder"
+        );
+        assert!(video, "the Video level did not use video pictures");
+        // Measured on this deliberately hard picture; plain screens do far better.
+        assert!(error < 12.0, "video picture too far off: {error}");
+    } else {
+        assert!(!video, "no video pictures expected here");
+        assert!(
+            error == 0.0,
+            "without video, Video must work like Best: {error}"
+        );
+    }
+}
+
+/// "Video" level and a resolution change: the viewer gets the new size and,
+/// on Windows, video pictures again.
+#[test]
+fn video_level_survives_a_resolution_change() {
+    let switched = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let r = start_with(Resizable {
+        small: SyntheticSource::new(640, 480),
+        big: SyntheticSource::new(800, 600),
+        switched: Arc::clone(&switched),
+    });
+    let mut s = connect(params_with(
+        r.port,
+        &r.password,
+        Some(r.fingerprint.clone()),
+        Quality::Video,
+    ))
+    .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
+    assert_eq!(s.size(), (640, 480));
+    let wait_for_video = |s: &mut rdpv_core::session::Session| {
+        // Only Windows has video pictures to wait for.
+        let wait = if cfg!(windows) { 20 } else { 0 };
+        let deadline = Instant::now() + Duration::from_secs(wait);
+        while Instant::now() < deadline && !s.showing_video() {
+            for e in s.poll().0 {
+                if let SessionEvent::Ended(err) = e {
+                    panic!("session ended: {err:?}");
+                }
+            }
+        }
+        s.showing_video()
+    };
+    let video_before = wait_for_video(&mut s);
+    switched.store(true, std::sync::atomic::Ordering::SeqCst);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while Instant::now() < deadline && s.size() != (800, 600) {
+        for e in s.poll().0 {
+            if let SessionEvent::Ended(err) = e {
+                panic!("session ended: {err:?}");
+            }
+        }
+    }
+    assert_eq!(
+        s.size(),
+        (800, 600),
+        "the viewer did not adopt the new size"
+    );
+    let video_after = wait_for_video(&mut s);
+    assert_eq!(video_before, cfg!(windows), "video before the change");
+    assert_eq!(video_after, cfg!(windows), "video after the change");
+    assert!(!s.is_ended(), "session ended after the resize");
+    s.disconnect();
 }
 
 #[test]

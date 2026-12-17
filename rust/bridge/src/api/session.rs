@@ -523,6 +523,8 @@ pub enum PictureQuality {
     Balanced,
     /// Least data and quickest response on slow links.
     Speed,
+    /// Video (test): for now the same as Best.
+    Video,
 }
 
 impl PictureQuality {
@@ -532,6 +534,7 @@ impl PictureQuality {
             Self::Best => Quality::Best,
             Self::Balanced => Quality::Balanced,
             Self::Speed => Quality::Speed,
+            Self::Video => Quality::Video,
         }
     }
 
@@ -541,6 +544,7 @@ impl PictureQuality {
             Quality::Best => Self::Best,
             Quality::Balanced => Self::Balanced,
             Quality::Speed => Self::Speed,
+            Quality::Video => Self::Video,
         }
     }
 }
