@@ -122,6 +122,15 @@ impl SessionUpdate {
         }
     }
 
+    /// The "Video" level's state for the status line: a `Status` update with
+    /// only `text` set (no `label`; it does not change the connection state).
+    fn video_note(text: String) -> Self {
+        Self {
+            text: Some(text),
+            ..Self::new(UpdateKind::Status)
+        }
+    }
+
     fn reconnecting(attempt: u8, max: u8) -> Self {
         Self {
             label: Some(format!(
@@ -630,6 +639,14 @@ impl Remote {
             Self::Vnc(_) => Ok(()),
         }
     }
+    /// What the "Video" level is doing, as a short line for the user.
+    fn video_note(&self) -> Option<String> {
+        let Self::Rdp(s) = self else {
+            return None;
+        };
+        Some(video_note_text(&s.video_status()?))
+    }
+
     fn cancel_incoming_files(&mut self) -> bool {
         match self {
             Self::Rdp(s) => s.cancel_incoming_files(),
@@ -967,6 +984,9 @@ fn drive(
     // has finished sending (so a big update appears whole, not in bands), but
     // never longer than MAX_FRAME_DELAY (so a busy screen keeps moving).
     let mut dirty_since: Option<std::time::Instant> = dirty.map(|_| std::time::Instant::now());
+    // "Video" level: the status line last sent, and when it was checked.
+    let mut video_note: Option<String> = None;
+    let mut video_checked = std::time::Instant::now();
     // A session error: network drops may be reconnected, the rest end it.
     let ended = |err: ConnectionError| {
         if err.auto_reconnect_allowed() {
@@ -1019,6 +1039,18 @@ fn drive(
         if idle_limit.is_some_and(|limit| last_input.elapsed() >= limit) {
             s.disconnect();
             return Drive::Ended(Some(ConnectionError::IdleTimeout));
+        }
+
+        if video_checked.elapsed() >= VIDEO_NOTE_INTERVAL {
+            video_checked = std::time::Instant::now();
+            let note = s.video_note();
+            if note.is_some() && note != video_note {
+                video_note.clone_from(&note);
+                if let Some(text) = note {
+                    tracing::info!(note = %text, "video status");
+                    send(SessionUpdate::video_note(text));
+                }
+            }
         }
 
         let (events, caught_up) = s.poll();
@@ -1119,6 +1151,28 @@ fn drive(
     }
 }
 
+/// The status line for the "Video" level.
+fn video_note_text(status: &rdpv_core::session::VideoStatus) -> String {
+    use rdpv_core::session::VideoStatus;
+    match status {
+        VideoStatus::Starting => "Video: starting…".to_owned(),
+        VideoStatus::On { graphics_chip } if graphics_chip.is_empty() => {
+            "Video: on, graphics chip".to_owned()
+        }
+        VideoStatus::On { graphics_chip } => format!("Video: on, graphics chip ({graphics_chip})"),
+        VideoStatus::NotOnThisDevice => {
+            "Video: off, this device's graphics chip can't show video; using Best".to_owned()
+        }
+        VideoStatus::HostDidNotStart => {
+            "Video: off, the other computer could not start it; using Best".to_owned()
+        }
+        VideoStatus::Stopped => "Video: stopped by the other computer; using Best".to_owned(),
+    }
+}
+
+/// How often the "Video" status line is checked.
+const VIDEO_NOTE_INTERVAL: Duration = Duration::from_secs(1);
+
 /// "1 file, 12 KB" / "3 files, 1.2 GB".
 fn describe_files(files: usize, bytes: u64) -> String {
     let count = if files == 1 {
@@ -1213,6 +1267,27 @@ fn union(a: Option<Region>, b: Region) -> Region {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_status_lines_say_where_video_comes_from() {
+        use rdpv_core::session::VideoStatus;
+        let on = video_note_text(&VideoStatus::On {
+            graphics_chip: "Example graphics".into(),
+        });
+        assert!(on.starts_with("Video: on"), "{on}");
+        assert!(on.contains("Example graphics"), "{on}");
+        for off in [
+            VideoStatus::NotOnThisDevice,
+            VideoStatus::HostDidNotStart,
+            VideoStatus::Stopped,
+        ] {
+            let text = video_note_text(&off);
+            assert!(text.starts_with("Video: "), "{text}");
+            assert!(!text.starts_with("Video: on"), "{text}");
+            assert!(text.ends_with("using Best"), "{text}");
+        }
+        assert!(video_note_text(&VideoStatus::Starting).starts_with("Video: starting"));
+    }
 
     #[test]
     fn union_covers_both_regions() {

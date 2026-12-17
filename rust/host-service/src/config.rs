@@ -56,6 +56,9 @@ pub struct Settings {
     /// wait for changes instead of comparing the whole screen on a timer. On
     /// unless turned off.
     pub smooth: bool,
+    /// The graphics chip encoder for the "Video" level, by name; `None`
+    /// chooses automatically.
+    pub video_encoder: Option<String>,
 }
 
 impl Default for Settings {
@@ -68,6 +71,7 @@ impl Default for Settings {
             twostep: false,
             graphics: true,
             smooth: true,
+            video_encoder: None,
         }
     }
 }
@@ -95,6 +99,9 @@ pub fn parse_settings(text: &str) -> Settings {
             "twostep" => s.twostep = value == "on",
             "graphics" => s.graphics = value != "off",
             "smooth" => s.smooth = value != "off",
+            "video" => {
+                s.video_encoder = (!value.is_empty() && value != "auto").then(|| value.to_owned());
+            }
             _ => {}
         }
     }
@@ -112,7 +119,7 @@ fn on_off(b: bool) -> &'static str {
 /// The text written to `config.txt`.
 pub fn settings_text(s: &Settings) -> String {
     format!(
-        "username={}\nport={}\nask={}\nnetworks={}\ntwostep={}\ngraphics={}\nsmooth={}\n",
+        "username={}\nport={}\nask={}\nnetworks={}\ntwostep={}\ngraphics={}\nsmooth={}\nvideo={}\n",
         s.username,
         s.port,
         on_off(s.ask),
@@ -120,6 +127,10 @@ pub fn settings_text(s: &Settings) -> String {
         on_off(s.twostep),
         on_off(s.graphics),
         on_off(s.smooth),
+        // One line: a name can't hold a line break.
+        s.video_encoder
+            .as_deref()
+            .map_or("auto".to_owned(), |n| n.replace(['\r', '\n'], " ")),
     )
 }
 
@@ -285,6 +296,10 @@ mod tests {
             "graphics screen grabbing is on unless turned off"
         );
         assert!(s.smooth, "smoother capture is on unless turned off");
+        assert_eq!(
+            s.video_encoder, None,
+            "video encoder is automatic unless chosen"
+        );
     }
 
     #[test]
@@ -297,7 +312,13 @@ mod tests {
             twostep: true,
             graphics: false,
             smooth: false,
+            video_encoder: Some("Example® H.264 Encoder MFT".into()),
         };
         assert_eq!(parse_settings(&settings_text(&s)), s);
+        let auto = Settings {
+            video_encoder: None,
+            ..s
+        };
+        assert_eq!(parse_settings(&settings_text(&auto)), auto);
     }
 }

@@ -12,25 +12,35 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use ironrdp_egfx::decode::{DecodedFrame, DecoderError, DecoderResult, H264Decoder, Yuv420Frame};
-use windows::core::{Interface, GUID, PWSTR};
+use windows::core::{IUnknown, Interface, GUID, PWSTR};
+use windows::Win32::Foundation::{E_NOINTERFACE, HMODULE};
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11Device, ID3D11Multithread, ID3D11VideoDevice,
+    D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_DECODER_PROFILE_H264_VLD_NOFGT, D3D11_SDK_VERSION,
+};
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
+};
 use windows::Win32::Media::MediaFoundation::{
     eAVEncCommonRateControlMode_LowDelayVBR, eAVEncH264VProfile_Main, CLSID_MSH264DecoderMFT,
     CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
     CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
     CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate,
-    IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform, METransformHaveOutput,
-    METransformNeedInput, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample,
-    MFMediaType_Video, MFStartup, MFTEnumEx, MFT_FRIENDLY_NAME_Attribute, MFVideoFormat_H264,
-    MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFSTARTUP_LITE, MFT_CATEGORY_VIDEO_ENCODER,
-    MFT_ENUM_FLAG, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
+    IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform,
+    METransformHaveOutput, METransformNeedInput, MFCreateDXGIDeviceManager, MFCreateMediaType,
+    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFStartup, MFTEnumEx,
+    MFT_FRIENDLY_NAME_Attribute, MFVideoFormat_H264, MFVideoFormat_NV12,
+    MFVideoInterlace_Progressive, MFSTARTUP_LITE, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG,
+    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
     MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
-    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_OUTPUT_DATA_BUFFER,
+    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
     MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
     MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NO_WAIT, MF_E_NOTACCEPTING, MF_E_NO_EVENTS_AVAILABLE,
     MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_E_TRANSFORM_TYPE_NOT_SET,
     MF_LOW_LATENCY, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
     MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO,
-    MF_MT_SUBTYPE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
+    MF_MT_SUBTYPE, MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
@@ -47,6 +57,9 @@ const FRAME_TIME: i64 = 10_000_000 / FRAME_RATE as i64;
 const INPUT_WAIT: Duration = Duration::from_secs(1);
 /// How long to wait for a picture's H.264 before returning (it comes later).
 const OUTPUT_WAIT: Duration = Duration::from_millis(150);
+/// A picture that does not depend on earlier ones at least this often (in
+/// pictures: about every 5 seconds), so the viewer's picture heals by itself.
+const KEY_FRAME_EVERY: u32 = 150;
 
 fn failed(what: &str, e: &windows::core::Error) -> MediaError {
     MediaError::Failed(format!("{what}: {:#010x}", e.code().0))
@@ -137,6 +150,10 @@ fn friendly_name(activate: &IMFActivate) -> String {
     name
 }
 
+/// Encoders that may be used for video: graphics chips only (the processor's
+/// encoder would make the screen slower, not smoother). Each one once (Windows
+/// can list the same one twice). Builds for tests may use the processor too,
+/// because test machines have no graphics chip.
 fn candidates() -> Vec<Candidate> {
     if !startup() {
         return Vec::new();
@@ -145,10 +162,21 @@ fn candidates() -> Vec<Candidate> {
         MFT_ENUM_FLAG(MFT_ENUM_FLAG_HARDWARE.0 | MFT_ENUM_FLAG_SORTANDFILTER.0),
         true,
     );
-    list.extend(find_encoders(
-        MFT_ENUM_FLAG(MFT_ENUM_FLAG_SYNCMFT.0 | MFT_ENUM_FLAG_SORTANDFILTER.0),
-        false,
-    ));
+    if cfg!(feature = "test-without-graphics-chip") {
+        list.extend(find_encoders(
+            MFT_ENUM_FLAG(MFT_ENUM_FLAG_SYNCMFT.0 | MFT_ENUM_FLAG_SORTANDFILTER.0),
+            false,
+        ));
+    }
+    let mut seen = Vec::<String>::new();
+    list.retain(|c| {
+        if seen.contains(&c.name) {
+            false
+        } else {
+            seen.push(c.name.clone());
+            true
+        }
+    });
     list
 }
 
@@ -264,11 +292,13 @@ impl Transform {
         Ok(())
     }
 
-    fn start_streaming(&self) {
+    fn start_streaming(&self, flush: bool) {
         // SAFETY: standard start messages; failures only mean the transform
         // does not need them.
         unsafe {
-            let _ = self.t.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            if flush {
+                let _ = self.t.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+            }
             let _ = self.t.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
             let _ = self.t.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
         }
@@ -345,6 +375,8 @@ unsafe impl Send for Encoder {}
 
 struct OpenEncoder {
     tf: Transform,
+    /// The H.264 type we asked for, put back if the encoder changes its format.
+    out_type: IMFMediaType,
     codec: Option<ICodecAPI>,
     /// Set for a graphics chip's (asynchronous) encoder.
     events: Option<IMFMediaEventGenerator>,
@@ -357,11 +389,29 @@ struct OpenEncoder {
 }
 
 impl Encoder {
-    pub(crate) fn open(width: u16, height: u16) -> Result<Self, MediaError> {
+    /// Opens `preferred` (an encoder's name) if it is there and works,
+    /// otherwise the first graphics chip encoder that does.
+    pub(crate) fn open(
+        width: u16,
+        height: u16,
+        preferred: Option<&str>,
+    ) -> Result<Self, MediaError> {
         let (width, height) = (u32::from(width), u32::from(height));
         let mut list = candidates();
         if list.is_empty() {
             return Err(MediaError::Unavailable);
+        }
+        if let Some(name) = preferred {
+            match list.iter().position(|c| c.name == name) {
+                Some(i) => {
+                    let chosen = list.remove(i);
+                    list.insert(0, chosen);
+                }
+                None => tracing::info!(
+                    encoder = name,
+                    "video: the chosen encoder is not on this computer; using another"
+                ),
+            }
         }
         list.reverse(); // `pop` takes the best first
         let mut last = MediaError::Unavailable;
@@ -445,7 +495,7 @@ impl OpenEncoder {
             );
             set_codec_value(api, &CODECAPI_AVEncCommonMeanBitRate, bitrate);
             set_codec_value(api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
-            set_codec_value(api, &CODECAPI_AVEncMPVGOPSize, 600);
+            set_codec_value(api, &CODECAPI_AVEncMPVGOPSize, KEY_FRAME_EVERY);
         }
         // Encoders take their output type first, then the input type.
         let out =
@@ -479,9 +529,10 @@ impl OpenEncoder {
         };
         tf.update_output_info()
             .map_err(|e| failed("output info", &e))?;
-        tf.start_streaming();
+        tf.start_streaming(false);
         Ok(Self {
             tf,
+            out_type: out,
             codec,
             events,
             wanted: 0,
@@ -499,16 +550,41 @@ impl OpenEncoder {
         self.last_time
     }
 
+    /// One read from the encoder. True when H.264 came out. After a format
+    /// change nothing came out yet: a processor encoder is simply read again,
+    /// a graphics chip encoder only after its next "output ready" event
+    /// (reading it before that is refused, with E_UNEXPECTED).
+    fn read_once(&mut self, out: &mut Vec<u8>, min_size: u32) -> windows::core::Result<Pulled> {
+        let ours = self.out_type.clone();
+        let mut restore = |t: &IMFTransform| encoder_format_changed(t, &ours);
+        let pulled = self.tf.pull(min_size, &mut restore)?;
+        if let Pulled::Data(bytes) = &pulled {
+            out.extend_from_slice(bytes);
+        }
+        Ok(pulled)
+    }
+
+    /// Reads a processor encoder until it wants more input.
     fn pull_into(&mut self, out: &mut Vec<u8>, min_size: u32) -> windows::core::Result<bool> {
         loop {
-            match self.tf.pull(min_size, &mut keep_first_type)? {
-                Pulled::Data(bytes) => {
-                    out.extend_from_slice(&bytes);
-                    return Ok(true);
-                }
+            match self.read_once(out, min_size)? {
+                Pulled::Data(_) => return Ok(true),
                 Pulled::Changed => {}
                 Pulled::NeedInput => return Ok(false),
             }
+        }
+    }
+
+    /// Exactly one read for one "output ready" event of a graphics chip encoder.
+    fn pull_event(&mut self, out: &mut Vec<u8>, min_size: u32) -> Result<bool, MediaError> {
+        match self.read_once(out, min_size) {
+            Ok(Pulled::Data(_)) => Ok(true),
+            Ok(Pulled::Changed) => {
+                tracing::info!(encoder = %self.name, "video encoder changed its format");
+                Ok(false)
+            }
+            Ok(Pulled::NeedInput) => Ok(false),
+            Err(e) => Err(failed("read", &e)),
         }
     }
 
@@ -580,8 +656,7 @@ impl OpenEncoder {
             match self.next_event().map_err(|e| failed("event", &e))? {
                 Some(t) if t == need => self.wanted += 1,
                 Some(t) if t == have => {
-                    self.pull_into(&mut out, min_size)
-                        .map_err(|e| failed("read", &e))?;
+                    self.pull_event(&mut out, min_size)?;
                 }
                 Some(_) => {}
                 None if Instant::now() > deadline => {
@@ -600,9 +675,7 @@ impl OpenEncoder {
         loop {
             match self.next_event().map_err(|e| failed("event", &e))? {
                 Some(t) if t == have => {
-                    got |= self
-                        .pull_into(&mut out, min_size)
-                        .map_err(|e| failed("read", &e))?;
+                    got |= self.pull_event(&mut out, min_size)?;
                 }
                 Some(t) if t == need => self.wanted += 1,
                 Some(_) => {}
@@ -614,12 +687,19 @@ impl OpenEncoder {
     }
 }
 
-/// For an encoder whose output format changed: take its first offer.
-fn keep_first_type(t: &IMFTransform) -> windows::core::Result<()> {
-    // SAFETY: reads the encoder's offered type and sets it back.
+/// For an encoder whose output format changed: take what it now offers
+/// (usually the same H.264 with its stream settings added); if it refuses
+/// that, set the type we asked for at the start again.
+fn encoder_format_changed(t: &IMFTransform, ours: &IMFMediaType) -> windows::core::Result<()> {
+    // SAFETY: reads the encoder's offered type and sets it, or ours, back.
     unsafe {
-        let offered = t.GetOutputAvailableType(0, 0)?;
-        t.SetOutputType(0, &offered, 0)
+        match t
+            .GetOutputAvailableType(0, 0)
+            .and_then(|offered| t.SetOutputType(0, &offered, 0))
+        {
+            Ok(()) => Ok(()),
+            Err(_) => t.SetOutputType(0, ours, 0),
+        }
     }
 }
 
@@ -638,6 +718,8 @@ unsafe impl Send for Decoder {}
 
 struct OpenDecoder {
     tf: Transform,
+    /// The graphics chip the decoder works on (kept alive as long as it).
+    _gpu: Option<Gpu>,
     width: u32,
     height: u32,
     stride: u32,
@@ -668,15 +750,32 @@ fn choose_nv12(t: &IMFTransform) -> windows::core::Result<(u32, u32, u32)> {
 }
 
 impl OpenDecoder {
-    fn open() -> windows::core::Result<Self> {
+    /// Windows' H.264 decoder, working on `gpu` (the graphics chip's video
+    /// engine) or, with `None`, on the processor (test builds only).
+    fn open(gpu: Option<Gpu>) -> windows::core::Result<Self> {
         // SAFETY: creates Windows' own H.264 decoder in this process.
         let t: IMFTransform =
             unsafe { CoCreateInstance(&CLSID_MSH264DecoderMFT, None, CLSCTX_INPROC_SERVER) }?;
         // SAFETY: attribute and codec setting writes on the new decoder.
-        unsafe {
-            if let Ok(attrs) = t.GetAttributes() {
-                let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
+        let attrs = unsafe { t.GetAttributes() }.ok();
+        if let Some(attrs) = &attrs {
+            // SAFETY: as above.
+            let _ = unsafe { attrs.SetUINT32(&MF_LOW_LATENCY, 1) };
+        }
+        if let Some(gpu) = &gpu {
+            // SAFETY: attribute read on the decoder.
+            let aware = attrs
+                .as_ref()
+                .is_some_and(|a| unsafe { a.GetUINT32(&MF_SA_D3D11_AWARE) }.unwrap_or(0) != 0);
+            if !aware {
+                return Err(windows::core::Error::from(E_NOINTERFACE));
             }
+            // SAFETY: hands the decoder our graphics chip's device manager
+            // (a COM pointer as the message parameter); the decoder keeps its
+            // own reference, and we keep ours in `_gpu` as well.
+            unsafe {
+                t.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, gpu.manager.as_raw() as usize)
+            }?;
         }
         if let Ok(api) = t.cast::<ICodecAPI>() {
             set_codec_value(&api, &CODECAPI_AVLowLatencyMode, 1);
@@ -693,9 +792,10 @@ impl OpenDecoder {
             output_size: 0,
         };
         tf.update_output_info()?;
-        tf.start_streaming();
+        tf.start_streaming(true);
         Ok(Self {
             tf,
+            _gpu: gpu,
             width,
             height,
             stride,
@@ -790,22 +890,157 @@ impl OpenDecoder {
 impl Decoder {
     fn ready(&mut self) -> Option<&mut OpenDecoder> {
         if self.inner.is_none() && !self.failed {
-            if startup() {
-                match OpenDecoder::open() {
-                    Ok(d) => {
-                        tracing::info!("video decoder ready");
-                        self.inner = Some(d);
-                    }
-                    Err(e) => {
-                        tracing::info!(error = %failed("decoder", &e), "video decoder could not start");
-                        self.failed = true;
-                    }
+            match open_decoder() {
+                Ok((d, on)) => {
+                    tracing::info!(graphics_chip = %on, "video decoder ready");
+                    self.inner = Some(d);
                 }
-            } else {
-                self.failed = true;
+                Err(e) => {
+                    tracing::info!(error = %e, "video decoder could not start");
+                    self.failed = true;
+                }
             }
         }
         self.inner.as_mut()
+    }
+}
+
+/// Opens the decoder on the graphics chip; returns it and what it runs on.
+/// Test builds fall back to the processor (test machines have no graphics chip).
+fn open_decoder() -> Result<(OpenDecoder, String), MediaError> {
+    if !startup() {
+        return Err(MediaError::Unavailable);
+    }
+    let gpu_error = match Gpu::open() {
+        Some(gpu) => {
+            let name = gpu.name.clone();
+            match OpenDecoder::open(Some(gpu)) {
+                Ok(d) => return Ok((d, name)),
+                Err(e) => failed("decoder on the graphics chip", &e),
+            }
+        }
+        None => MediaError::Failed("no graphics chip that decodes H.264".into()),
+    };
+    if cfg!(feature = "test-without-graphics-chip") {
+        return OpenDecoder::open(None)
+            .map(|d| (d, "processor (test build)".to_owned()))
+            .map_err(|e| failed("decoder", &e));
+    }
+    Err(gpu_error)
+}
+
+/// What this computer decodes video with (the graphics chip's name), or
+/// `None` when it can't. Checked once (it opens a decoder to be sure).
+pub(crate) fn decoder_name() -> Option<String> {
+    static NAME: OnceLock<Option<String>> = OnceLock::new();
+    NAME.get_or_init(|| match open_decoder() {
+        Ok((_, name)) => Some(name),
+        Err(e) => {
+            tracing::info!(error = %e, "video: this computer cannot decode video with its graphics chip");
+            None
+        }
+    })
+    .clone()
+}
+
+// ------------------------------------------------------------ graphics chip
+
+/// A Direct3D 11 device on a graphics chip that can decode H.264, shared
+/// with Media Foundation through its device manager.
+struct Gpu {
+    manager: IMFDXGIDeviceManager,
+    _device: ID3D11Device,
+    name: String,
+}
+
+impl Gpu {
+    /// The first real graphics chip (not Windows' software renderer) whose
+    /// video engine decodes H.264.
+    fn open() -> Option<Self> {
+        // SAFETY: plain DXGI factory creation.
+        let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
+        for index in 0..16 {
+            // SAFETY: asks for adapter `index`; an error ends the list.
+            let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else {
+                break;
+            };
+            // SAFETY: reads the adapter's description into a plain struct.
+            let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+                continue;
+            };
+            let name = String::from_utf16_lossy(&desc.Description)
+                .trim_end_matches('\0')
+                .trim()
+                .to_owned();
+            // Windows' software renderer (vendor 0x1414) is the processor.
+            if desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 || desc.VendorId == 0x1414 {
+                continue;
+            }
+            match Self::on(&adapter, &name) {
+                Ok(Some(gpu)) => return Some(gpu),
+                Ok(None) => {
+                    tracing::info!(adapter = %name, "video: this graphics chip does not decode H.264")
+                }
+                Err(e) => {
+                    tracing::info!(adapter = %name, error = %failed("graphics chip", &e), "video: graphics chip not usable")
+                }
+            }
+        }
+        None
+    }
+
+    fn on(adapter: &impl Interface, name: &str) -> windows::core::Result<Option<Self>> {
+        let adapter: IDXGIAdapter = adapter.cast()?;
+        let mut device: Option<ID3D11Device> = None;
+        // SAFETY: creates a device on this adapter; `device` receives it.
+        unsafe {
+            D3D11CreateDevice(
+                &adapter,
+                D3D_DRIVER_TYPE_UNKNOWN,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                None,
+            )
+        }?;
+        let Some(device) = device else {
+            return Ok(None);
+        };
+        // The video engine must offer H.264 decoding.
+        let video: ID3D11VideoDevice = device.cast()?;
+        // SAFETY: plain queries of the device's decoder list.
+        let count = unsafe { video.GetVideoDecoderProfileCount() };
+        let h264 = (0..count).any(|i| {
+            // SAFETY: `i` is below the count the device gave.
+            unsafe { video.GetVideoDecoderProfile(i) }
+                .is_ok_and(|g| g == D3D11_DECODER_PROFILE_H264_VLD_NOFGT)
+        });
+        if !h264 {
+            return Ok(None);
+        }
+        // Media Foundation uses the device from its own threads.
+        if let Ok(mt) = device.cast::<ID3D11Multithread>() {
+            // SAFETY: turns on the device's own locking.
+            let _ = unsafe { mt.SetMultithreadProtected(true) };
+        }
+        let mut token = 0u32;
+        let mut manager: Option<IMFDXGIDeviceManager> = None;
+        // SAFETY: creates a device manager; `token` and `manager` receive it.
+        unsafe { MFCreateDXGIDeviceManager(&mut token, &mut manager) }?;
+        let Some(manager) = manager else {
+            return Ok(None);
+        };
+        let unknown: IUnknown = device.cast()?;
+        // SAFETY: gives the manager our device with its token.
+        unsafe { manager.ResetDevice(&unknown, token) }?;
+        Ok(Some(Self {
+            manager,
+            _device: device,
+            name: name.to_owned(),
+        }))
     }
 }
 

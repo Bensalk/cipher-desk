@@ -209,6 +209,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   RdpConnectionState _state = RdpConnectionState.connecting;
   String _statusLabel = 'Connecting…';
+  // "Video" level only: what video is doing ("Video: on, graphics chip (…)").
+  String? _videoNote;
   ErrorInfo? _error;
   bool _ended = false;
   bool _wasConnected = false;
@@ -552,6 +554,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   void _onUpdate(SessionUpdate u) {
     switch (u.kind) {
+      case UpdateKind.status when u.label == null && u.text != null:
+        // "Video" level status line; the connection state is unchanged.
+        setState(() => _videoNote = u.text);
       case UpdateKind.status:
         setState(() {
           _statusLabel = u.label ?? '';
@@ -1397,6 +1402,29 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   // ---------------------------------------------------------------- UI
 
+  /// "Video" level: is video on, and on which graphics chip (full text on hover
+  /// or long press).
+  Widget _videoIndicator(String note) {
+    final on = note.startsWith('Video: on');
+    final starting = note.startsWith('Video: starting');
+    return Tooltip(
+      key: const Key('video-indicator'),
+      message: note,
+      triggerMode: TooltipTriggerMode.tap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(on ? Icons.videocam : Icons.videocam_off_outlined, size: 20),
+            const SizedBox(width: 4),
+            Text(on ? 'GPU video' : (starting ? 'Video…' : 'Video off')),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _remoteView() {
     final image = _image;
     if (image == null) {
@@ -1845,6 +1873,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                 child: Icon(Icons.content_paste_outlined, key: Key('clipboard-indicator')),
               ),
             ),
+          if (_videoNote != null && _state == RdpConnectionState.connected) _videoIndicator(_videoNote!),
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: StatusChip(state: _state),

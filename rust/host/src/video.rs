@@ -163,6 +163,9 @@ pub(crate) struct VideoSender {
     surface: Option<(u16, u16, u16)>,
     /// The encoder could not be used: stay on the usual pictures.
     failed: bool,
+    /// Video just stopped after the viewer had prepared for it (its picture
+    /// may be empty): the usual pictures must start with the whole screen.
+    fell_back: bool,
     /// The newest picture still owed to the viewer, and how often it was tried.
     pending: Option<(Frame, u32)>,
     /// The last picture sent, so an unchanged screen is not sent again.
@@ -186,10 +189,16 @@ impl VideoSender {
             encoder: None,
             surface: None,
             failed: false,
+            fell_back: false,
             pending: None,
             last: None,
             started: Instant::now(),
         }
+    }
+
+    /// True once after video stopped: the viewer needs the whole screen again.
+    pub(crate) fn take_fell_back(&mut self) -> bool {
+        std::mem::take(&mut self.fell_back)
     }
 
     /// The newest picture the viewer has not had yet, if any.
@@ -326,6 +335,7 @@ impl VideoSender {
             self.last = Some(frame.bgra);
             Sent::Video
         } else {
+            self.give_up(&server, &events, "picture not sent");
             Sent::NotVideo(frame)
         }
     }
@@ -350,6 +360,7 @@ impl VideoSender {
             "video: not available, using the usual pictures"
         );
         self.failed = true;
+        self.fell_back = true;
         self.encoder = None;
         self.pending = None;
         self.last = None;
@@ -427,5 +438,7 @@ mod tests {
             bgra: vec![0; 64 * 64 * 4],
         };
         assert!(matches!(v.send(frame, 0), Sent::NotVideo(_)));
+        // Nothing was prepared on a viewer: no whole-screen restart needed.
+        assert!(!v.take_fell_back());
     }
 }

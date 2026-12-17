@@ -22,6 +22,7 @@ tempfile = "3"
 [target.'cfg(windows)'.dependencies]
 rdpv-core = { path = "../core" }
 rdpv-host = { path = "../host" }
+rdpv-media = { path = "../media" }
 windows-service = "0.8"
 tracing-subscriber.workspace = true
 windows = { version = "0.62", features = [

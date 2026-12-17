@@ -23,5 +23,17 @@ if grep -n -e 'handle_input_backlog' -e 'result.input_events,' \
   echo "policy: early input must be dropped, not applied, in ironrdp-server (finding 1)." >&2
   fail=1
 fi
+# Video is graphics chip only in the app: the processor stand-in for test
+# machines may only be turned on by the Host's tests (dev-dependencies).
+if grep -rn --include='Cargo.toml' 'test-without-graphics-chip' rust 2>/dev/null \
+     | grep -v -e '^rust/media/Cargo.toml:' -e '^rust/host/Cargo.toml:' ; then
+  echo "policy: the test-only video feature may only be used by the Host's tests." >&2
+  fail=1
+fi
+if awk '/^\[dev-dependencies\]/{d=1;next} /^\[/{d=0} !d && /test-without-graphics-chip/' \
+     rust/host/Cargo.toml | grep -q .; then
+  echo "policy: the test-only video feature must stay in the Host's [dev-dependencies]." >&2
+  fail=1
+fi
 [ "$fail" -eq 0 ] && echo "policy: OK"
 exit "$fail"

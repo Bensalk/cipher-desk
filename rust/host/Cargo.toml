@@ -61,6 +61,9 @@ windows = { version = "0.62", features = [
 [dev-dependencies]
 tempfile = "3"
 tracing-subscriber.workspace = true
+# Tests only: test machines have no graphics chip, so the processor's H.264
+# encoder and decoder stand in for the video tests (never in the app).
+rdpv-media = { path = "../media", features = ["test-without-graphics-chip"] }
 
 # Same lints as the workspace, except that unsafe code is "deny" instead of
 # "forbid": the Windows screen capture and input module must call Win32 APIs.

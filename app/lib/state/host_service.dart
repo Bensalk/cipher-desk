@@ -16,6 +16,8 @@ class HostServiceStatus {
     this.tailscaleOnly = true,
     this.graphics = false,
     this.smooth = true,
+    this.videoEncoders = const [],
+    this.videoEncoder,
     this.needsUpdate = false,
   });
 
@@ -42,11 +44,29 @@ class HostServiceStatus {
   /// Windows says what changed instead of the whole screen being compared.
   final bool smooth;
 
+  /// The graphics chip video encoders this PC has ("Video" picture level),
+  /// best first. Empty: this PC can't send video (it uses Best instead).
+  final List<String> videoEncoders;
+
+  /// The encoder chosen for the "Video" level; null chooses automatically.
+  final String? videoEncoder;
+
   /// The installed service is older than this app (or in an unsafe place):
   /// offer to update it.
   final bool needsUpdate;
 
   static const none = HostServiceStatus(installed: false, running: false);
+}
+
+/// What this PC can do for the "Video" picture level.
+class VideoSupport {
+  const VideoSupport({required this.decoder, required this.encoders});
+
+  /// The graphics chip that shows video here, or null when there is none.
+  final String? decoder;
+
+  /// Graphics chip encoders for sending video (Share screen), best first.
+  final List<String> encoders;
 }
 
 /// Thrown when the user cancels the Windows admin prompt, or it can't run.
@@ -154,8 +174,40 @@ class HostService {
       tailscaleOnly: m['TAILSCALE_ONLY'] != '0',
       graphics: m['GRAPHICS'] == '1',
       smooth: m['SMOOTH'] == '1',
+      videoEncoders: _list(m['VIDEO_ENCODERS']),
+      videoEncoder: _choice(m['VIDEO_ENCODER']),
       needsUpdate: m['NEEDS_UPDATE'] == '1',
     );
+  }
+
+  /// `a|b|c` → [a, b, c]; empty or missing → [].
+  static List<String> _list(String? v) =>
+      (v ?? '').split('|').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+
+  /// `auto`, empty or missing → null (automatic).
+  static String? _choice(String? v) {
+    final t = (v ?? '').trim();
+    return t.isEmpty || t == 'auto' ? null : t;
+  }
+
+  /// This PC and the "Video" picture level (Settings page): the graphics chip
+  /// it shows video with (null: it can't, so Video works like Best here) and
+  /// the graphics chip encoders it can send video with. No admin prompt.
+  static Future<VideoSupport?> videoInfo() async {
+    final exe = exePath();
+    if (exe == null) return null;
+    try {
+      final r = await Process.run(exe, ['video-info']);
+      if (r.exitCode != 0) return null;
+      final m = _parse(r.stdout as String);
+      final decoder = (m['VIDEO_DECODER'] ?? '').trim();
+      return VideoSupport(
+        decoder: decoder.isEmpty ? null : decoder,
+        encoders: _list(m['VIDEO_ENCODERS']),
+      );
+    } on ProcessException {
+      return null;
+    }
   }
 
   /// Current state. Does not need the admin prompt.
@@ -254,6 +306,14 @@ class HostService {
   /// Smoother capture on or off (restarts sharing).
   static Future<void> setSmooth(bool on) async {
     await _elevated('set smooth=${on ? 'on' : 'off'}');
+    await _readResult();
+  }
+
+  /// The encoder for the "Video" level: `number` is its place in
+  /// [HostServiceStatus.videoEncoders] counted from 1; null is automatic
+  /// (restarts sharing).
+  static Future<void> setVideoEncoder(int? number) async {
+    await _elevated('set video=${number == null ? 'auto' : '$number'}');
     await _readResult();
   }
 

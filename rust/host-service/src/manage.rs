@@ -430,7 +430,7 @@ pub fn elevate_self(args: &str) -> anyhow::Result<()> {
 }
 
 /// Changes one setting (`ask=on|off`, `networks=tailscale|any`,
-/// `graphics=on|off` or `smooth=on|off`) and
+/// `graphics=on|off`, `smooth=on|off` or `video=auto|<number in the list>`) and
 /// restarts sharing so it applies (a connected viewer is dropped).
 pub fn set(change: Option<String>) -> anyhow::Result<()> {
     let change = change.context("missing setting")?;
@@ -448,7 +448,19 @@ pub fn set(change: Option<String>) -> anyhow::Result<()> {
         "graphics=off" => settings.graphics = false,
         "smooth=on" => settings.smooth = true,
         "smooth=off" => settings.smooth = false,
-        other => anyhow::bail!("unknown setting: {other}"),
+        "video=auto" => settings.video_encoder = None,
+        other => match other.strip_prefix("video=").map(str::parse::<usize>) {
+            // A number from the list the status shows (names have spaces,
+            // which the admin prompt would split): 1 is the first.
+            Some(Ok(n)) if n >= 1 => {
+                let list = rdpv_media::encoders();
+                let chosen = list
+                    .get(n - 1)
+                    .context("that video encoder is not on this computer")?;
+                settings.video_encoder = Some(chosen.name.clone());
+            }
+            _ => anyhow::bail!("unknown setting: {other}"),
+        },
     }
     crate::secure::lock_down(&crate::config::data_dir()?)?;
     crate::config::save_settings(&settings)?;
@@ -473,6 +485,38 @@ pub fn set(change: Option<String>) -> anyhow::Result<()> {
     );
     r.set("GRAPHICS", if settings.graphics { "1" } else { "0" });
     r.set("SMOOTH", if settings.smooth { "1" } else { "0" });
+    set_video_lines(&mut r, &settings, false);
+    r.finish("");
+    Ok(())
+}
+
+/// The "Video" level on this computer: the encoders it has (graphics chips
+/// only, `|` between names), the one chosen (`auto` or a name) and, with
+/// `decoder`, the graphics chip it shows video with (empty when it can't).
+fn set_video_lines(r: &mut Report, settings: &crate::config::Settings, decoder: bool) {
+    let names: Vec<String> = rdpv_media::encoders()
+        .into_iter()
+        .map(|e| e.name.replace(['|', '\r', '\n'], " "))
+        .collect();
+    r.set("VIDEO_ENCODERS", &names.join("|"));
+    r.set(
+        "VIDEO_ENCODER",
+        settings.video_encoder.as_deref().unwrap_or("auto"),
+    );
+    if decoder {
+        r.set(
+            "VIDEO_DECODER",
+            &rdpv_media::decoder_name().unwrap_or_default(),
+        );
+    }
+}
+
+/// What this computer can do for the "Video" level (Settings page). No admin
+/// prompt, and it works whether or not the service is installed.
+pub fn video_info() -> anyhow::Result<()> {
+    let settings = crate::config::load_settings();
+    let mut r = Report::default();
+    set_video_lines(&mut r, &settings, true);
     r.finish("");
     Ok(())
 }
@@ -508,6 +552,7 @@ pub fn status() -> anyhow::Result<()> {
             );
             r.set("GRAPHICS", if settings.graphics { "1" } else { "0" });
             r.set("SMOOTH", if settings.smooth { "1" } else { "0" });
+            set_video_lines(&mut r, &settings, false);
             // The installed service is older than this app (or still runs
             // from the app's own folder): the app offers to update it.
             let installed = std::fs::read_to_string(dir.join("version.txt")).unwrap_or_default();

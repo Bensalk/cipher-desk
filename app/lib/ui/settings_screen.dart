@@ -9,6 +9,7 @@ import '../platform/secure_window.dart';
 import '../src/rust/api/errors.dart';
 import '../src/rust/api/info.dart';
 import '../src/rust/api/store.dart';
+import '../state/host_service.dart';
 import '../state/persistence.dart';
 import '../state/profiles.dart';
 import '../state/settings.dart';
@@ -237,6 +238,7 @@ class SettingsScreen extends StatelessWidget {
               },
             ),
           ),
+          _VideoSupportTile(windows: _isWindows),
           ListTile(
             key: const Key('button-remove-passwords'),
             leading: const Icon(Icons.key_off_outlined),
@@ -535,6 +537,66 @@ class _ImportTextDialogState extends State<_ImportTextDialog> {
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(context, _controller.text), child: const Text('Import')),
       ],
+    );
+  }
+}
+
+/// What this device can do for the "Video" picture level: the graphics chip
+/// that shows video here and the ones that can send it (Share screen).
+class _VideoSupportTile extends StatefulWidget {
+  const _VideoSupportTile({required this.windows});
+
+  final bool windows;
+
+  @override
+  State<_VideoSupportTile> createState() => _VideoSupportTileState();
+}
+
+class _VideoSupportTileState extends State<_VideoSupportTile> {
+  Future<VideoSupport?>? _info;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.windows) _info = HostService.videoInfo();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.windows) {
+      return const ListTile(
+        key: Key('setting-video-support'),
+        leading: Icon(Icons.videocam_off_outlined),
+        title: Text('Video level on this device'),
+        subtitle: Text('Not available here yet: choosing Video gives Best quality.'),
+      );
+    }
+    return FutureBuilder<VideoSupport?>(
+      future: _info,
+      builder: (context, snap) {
+        final info = snap.data;
+        final String text;
+        if (snap.connectionState != ConnectionState.done) {
+          text = 'Checking the graphics chip…';
+        } else if (info == null) {
+          text = 'Could not check (the Share screen program is missing).';
+        } else {
+          final show = info.decoder == null
+              ? 'Showing video: no graphics chip can do it here; Video gives Best quality.'
+              : 'Showing video: graphics chip (${info.decoder}).';
+          final send = info.encoders.isEmpty
+              ? 'Sending video (Share screen): no graphics chip encoder; viewers get Best quality.'
+              : 'Sending video (Share screen): ${info.encoders.join(', ')}.';
+          text = '$show\n$send';
+        }
+        final on = info?.decoder != null;
+        return ListTile(
+          key: const Key('setting-video-support'),
+          leading: Icon(on ? Icons.videocam_outlined : Icons.videocam_off_outlined),
+          title: const Text('Video level on this device'),
+          subtitle: Text(text),
+        );
+      },
     );
   }
 }

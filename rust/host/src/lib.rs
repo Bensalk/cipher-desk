@@ -531,8 +531,17 @@ fn capture_loop<S: FrameSource + Send>(
             // a picture still owed to a video viewer.
             Ok(frames::Grab::Unchanged) => {
                 if let Some((frame, tries)) = video.take_pending() {
-                    if let video::Sent::NotVideo(_) = video.send(frame, tries) {
+                    if let video::Sent::NotVideo(frame) = video.send(frame, tries) {
+                        // Video stopped: the whole screen as usual pictures,
+                        // so nothing stays empty on the viewer.
+                        video.take_fell_back();
+                        was_video = false;
                         differ = frames::Differ::default();
+                        for update in differ.changes_in(frame, None) {
+                            if tx.blocking_send(DisplayUpdate::Bitmap(update)).is_err() {
+                                return;
+                            }
+                        }
                     }
                 }
             }
@@ -557,13 +566,15 @@ fn capture_loop<S: FrameSource + Send>(
                     }
                     video::Sent::NotVideo(frame) => frame,
                 };
-                if was_video {
-                    // Video stopped: start again from a whole picture.
+                // Video stopped (or never got going after the viewer prepared
+                // for it): start again from the whole screen.
+                let whole = video.take_fell_back() || was_video;
+                if whole {
                     was_video = false;
                     differ = frames::Differ::default();
                 }
                 let compare_start = std::time::Instant::now();
-                let updates = differ.changes_in(frame, areas.as_deref());
+                let updates = differ.changes_in(frame, if whole { None } else { areas.as_deref() });
                 let compared = compare_start.elapsed();
                 let pixels: u64 = updates
                     .iter()

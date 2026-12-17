@@ -190,6 +190,8 @@ pub struct Session {
     /// Timing notes for slow picture decoding: when the current one-second
     /// window started and how many notes were written in it.
     slow_notes: (Option<std::time::Instant>, u32),
+    /// "Video" level only: what video is doing (see [`Session::video_status`]).
+    video: Option<VideoWatch>,
 }
 
 impl core::fmt::Debug for Session {
@@ -234,10 +236,19 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
     if let Some(f) = &second_factor {
         connector = connector.with_redirection_password_cookie(f.encode());
     }
-    // "Video" level: the graphics pipeline with Windows' H.264 decoder.
-    if video_wanted(quality) {
+    // "Video" level: the graphics pipeline with Windows' H.264 decoder on
+    // this device's graphics chip.
+    let video = matches!(quality, Quality::Video).then(|| VideoWatch {
+        seen: std::sync::Arc::default(),
+        asked: video_wanted(quality),
+        started: std::time::Instant::now(),
+    });
+    if let Some(watch) = video.as_ref().filter(|w| w.asked) {
         connector = connector.with_static_channel(DrdynvcClient::new().with_dynamic_channel(
-            GraphicsPipelineClient::new(Box::new(VideoHandler), rdpv_media::decoder()),
+            GraphicsPipelineClient::new(
+                Box::new(VideoHandler(std::sync::Arc::clone(&watch.seen))),
+                rdpv_media::decoder(),
+            ),
         ));
         tracing::info!("video: asking the host for video pictures");
     }
@@ -321,6 +332,7 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         ended: false,
         clip,
         slow_notes: (None, 0),
+        video,
     })
 }
 
@@ -330,13 +342,60 @@ fn video_wanted(quality: Quality) -> bool {
     matches!(quality, Quality::Video) && rdpv_media::decoding_available()
 }
 
+/// How long the host has to start video before the viewer says it didn't.
+const VIDEO_START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What the "Video" level is doing in a session (shown on the viewer).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VideoStatus {
+    /// Waiting for the host to start video.
+    Starting,
+    /// Pictures arrive as video, decoded by this graphics chip.
+    On { graphics_chip: String },
+    /// This device has no graphics chip that can decode video: the usual
+    /// pictures (like Best) are shown.
+    NotOnThisDevice,
+    /// The host did not start video (it has no graphics chip encoder, or it
+    /// failed): the usual pictures are shown.
+    HostDidNotStart,
+    /// Video ran, then the host stopped it: the usual pictures are shown.
+    Stopped,
+}
+
+/// What the graphics pipeline told us (shared with its handler).
+#[derive(Default)]
+struct VideoSeen {
+    /// Video surfaces the host has on this viewer now.
+    surfaces: u32,
+}
+
+struct VideoWatch {
+    seen: std::sync::Arc<std::sync::Mutex<VideoSeen>>,
+    /// The host was asked for video (this device can decode it).
+    asked: bool,
+    started: std::time::Instant,
+}
+
 /// The graphics pipeline tells us about surfaces and frames; the pictures
 /// themselves are painted into the screen picture by the session.
-struct VideoHandler;
+struct VideoHandler(std::sync::Arc<std::sync::Mutex<VideoSeen>>);
 
 impl GraphicsPipelineHandler for VideoHandler {
     fn on_capabilities_confirmed(&mut self, caps: &ironrdp_egfx::pdu::CapabilitySet) {
         tracing::info!(version = ?caps.version(), "video: host confirmed video pictures");
+    }
+
+    fn on_surface_created(&mut self, _surface: &ironrdp_egfx::client::Surface) {
+        if let Ok(mut s) = self.0.lock() {
+            s.surfaces += 1;
+        }
+    }
+
+    fn on_surface_deleted(&mut self, _surface_id: u16) {
+        if let Ok(mut s) = self.0.lock() {
+            s.surfaces = s.surfaces.saturating_sub(1);
+        }
+        tracing::info!("video: the host removed its video surface");
     }
 }
 
@@ -349,6 +408,24 @@ impl Session {
     /// The whole remote screen as RGBA pixels, row by row.
     pub fn frame(&self) -> &[u8] {
         self.image.data()
+    }
+
+    /// What the "Video" level is doing; `None` for the other levels.
+    pub fn video_status(&self) -> Option<VideoStatus> {
+        let watch = self.video.as_ref()?;
+        if !watch.asked {
+            return Some(VideoStatus::NotOnThisDevice);
+        }
+        let surfaces = watch.seen.lock().map(|s| s.surfaces).unwrap_or(0);
+        let decoded = self.showing_video();
+        Some(match (surfaces > 0, decoded) {
+            (true, true) => VideoStatus::On {
+                graphics_chip: rdpv_media::decoder_name().unwrap_or_default(),
+            },
+            (false, true) => VideoStatus::Stopped,
+            _ if watch.started.elapsed() >= VIDEO_START_WAIT => VideoStatus::HostDidNotStart,
+            _ => VideoStatus::Starting,
+        })
     }
 
     /// True once pictures arrive as video ("Video" level). The session

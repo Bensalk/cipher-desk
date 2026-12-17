@@ -168,6 +168,58 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
     _snack(widget.share.isOn ? 'Saved. Stop and start sharing to use the new settings.' : 'Saved');
   }
 
+  /// "Video" picture level: which graphics chip makes the video here.
+  Widget _videoEncoderTile() {
+    final encoders = _service.videoEncoders;
+    final chosen = _service.videoEncoder;
+    if (encoders.isEmpty) {
+      return const ListTile(
+        key: Key('service-video-encoder'),
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.videocam_off_outlined),
+        title: Text('Video encoder'),
+        subtitle: Text('This PC has no graphics chip that makes video. Viewers who '
+            'choose the Video level get Best quality instead.'),
+      );
+    }
+    // A chosen encoder that is no longer on this PC shows as automatic.
+    final value = chosen != null && encoders.contains(chosen) ? chosen : null;
+    return ListTile(
+      key: const Key('service-video-encoder'),
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.videocam_outlined),
+      title: const Text('Video encoder'),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('For viewers who choose the Video level. Graphics chip only: '
+              'if it can\'t be used, they get Best quality.'),
+          DropdownButton<String?>(
+            key: const Key('service-video-encoder-choice'),
+            isExpanded: true,
+            value: value,
+            items: [
+              const DropdownMenuItem<String?>(
+                value: null,
+                child: Text('Automatic (best graphics chip)'),
+              ),
+              for (final name in encoders)
+                DropdownMenuItem<String?>(value: name, child: Text(name, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: _serviceBusy
+                ? null
+                : (name) {
+                    if (name == value) return;
+                    final number = name == null ? null : encoders.indexOf(name) + 1;
+                    _runService(() => HostService.setVideoEncoder(number),
+                        'Not changed (the admin prompt was declined).');
+                  },
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _runService(Future<void> Function() action, String cancelled) async {
     setState(() => _serviceBusy = true);
     try {
@@ -477,6 +529,7 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
                   'Not changed (the admin prompt was declined).')
               : null,
         ),
+        _videoEncoderTile(),
         if (_serviceFingerprint != null)
           ListTile(
             contentPadding: EdgeInsets.zero,

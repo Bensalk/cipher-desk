@@ -1,6 +1,7 @@
 //! Cipher Desk's video picture level ("Video"): H.264 pictures made and shown
-//! by the computer's graphics chip where it has a video engine, through
-//! Windows Media Foundation. The processor is used when there is none.
+//! by the computer's graphics chip (its video engine), through Windows Media
+//! Foundation. Graphics chips only: where a computer has none that can do it,
+//! video is not offered and the usual pictures are used.
 //!
 //! - The Share screen host turns screen pictures into H.264 with
 //!   [`VideoEncoder`].
@@ -37,7 +38,30 @@ pub struct EncoderInfo {
     pub hardware: bool,
 }
 
-/// The H.264 encoders this computer has, graphics chips first.
+/// In test builds only, choosing this encoder name makes the encoder fail on
+/// its first picture, after the viewer has prepared for video (like a graphics
+/// chip encoder that refuses to work). Ignored in the app.
+pub const TEST_FAILING_ENCODER: &str = "test: fails on the first picture";
+
+/// The encoder chosen on the Share screen page (`None`: automatic).
+static PREFERRED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Chooses the encoder [`VideoEncoder::open`] tries first, by its name from
+/// [`encoders`]; `None` picks automatically. If the chosen one is missing or
+/// fails, another graphics chip encoder is used.
+pub fn set_preferred_encoder(name: Option<String>) {
+    if let Ok(mut p) = PREFERRED.lock() {
+        *p = name.filter(|n| !n.trim().is_empty());
+    }
+}
+
+/// The encoder chosen with [`set_preferred_encoder`], if any.
+#[must_use]
+pub fn preferred_encoder() -> Option<String> {
+    PREFERRED.lock().ok().and_then(|p| p.clone())
+}
+
+/// The graphics chip H.264 encoders this computer has, best first.
 #[must_use]
 pub fn encoders() -> Vec<EncoderInfo> {
     #[cfg(windows)]
@@ -55,6 +79,8 @@ pub struct VideoEncoder {
     width: u16,
     height: u16,
     nv12: Vec<u8>,
+    /// See [`TEST_FAILING_ENCODER`].
+    fail_for_test: bool,
     #[cfg(windows)]
     inner: mf::Encoder,
 }
@@ -70,19 +96,27 @@ impl core::fmt::Debug for VideoEncoder {
 }
 
 impl VideoEncoder {
-    /// Opens the best encoder for `width` x `height` pictures: a graphics
-    /// chip's video engine first, then the processor.
+    /// Opens an encoder for `width` x `height` pictures on a graphics chip:
+    /// the chosen one ([`set_preferred_encoder`]) first.
     pub fn open(width: u16, height: u16) -> Result<Self, MediaError> {
         if width < 2 || height < 2 {
             return Err(MediaError::Failed("picture too small".into()));
         }
         #[cfg(windows)]
         {
-            let inner = mf::Encoder::open(yuv::padded(width), yuv::padded(height))?;
+            let preferred = preferred_encoder();
+            let fail_for_test = cfg!(feature = "test-without-graphics-chip")
+                && preferred.as_deref() == Some(TEST_FAILING_ENCODER);
+            let inner = mf::Encoder::open(
+                yuv::padded(width),
+                yuv::padded(height),
+                preferred.as_deref(),
+            )?;
             Ok(Self {
                 width,
                 height,
                 nv12: Vec::new(),
+                fail_for_test,
                 inner,
             })
         }
@@ -129,6 +163,9 @@ impl VideoEncoder {
     /// finishes later comes with a later call. `key_frame` asks for a picture
     /// that does not depend on earlier ones.
     pub fn encode(&mut self, bgra: &[u8], key_frame: bool) -> Result<Vec<u8>, MediaError> {
+        if self.fail_for_test {
+            return Err(MediaError::Failed("read: failure for a test".into()));
+        }
         let Some(_) = yuv::bgra_to_nv12(bgra, self.width, self.height, &mut self.nv12) else {
             return Err(MediaError::Failed("picture has the wrong size".into()));
         };
@@ -144,10 +181,24 @@ impl VideoEncoder {
     }
 }
 
-/// True when this computer can show video pictures.
+/// The graphics chip this computer decodes video with, or `None` when it
+/// can't (then the viewer does not ask for video). Checked once.
+#[must_use]
+pub fn decoder_name() -> Option<String> {
+    #[cfg(windows)]
+    {
+        mf::decoder_name()
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// True when this computer can show video pictures (with its graphics chip).
 #[must_use]
 pub fn decoding_available() -> bool {
-    cfg!(windows)
+    decoder_name().is_some()
 }
 
 /// A decoder for the graphics pipeline, or `None` where there is none.
@@ -169,6 +220,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_empty_choice_means_automatic() {
+        set_preferred_encoder(Some("  ".into()));
+        assert_eq!(preferred_encoder(), None);
+        set_preferred_encoder(Some("Example encoder".into()));
+        assert_eq!(preferred_encoder().as_deref(), Some("Example encoder"));
+        set_preferred_encoder(None);
+        assert_eq!(preferred_encoder(), None);
+    }
+
+    #[test]
     fn tiny_pictures_are_refused() {
         assert!(VideoEncoder::open(1, 100).is_err());
     }
@@ -179,6 +240,7 @@ mod tests {
         assert!(encoders().is_empty());
         assert!(decoder().is_none());
         assert!(!decoding_available());
+        assert!(decoder_name().is_none());
         assert!(matches!(
             VideoEncoder::open(64, 64),
             Err(MediaError::Unavailable)

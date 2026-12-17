@@ -553,6 +553,7 @@ dependencies = [
  "anyhow",
  "rdpv-core",
  "rdpv-host",
+ "rdpv-media",
  "tempfile",
  "tracing",
  "tracing-subscriber",

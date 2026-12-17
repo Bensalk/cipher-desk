@@ -59,6 +59,12 @@ pub fn run() -> anyhow::Result<()> {
     let settings = crate::config::load_settings();
     let (username, port) = (settings.username.clone(), settings.port);
     crate::history::ensure_exists();
+    // "Video" level: the encoder chosen on the Share screen page (or automatic).
+    rdpv_media::set_preferred_encoder(settings.video_encoder.clone());
+    tracing::info!(
+        encoder = settings.video_encoder.as_deref().unwrap_or("automatic"),
+        "video: encoder choice"
+    );
 
     // The tray icon (running as the signed-in person) reads the files copied
     // here for us, and copied files are opened with that person's rights.

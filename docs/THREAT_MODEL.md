@@ -99,7 +99,7 @@ connection outcomes (no content, no passwords) for the user's own reference.
 
 | # | Threat | Mitigation | Evidence |
 |---|--------|-----------|----------|
-| E1 | Memory-safety bug exploited by T2 | Rust; `unsafe_code` forbidden in our crates (only the generated FFI module, the Host's Windows capture/input module `rust/host/src/win.rs` and the Windows Media Foundation video module `rust/media/src/mf.rs` are allowed it, each block with a safety comment) | `Cargo.toml` lints; Stage 9 unsafe audit |
+| E1 | Memory-safety bug exploited by T2 | Rust; `unsafe_code` forbidden in our crates (only the generated FFI module, the Host's Windows capture/input module `rust/host/src/win.rs` and the Windows Media Foundation video module `rust/media/src/mf.rs`, which also opens a Direct3D 11 device so video is decoded on the graphics chip, are allowed it, each block with a safety comment) | `Cargo.toml` lints; Stage 9 unsafe audit |
 | E2 | T2 reaches local files or devices | No drive, printer, USB or smart-card channel exists in the app; audio is off; only the clipboard channel is added, and only when sharing is on; the device's own name is not sent; server redirection is refused | `session.rs` `connector_config` |
 | E3 | T3 sends intents to the app | Only the launcher activity is exported; the session service is not; the notification uses an immutable `PendingIntent` | `AndroidManifest.xml`, `SessionService.kt` |
 
