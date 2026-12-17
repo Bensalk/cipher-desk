@@ -955,3 +955,113 @@ fn several_devices_connecting_at_once_only_one_gets_in() {
     }
     assert!(updates >= 1, "the one viewer that connected got no picture");
 }
+
+/// Waits until the Host reports the viewer gone (so the next one is a new viewer).
+fn wait_for_disconnect(r: &Running, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match r.events.recv_timeout(Duration::from_millis(200)) {
+            Ok(HostEvent::ViewerDisconnected) => break,
+            Ok(_) => {}
+            Err(_) => assert!(Instant::now() < deadline, "{what}: no disconnect event"),
+        }
+    }
+}
+
+/// Stress: many sessions in a row switching between Video and the other
+/// levels, then one long busy session with a moving picture and constant
+/// mouse input. Every session must keep showing pictures, take input and end
+/// cleanly; on Windows the Video sessions must really be video.
+#[test]
+fn video_level_stress_switching_and_a_long_busy_session() {
+    video_log(); // starts collecting
+    let r = start(); // a picture that changes on every capture
+    let pin = Some(r.fingerprint.clone());
+    let levels = [
+        Quality::Video,
+        Quality::Best,
+        Quality::Video,
+        Quality::Balanced,
+        Quality::Video,
+        Quality::Speed,
+        Quality::Video,
+        Quality::Video,
+        Quality::Best,
+        Quality::Video,
+    ];
+    for (round, quality) in levels.into_iter().enumerate() {
+        let what = format!("round {round} ({quality:?})");
+        let mut s = connect(params_with(r.port, &r.password, pin.clone(), quality))
+            .unwrap_or_else(|f| panic!("{what}: connect failed: {f:?}"));
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut updates = 0u32;
+        while Instant::now() < deadline {
+            for e in s.poll().0 {
+                match e {
+                    SessionEvent::Updated(_) => updates += 1,
+                    SessionEvent::Ended(err) => panic!("{what}: session ended: {err:?}"),
+                    _ => {}
+                }
+            }
+        }
+        assert!(updates >= 5, "{what}: only {updates} picture updates");
+        if matches!(quality, Quality::Video) {
+            assert_eq!(
+                s.showing_video(),
+                cfg!(windows),
+                "{what}: video pictures. Log:\n{}",
+                video_log()
+            );
+        } else {
+            assert!(!s.showing_video(), "{what}: video without asking for it");
+        }
+        s.disconnect();
+        wait_for_disconnect(&r, &what);
+    }
+
+    // One long busy session: 20 seconds of a moving picture and mouse moves.
+    let mut s = connect(params_with(r.port, &r.password, pin, Quality::Video))
+        .unwrap_or_else(|f| panic!("long session: connect failed: {f:?}"));
+    let before = r.inputs.lock().map(|v| v.len()).unwrap_or_default();
+    let end = Instant::now() + Duration::from_secs(20);
+    let (mut updates, mut moves) = (0u32, 0u16);
+    while Instant::now() < end {
+        for e in s.poll().0 {
+            match e {
+                SessionEvent::Updated(_) => updates += 1,
+                SessionEvent::Ended(err) => panic!("long session ended: {err:?}"),
+                _ => {}
+            }
+        }
+        moves += 1;
+        s.send_input(vec![InputEvent::MouseMove {
+            x: moves % 600,
+            y: moves % 400,
+        }])
+        .expect("send input");
+    }
+    // Input keeps flowing while video is busy.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let _ = s.poll();
+        let got = r.inputs.lock().map(|v| v.len()).unwrap_or_default() - before;
+        if got >= usize::from(moves) * 9 / 10 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "only {got} of {moves} mouse moves arrived"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // About 30 pictures a second are captured; even a slow test machine
+    // shows several per second.
+    assert!(
+        updates >= 60,
+        "long session: only {updates} picture updates"
+    );
+    assert_eq!(s.showing_video(), cfg!(windows), "long session: video");
+    assert!(!s.is_ended(), "long session ended");
+    s.disconnect();
+    wait_for_disconnect(&r, "long session");
+}

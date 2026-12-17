@@ -40,6 +40,11 @@ struct Link {
     events: Option<UnboundedSender<ServerEvent>>,
     /// The viewer confirmed the pipeline with H.264.
     ready: bool,
+    /// The surface pictures go to (id, width, height). Shared because the
+    /// picture restarts (a new capture thread) after a screen size change.
+    surface: Option<(u16, u16, u16)>,
+    /// Which capture thread may send: only the newest.
+    generation: u64,
 }
 
 /// Shared handle the capture thread uses; cheap to clone.
@@ -80,6 +85,7 @@ impl GfxServerFactory for VideoFactory {
             // A new connection: forget the previous one's pipeline.
             l.server = Some(Arc::clone(&handle));
             l.ready = false;
+            l.surface = None;
         }
         Some((GfxDvcBridge::new(Arc::clone(&handle)), handle))
     }
@@ -151,7 +157,9 @@ pub(crate) enum Sent {
 pub(crate) struct VideoSender {
     link: VideoLink,
     encoder: Option<rdpv_media::VideoEncoder>,
-    /// The surface pictures go to, and its size.
+    /// This capture thread's turn (see `Link::generation`).
+    generation: u64,
+    /// The surface this thread last sent to (a copy of the shared one).
     surface: Option<(u16, u16, u16)>,
     /// The encoder could not be used: stay on the usual pictures.
     failed: bool,
@@ -164,8 +172,17 @@ pub(crate) struct VideoSender {
 
 impl VideoSender {
     pub(crate) fn new(link: VideoLink) -> Self {
+        let generation = link
+            .0
+            .lock()
+            .map(|mut l| {
+                l.generation += 1;
+                l.generation
+            })
+            .unwrap_or(0);
         Self {
             link,
+            generation,
             encoder: None,
             surface: None,
             failed: false,
@@ -187,8 +204,13 @@ impl VideoSender {
             return Sent::NotVideo(frame);
         }
         let (server, events) = match self.link.0.lock() {
+            // A newer capture thread took over: this one is about to end.
+            Ok(l) if l.generation != self.generation => return Sent::Later,
             Ok(l) if l.ready => match (&l.server, &l.events) {
-                (Some(s), Some(e)) => (Arc::clone(s), e.clone()),
+                (Some(s), Some(e)) => {
+                    self.surface = l.surface;
+                    (Arc::clone(s), e.clone())
+                }
                 _ => return Sent::NotVideo(frame),
             },
             _ => return Sent::NotVideo(frame),
@@ -253,7 +275,7 @@ impl VideoSender {
                 return Sent::NotVideo(frame);
             };
             gfx.map_surface_to_output(id, 0, 0);
-            self.surface = Some((id, width, height));
+            self.set_surface(Some((id, width, height)));
             key_frame = true;
         }
 
@@ -308,6 +330,13 @@ impl VideoSender {
         }
     }
 
+    fn set_surface(&mut self, surface: Option<(u16, u16, u16)>) {
+        self.surface = surface;
+        if let Ok(mut l) = self.link.0.lock() {
+            l.surface = surface;
+        }
+    }
+
     /// Stops video for this session: the surface is removed from the viewer
     /// and the usual pictures take over.
     fn give_up(
@@ -324,7 +353,8 @@ impl VideoSender {
         self.encoder = None;
         self.pending = None;
         self.last = None;
-        if let Some((id, _, _)) = self.surface.take() {
+        if let Some((id, _, _)) = self.surface {
+            self.set_surface(None);
             if let Ok(mut gfx) = server.lock() {
                 gfx.delete_surface(id);
                 if let Some(m) = drain(&mut gfx) {

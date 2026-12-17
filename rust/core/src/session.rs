@@ -190,9 +190,6 @@ pub struct Session {
     /// Timing notes for slow picture decoding: when the current one-second
     /// window started and how many notes were written in it.
     slow_notes: (Option<std::time::Instant>, u32),
-    /// "Video" level: the screen picture once video pictures arrive (RGBA,
-    /// the desktop's size). `None` while only the usual pictures come.
-    video: Option<Vec<u8>>,
 }
 
 impl core::fmt::Debug for Session {
@@ -324,7 +321,6 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         ended: false,
         clip,
         slow_notes: (None, 0),
-        video: None,
     })
 }
 
@@ -335,43 +331,12 @@ fn video_wanted(quality: Quality) -> bool {
 }
 
 /// The graphics pipeline tells us about surfaces and frames; the pictures
-/// themselves are collected with `drain_output` (see `Session::collect_video`).
+/// themselves are painted into the screen picture by the session.
 struct VideoHandler;
 
 impl GraphicsPipelineHandler for VideoHandler {
     fn on_capabilities_confirmed(&mut self, caps: &ironrdp_egfx::pdu::CapabilitySet) {
         tracing::info!(version = ?caps.version(), "video: host confirmed video pictures");
-    }
-}
-
-/// Copies the RGBA rows of `data` (the rectangle `rect`, right and bottom
-/// exclusive) into `dst`, a `size` RGBA picture, cutting off what falls outside.
-fn blit(
-    dst: &mut [u8],
-    size: (u16, u16),
-    rect: &ironrdp_pdu::geometry::ExclusiveRectangle,
-    data: &[u8],
-) {
-    let (w, h) = (usize::from(size.0), usize::from(size.1));
-    let (l, t) = (usize::from(rect.left), usize::from(rect.top));
-    let (r, b) = (
-        usize::from(rect.right).min(w),
-        usize::from(rect.bottom).min(h),
-    );
-    if l >= r || t >= b {
-        return;
-    }
-    let src_stride = (usize::from(rect.right) - l) * 4;
-    let row_len = (r - l) * 4;
-    for y in t..b {
-        let src = (y - t) * src_stride;
-        let dst_start = (y * w + l) * 4;
-        if let (Some(from), Some(to)) = (
-            data.get(src..src + row_len),
-            dst.get_mut(dst_start..dst_start + row_len),
-        ) {
-            to.copy_from_slice(from);
-        }
     }
 }
 
@@ -383,64 +348,30 @@ impl Session {
 
     /// The whole remote screen as RGBA pixels, row by row.
     pub fn frame(&self) -> &[u8] {
-        self.video.as_deref().unwrap_or_else(|| self.image.data())
+        self.image.data()
     }
 
-    /// True once pictures arrive as video ("Video" level).
+    /// True once pictures arrive as video ("Video" level). The session
+    /// paints them into the screen picture like any other update.
     pub fn showing_video(&self) -> bool {
-        self.video.is_some()
+        self.stage
+            .get_dvc::<GraphicsPipelineClient>()
+            .is_some_and(|g| g.processor().total_frames_decoded() > 0)
     }
 
-    /// Takes the video pictures the graphics pipeline finished and paints
-    /// them into the screen picture.
-    fn collect_video(&mut self, events: &mut Vec<SessionEvent>) {
-        let Some(mut gfx) = self.stage.get_dvc_mut::<GraphicsPipelineClient>() else {
-            return;
-        };
-        let gfx = gfx.processor_mut();
-        if let Some((w, h)) = gfx.take_output_reset() {
-            tracing::debug!(w, h, "video: host set the picture size");
-        }
-        let updates = gfx.drain_output();
-        if updates.is_empty() {
-            return;
-        }
-        let (width, height) = (self.image.width(), self.image.height());
-        let image = &self.image;
-        let buf = self.video.get_or_insert_with(|| image.data().to_vec());
-        for u in updates {
-            let r = u.region;
-            blit(buf, (width, height), &r, &u.data);
-            if r.right > r.left && r.bottom > r.top {
-                events.push(SessionEvent::Updated(Region {
-                    left: r.left,
-                    top: r.top,
-                    right: r.right - 1,
-                    bottom: r.bottom - 1,
-                }));
-            }
-        }
-    }
-
-    /// A usual picture update while video pictures are in use: copy it over.
-    fn sync_from_image(&mut self, r: &Region) {
-        let Some(buf) = self.video.as_mut() else {
-            return;
-        };
-        let (width, height) = (self.image.width(), self.image.height());
-        let (w, h) = (usize::from(width), usize::from(height));
-        let data = self.image.data();
-        let right = usize::from(r.right).min(w.saturating_sub(1));
-        let bottom = usize::from(r.bottom).min(h.saturating_sub(1));
-        let (left, top) = (usize::from(r.left), usize::from(r.top));
-        if left > right || top > bottom {
-            return;
-        }
-        for y in top..=bottom {
-            let span = (y * w + left) * 4..(y * w + right + 1) * 4;
-            if let (Some(from), Some(to)) = (data.get(span.clone()), buf.get_mut(span)) {
-                to.copy_from_slice(from);
-            }
+    /// Video pictures can set a new desktop size without the usual
+    /// reactivation (the graphics pipeline's reset): report it the same way.
+    fn notice_video_resize(&mut self, before: (u16, u16), events: &mut Vec<SessionEvent>) {
+        let now = self.size();
+        if now != before
+            && !events
+                .iter()
+                .any(|e| matches!(e, SessionEvent::Resized { .. }))
+        {
+            events.push(SessionEvent::Resized {
+                width: now.0,
+                height: now.1,
+            });
         }
     }
 
@@ -470,7 +401,7 @@ impl Session {
         let w = usize::from(self.size().0);
         let (left, right) = (usize::from(r.left), usize::from(r.right));
         let (top, bottom) = (usize::from(r.top), usize::from(r.bottom));
-        let data = self.frame();
+        let data = self.image.data();
         let stride = w * 4;
         let mut out = Vec::with_capacity((right - left + 1) * (bottom - top + 1) * 4);
         for y in top..=bottom {
@@ -524,6 +455,7 @@ impl Session {
                     break;
                 }
             };
+            let size_before = self.size();
             let decode_start = std::time::Instant::now();
             let processed = self.stage.process(
                 &mut self.image,
@@ -546,7 +478,7 @@ impl Session {
                 caught_up = true;
                 break;
             }
-            self.collect_video(&mut events);
+            self.notice_video_resize(size_before, &mut events);
             if self.ended {
                 caught_up = true;
                 break;
@@ -987,14 +919,12 @@ impl Session {
             match out {
                 ActiveStageOutput::ResponseFrame(frame) => self.write(&frame)?,
                 ActiveStageOutput::GraphicsUpdate(r) => {
-                    let region = Region {
+                    events.push(SessionEvent::Updated(Region {
                         left: r.left,
                         top: r.top,
                         right: r.right,
                         bottom: r.bottom,
-                    };
-                    self.sync_from_image(&region);
-                    events.push(SessionEvent::Updated(region))
+                    }))
                 }
                 ActiveStageOutput::Terminate(reason) => {
                     tracing::info!(reason = %reason, "server ended the session");
@@ -1053,8 +983,6 @@ impl Session {
                         desktop_size.width,
                         desktop_size.height,
                     );
-                    // A new size: video pictures start again from scratch.
-                    self.video = None;
                     if !self.stage.reactivate(
                         seq.io_channel_id(),
                         seq.user_channel_id(),
