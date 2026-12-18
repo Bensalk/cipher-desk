@@ -3,11 +3,32 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 18 Dec 2026 (v1.2.20 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
+_Last updated: 18 Dec 2026 (v1.2.21 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
-- **v1.2.20 TEST DRAFT (18 Dec), waiting for Bensal's test** (release run
+- **v1.2.21 TEST DRAFT (18 Dec), waiting for Bensal's test** (release run
+  50228705446 on `1fc04f1`; 10 assets; APK/MSI/ZIP checksums OK; same key).
+  Draft: https://github.com/Bensalk/cipher-desk/releases/tag/untagged-978d8316d0e4e83d38ac
+  Why: his v1.2.20 logs showed 8-14 pictures/s with Smoother capture OFF (3-7
+  with it ON: Windows reports YouTube changes rarely), many "waited for the
+  viewer"; Server PC upload 84 Mbps (speedtest), so bandwidth is not the limit:
+  ack round trips are. Laptop (old, 2.4 GHz WiFi): 44 down / 49 up, ping 42 ms
+  idle but 420 ms while uploading (bufferbloat) -> a laptop->host copy delays
+  every video ack. Changes: `MAX_IN_FLIGHT` 4 -> 12; when behind, wait up to
+  20 ms (`BEHIND_WAIT`) for an ack instead of skipping the tick; while video is
+  active the capture loop uses plain `capture()` (not the smooth grab); summary
+  adds screen read avg/max and round trip avg (egfx `qoe_snapshot`). Files:
+  `xfer::Receiver` keeps `PIECES_ON_THE_WAY`=4 requests per file (1 if size
+  unknown), unique stream ids from a global counter, writes in order (early
+  pieces buffered), `Step::Request(Vec<_>)`; the viewer answers at most ONE
+  file piece per poll (`service_clipboard` puts the rest back), so reading and
+  acks continue during a copy. No live file-copy test exists in CI (unit test
+  `several_pieces_are_asked_for_at_once_and_written_in_order`): check his copy
+  test. He may test with a network cable on the laptop.
+- **v1.2.20 TEST DRAFT** (tested 18 Dec: small gain, YouTube still choppy at
+  240p/480p; 70-82 MB copy laptop->host ~0.1-0.25 MB/s and video ~1 picture/s
+  during it): (release run
   50157102224; 10 assets; APK/MSI/ZIP checksums OK; same key). Draft:
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-840b616b28a0a10be45d
   Branch `video-step1` (NOT merged; merge only after he tested). Changes:
@@ -27,7 +48,7 @@ _Last updated: 18 Dec 2026 (v1.2.20 TEST DRAFT from branch `video-step1`; main s
   count of his recording) and the pointer felt choppy; a 57 MB copy during
   Video froze the session; host held the dead session ~6 min (fixed above).
   Old drafts v1.2.18/v1.2.19 can be deleted via his Chrome when he agrees.
-- **Planned v1.2.21** (agreed): "Picture made by" switch on the Share screen
+- **Planned next** (agreed, after v1.2.21 works): "Picture made by" switch on the Share screen
   page (Automatic / Graphics chip with chip choice / Processor; default
   Processor; "Video (test)" leaves the viewer quality list), mouse pointer sent
   separately (behind a switch, tablet touch untouched), lossless sharpen when
