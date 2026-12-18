@@ -20,6 +20,16 @@ use ironrdp_cliprdr::pdu::{
 /// confirmations wait), so big pieces froze the picture during a copy.
 pub const CHUNK: u32 = 512 * 1024;
 
+/// Pieces asked for before the first has arrived. Asking for one piece at a
+/// time made every piece wait a whole round trip, which is slow over the
+/// internet; a few on the way keep the connection busy, while each answer
+/// stays small enough not to hold up the picture.
+pub const PIECES_ON_THE_WAY: usize = 4;
+
+/// Request ids for pieces, unique across copies, so an answer meant for an
+/// earlier or stopped copy is never taken for a piece of this one.
+static NEXT_STREAM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
 /// Most bytes answered for one request (a peer may ask for more than
 /// [`CHUNK`]; it then simply asks again for the rest).
 pub const MAX_SERVE: u64 = 8 * 1024 * 1024;
@@ -275,8 +285,8 @@ impl RemoteItem {
 /// What to do next while receiving.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Step {
-    /// Ask the other side for this piece.
-    Request(FileContentsRequest),
+    /// Ask the other side for these pieces (in this order).
+    Request(Vec<FileContentsRequest>),
     /// Everything has arrived (or was skipped); these are the top-level files
     /// and folders written, for the clipboard.
     Done(Vec<PathBuf>),
@@ -287,9 +297,16 @@ struct Current {
     part: PathBuf,
     dest: PathBuf,
     file: std::fs::File,
+    /// Bytes written to the file so far.
     done: u64,
     size: Option<u64>,
-    asked: u32,
+    /// Where the next piece to ask for starts.
+    asked_to: u64,
+    /// Pieces asked for and not yet written, oldest first: request id and
+    /// bytes asked.
+    on_the_way: std::collections::VecDeque<(u32, u32)>,
+    /// Pieces that arrived before an older one (kept until it is written).
+    early: std::collections::HashMap<u32, Vec<u8>>,
 }
 
 /// Receives a copied set of files and folders into a folder, one file at a
@@ -377,26 +394,45 @@ impl Receiver {
     }
 
     /// A piece arrived for `stream_id` (`None` = the other side failed).
+    /// Pieces are written in the order they were asked for.
     pub fn on_data(&mut self, stream_id: u32, data: Option<&[u8]>) -> Option<Step> {
-        use std::io::Write as _;
         let cur = self.current.as_mut()?;
-        if u32::try_from(cur.index).ok() != Some(stream_id) {
-            return None; // not ours (an older copy)
+        if !cur.on_the_way.iter().any(|&(id, _)| id == stream_id) {
+            return None; // not ours (an older copy, or a file given up)
         }
         let Some(bytes) = data else {
             self.abandon();
             return Some(self.advance());
         };
-        if cur.file.write_all(bytes).is_err() {
-            self.abandon();
-            return Some(self.advance());
+        cur.early.insert(stream_id, bytes.to_vec());
+        // Write every piece that is next in line.
+        let mut finished = false;
+        while let Some(&(id, asked)) = cur.on_the_way.front() {
+            let Some(bytes) = cur.early.remove(&id) else {
+                break;
+            };
+            cur.on_the_way.pop_front();
+            if write_piece(&mut cur.file, &bytes).is_err() {
+                self.abandon();
+                return Some(self.advance());
+            }
+            cur.done += bytes.len() as u64;
+            self.received += bytes.len() as u64;
+            finished = match cur.size {
+                Some(size) => cur.done >= size || bytes.is_empty(),
+                None => (bytes.len() as u64) < u64::from(asked),
+            };
+            if finished {
+                break;
+            }
+            if bytes.len() as u64 != u64::from(asked) {
+                // A short answer before the end: ask again from where it
+                // stopped (pieces already on the way are thrown away).
+                cur.on_the_way.clear();
+                cur.early.clear();
+                cur.asked_to = cur.done;
+            }
         }
-        cur.done += bytes.len() as u64;
-        self.received += bytes.len() as u64;
-        let finished = match cur.size {
-            Some(size) => cur.done >= size || bytes.is_empty(),
-            None => (bytes.len() as u64) < u64::from(cur.asked),
-        };
         if finished {
             if let Some(cur) = self.current.take() {
                 drop(cur.file);
@@ -415,7 +451,8 @@ impl Receiver {
             }
             return Some(self.advance());
         }
-        Some(Step::Request(self.request()))
+        let more = self.requests();
+        (!more.is_empty()).then_some(Step::Request(more))
     }
 
     /// Progress to show, when it moved by at least 2 % since last time:
@@ -473,41 +510,56 @@ impl Receiver {
                 file,
                 done: 0,
                 size: item.size,
-                asked: 0,
+                asked_to: 0,
+                on_the_way: std::collections::VecDeque::new(),
+                early: std::collections::HashMap::new(),
             });
-            return Step::Request(self.request());
+            return Step::Request(self.requests());
         }
         Step::Done(std::mem::take(&mut self.top_level))
     }
 
-    /// The request for the next piece of the current file.
-    fn request(&mut self) -> FileContentsRequest {
+    /// Requests that keep up to [`PIECES_ON_THE_WAY`] pieces of the current
+    /// file on the way (one at a time when its size is unknown).
+    fn requests(&mut self) -> Vec<FileContentsRequest> {
         let data_id = self.data_id;
         let Some(cur) = self.current.as_mut() else {
-            // Not reachable: callers have a current file.
-            return FileContentsRequest {
-                stream_id: 0,
-                index: 0,
-                flags: FileContentsFlags::RANGE,
-                position: 0,
-                requested_size: 0,
-                data_id,
-            };
+            return Vec::new();
         };
-        let left = cur
-            .size
-            .map_or(u64::from(CHUNK), |s| s.saturating_sub(cur.done));
-        let asked = u32::try_from(left.min(u64::from(CHUNK))).unwrap_or(CHUNK);
-        cur.asked = asked;
-        FileContentsRequest {
-            stream_id: u32::try_from(cur.index).unwrap_or(0),
-            index: i32::try_from(cur.index).unwrap_or(0),
-            flags: FileContentsFlags::RANGE,
-            position: cur.done,
-            requested_size: asked,
-            data_id,
+        let window = if cur.size.is_some() {
+            PIECES_ON_THE_WAY
+        } else {
+            1
+        };
+        let mut out = Vec::new();
+        while cur.on_the_way.len() < window {
+            let left = match cur.size {
+                Some(size) => size.saturating_sub(cur.asked_to),
+                None => u64::from(CHUNK),
+            };
+            if left == 0 {
+                break;
+            }
+            let asked = u32::try_from(left.min(u64::from(CHUNK))).unwrap_or(CHUNK);
+            let stream_id = NEXT_STREAM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            out.push(FileContentsRequest {
+                stream_id,
+                index: i32::try_from(cur.index).unwrap_or(0),
+                flags: FileContentsFlags::RANGE,
+                position: cur.asked_to,
+                requested_size: asked,
+                data_id,
+            });
+            cur.on_the_way.push_back((stream_id, asked));
+            cur.asked_to += u64::from(asked);
         }
+        out
     }
+}
+
+fn write_piece(file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    file.write_all(bytes)
 }
 
 impl Drop for Receiver {
@@ -678,26 +730,38 @@ mod tests {
             .iter()
             .map(|o| RemoteItem::from_descriptor(&o.descriptor))
             .collect();
-        let (mut rx, mut step) = Receiver::start(items, Some(7), dst);
+        let (mut rx, step) = Receiver::start(items, Some(7), dst);
+        let mut queue = std::collections::VecDeque::new();
+        let take =
+            |step: Step, queue: &mut std::collections::VecDeque<FileContentsRequest>| match step {
+                Step::Done(top) => Some(top),
+                Step::Request(reqs) => {
+                    assert!(reqs.len() <= PIECES_ON_THE_WAY);
+                    queue.extend(reqs);
+                    None
+                }
+            };
+        if let Some(top) = take(step, &mut queue) {
+            return top;
+        }
         let mut rounds = 0;
-        loop {
-            match step {
-                Step::Done(top) => return top,
-                Step::Request(req) => {
-                    assert_eq!(req.data_id, Some(7));
-                    assert!(req.requested_size <= CHUNK);
-                    let data = match answer(&offered, &req) {
-                        Some(FileContentsAnswer::Data(d)) => Some(d),
-                        _ => None,
-                    };
-                    step = rx
-                        .on_data(req.stream_id, data.as_deref())
-                        .expect("our stream");
+        // The other side answers in the order it was asked.
+        while let Some(req) = queue.pop_front() {
+            assert_eq!(req.data_id, Some(7));
+            assert!(req.requested_size <= CHUNK);
+            let data = match answer(&offered, &req) {
+                Some(FileContentsAnswer::Data(d)) => Some(d),
+                _ => None,
+            };
+            if let Some(step) = rx.on_data(req.stream_id, data.as_deref()) {
+                if let Some(top) = take(step, &mut queue) {
+                    return top;
                 }
             }
             rounds += 1;
             assert!(rounds < 1000, "transfer did not finish");
         }
+        panic!("transfer stopped without finishing");
     }
 
     fn offered(sizes: &[u64]) -> Vec<Outgoing> {
@@ -840,15 +904,63 @@ mod tests {
         let Step::Request(first) = step else {
             panic!("expected a request")
         };
-        let step = rx.on_data(first.stream_id, None).expect("ours");
+        let step = rx.on_data(first[0].stream_id, None).expect("ours");
         let Step::Request(second) = step else {
             panic!("expected the next file")
         };
-        assert_eq!(second.index, 1);
-        let step = rx.on_data(second.stream_id, Some(b"xyz")).expect("ours");
+        assert_eq!(second[0].index, 1);
+        let step = rx.on_data(second[0].stream_id, Some(b"xyz")).expect("ours");
         assert_eq!(step, Step::Done(vec![dst.join("a.bin"), dst.join("b.bin")]));
         assert!(!dst.join("a.bin").exists() && !dst.join("a.bin.part").exists());
         assert_eq!(std::fs::read(dst.join("b.bin")).expect("b"), b"xyz");
+        let _ = std::fs::remove_dir_all(dst);
+    }
+
+    #[test]
+    fn several_pieces_are_asked_for_at_once_and_written_in_order() {
+        let dst = tempfile_dir("window");
+        let size = u64::from(CHUNK) * 5 + 10;
+        let items = vec![RemoteItem {
+            name: "big.bin".into(),
+            relative_path: None,
+            size: Some(size),
+            is_dir: false,
+        }];
+        let (mut rx, step) = Receiver::start(items, None, &dst);
+        let Step::Request(reqs) = step else {
+            panic!("expected requests")
+        };
+        assert_eq!(reqs.len(), PIECES_ON_THE_WAY);
+        let piece = |r: &FileContentsRequest| {
+            let fill = u8::try_from(r.position / u64::from(CHUNK)).expect("small");
+            vec![fill; usize::try_from(r.requested_size).expect("fits")]
+        };
+        // The second piece arrives first: nothing new is asked for yet.
+        assert_eq!(rx.on_data(reqs[1].stream_id, Some(&piece(&reqs[1]))), None);
+        // An answer that is not ours is ignored.
+        assert_eq!(rx.on_data(u32::MAX, Some(b"zz")), None);
+        // The first piece: both are written, two more are asked for.
+        let Some(Step::Request(more)) = rx.on_data(reqs[0].stream_id, Some(&piece(&reqs[0])))
+        else {
+            panic!("expected more requests")
+        };
+        assert_eq!(more.len(), 2);
+        assert_eq!(more[1].requested_size, 10);
+        let mut all: Vec<FileContentsRequest> = reqs[2..].to_vec();
+        all.extend(more);
+        let mut last = None;
+        for r in &all {
+            last = rx.on_data(r.stream_id, Some(&piece(r)));
+        }
+        assert_eq!(last, Some(Step::Done(vec![dst.join("big.bin")])));
+        let written = std::fs::read(dst.join("big.bin")).expect("file");
+        assert_eq!(written.len() as u64, size);
+        for (i, chunk) in written.chunks(CHUNK as usize).enumerate() {
+            assert!(
+                chunk.iter().all(|&b| usize::from(b) == i),
+                "piece {i} out of place"
+            );
+        }
         let _ = std::fs::remove_dir_all(dst);
     }
 

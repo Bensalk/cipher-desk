@@ -163,7 +163,11 @@ impl Inner {
     /// Explorer pastes it) and tell the app.
     fn receive_step(&self, step: xfer::Step) {
         match step {
-            xfer::Step::Request(req) => self.send(ClipboardMessage::SendFileContentsRequest(req)),
+            xfer::Step::Request(reqs) => {
+                for req in reqs {
+                    self.send(ClipboardMessage::SendFileContentsRequest(req));
+                }
+            }
             xfer::Step::Done(top_level) => {
                 tracing::info!(count = top_level.len(), "host clip: file receive done");
                 if let Ok(mut r) = self.receiving.lock() {

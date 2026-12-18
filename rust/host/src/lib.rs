@@ -525,11 +525,19 @@ fn capture_loop<S: FrameSource + Send>(
         }
         let waited = waiting.elapsed();
         let started = std::time::Instant::now();
+        // While video runs, the plain capture: the smoother one waits for
+        // Windows to report changes, which it does only now and then for a
+        // playing video, so video pictures were missed.
+        let video_on = video.active();
         let grab = match source.lock() {
+            Ok(mut s) if video_on => s
+                .capture()
+                .map(|frame| frames::Grab::Changed { frame, areas: None }),
             Ok(mut s) => s.grab(),
             Err(_) => return,
         };
         let grabbed = started.elapsed();
+        video.note_grab(grabbed);
         if whole_again_at.is_some_and(|t| t <= std::time::Instant::now()) {
             whole_again_at = None;
             for update in differ.whole_again() {

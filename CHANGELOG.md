@@ -2,6 +2,18 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.21 (18 Dec 2026) — test build
+
+### Changed
+- **Faster file copies.** Several pieces of a file are now on their way at once, instead of one piece and then a wait for the answer. Copies over the internet should be much quicker.
+- **The picture keeps moving during a copy.** The PC sending the file now sends one piece at a time in between picture updates, so video and its confirmations are not held up.
+
+### Changed (Video test level)
+- **More pictures per second.** Up to 12 pictures can now be on their way at once (was 4). Over the internet the sharing PC no longer spends most of its time waiting for the viewer's "got it". When the viewer is briefly behind, the sharing PC waits a moment for it instead of skipping a whole picture.
+- **Video catches every picture.** While video runs, the sharing PC reads the whole screen each time, even with "Smoother capture" on. Windows reports changes in a playing video only now and then, so pictures were missed before.
+- The video timing summary in the sharing PC's log now also shows how long reading the screen takes and the average round trip. Only counts and times are written.
+- The sharing PC needs **Update** on its Share screen page for these changes.
+
 ## v1.2.20 (18 Dec 2026) — test build
 
 ### Fixed

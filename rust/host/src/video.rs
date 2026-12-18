@@ -238,8 +238,15 @@ const RECENT_PICTURES: usize = 4;
 const WHOLE_REPAINT_EVERY: Duration = Duration::from_secs(2);
 
 /// Pictures that may be on their way to the viewer before the host waits for
-/// its confirmations (the pipeline's own default is 3).
-const MAX_IN_FLIGHT: u32 = 4;
+/// its confirmations (the pipeline's own default is 3). Over the internet a
+/// confirmation takes a round trip plus the viewer's unpacking: with only a
+/// few pictures on the way the host spent most of its time waiting.
+const MAX_IN_FLIGHT: u32 = 12;
+
+/// When the viewer is behind, how long the host waits for a confirmation
+/// before skipping this picture (the next one is newer anyway).
+const BEHIND_WAIT: Duration = Duration::from_millis(20);
+const BEHIND_STEP: Duration = Duration::from_millis(2);
 
 /// How often the video timing summary is written to the log.
 const SUMMARY_EVERY: Duration = Duration::from_secs(5);
@@ -255,6 +262,11 @@ struct Stats {
     encode_max: Duration,
     waits: u32,
     area: u64,
+    grab: Duration,
+    grab_max: Duration,
+    grabs: u32,
+    /// Average round trip (sent until the viewer confirmed), in ms.
+    round_trip: Option<f32>,
 }
 
 impl Stats {
@@ -267,11 +279,14 @@ impl Stats {
             let secs = since.elapsed().as_secs_f64();
             let whole = u64::from(width) * u64::from(height);
             tracing::info!(
-                "video host: {:.1} pictures/s encoded, {:.1}/s sent, encode avg {} ms (max {} ms), {} KB/s, waited for the viewer {} times, changed area avg {}%",
+                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms), round trip avg {} ms, {} KB/s, skipped {} pictures waiting for the viewer, changed area avg {}%",
                 f64::from(self.pictures) / secs,
                 f64::from(self.sent) / secs,
+                self.grab.as_millis() / u128::from(self.grabs.max(1)),
+                self.grab_max.as_millis(),
                 self.encode.as_millis() / u128::from(self.pictures.max(1)),
                 self.encode_max.as_millis(),
+                self.round_trip.map_or_else(|| "?".to_owned(), |ms| format!("{ms:.0}")),
                 (self.bytes as f64 / 1024.0 / secs).round(),
                 self.waits,
                 self.area * 100 / (whole.max(1) * u64::from(self.sent.max(1))),
@@ -336,6 +351,20 @@ impl VideoSender {
             last_whole: Instant::now(),
             stats: Stats::default(),
             started: Instant::now(),
+        }
+    }
+
+    /// True while pictures go to the viewer as video.
+    pub(crate) fn active(&self) -> bool {
+        !self.failed && self.surface.is_some()
+    }
+
+    /// How long reading the screen took (for the timing summary).
+    pub(crate) fn note_grab(&mut self, took: Duration) {
+        if self.active() {
+            self.stats.grabs += 1;
+            self.stats.grab += took;
+            self.stats.grab_max = self.stats.grab_max.max(took);
         }
     }
 
@@ -411,9 +440,23 @@ impl VideoSender {
             }
             gfx.set_max_frames_in_flight(MAX_IN_FLIGHT);
             if gfx.should_backpressure() {
-                self.stats.waits += 1;
-                self.pending = Some((frame, tries));
-                return Sent::Later;
+                // Give the confirmation a moment (without holding the
+                // pipeline: the network side needs it to take the reply).
+                drop(gfx);
+                let waiting = Instant::now();
+                let caught_up = loop {
+                    std::thread::sleep(BEHIND_STEP);
+                    match server.lock() {
+                        Ok(g) if !g.should_backpressure() => break true,
+                        Ok(_) if waiting.elapsed() < BEHIND_WAIT => {}
+                        _ => break false,
+                    }
+                };
+                if !caught_up {
+                    self.stats.waits += 1;
+                    self.pending = Some((frame, tries));
+                    return Sent::Later;
+                }
             }
         }
 
@@ -528,6 +571,11 @@ impl VideoSender {
                 drop(gfx);
                 self.give_up(&server, &events, "picture refused");
                 return Sent::NotVideo(frame);
+            }
+            if let Some(q) = gfx.qoe_snapshot() {
+                if q.total_rtt_samples > 0 {
+                    self.stats.round_trip = Some(q.avg_rtt_ms);
+                }
             }
             drain(&mut gfx)
         };

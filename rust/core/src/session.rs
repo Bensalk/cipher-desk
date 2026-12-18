@@ -703,14 +703,17 @@ impl Session {
         events: &mut Vec<SessionEvent>,
     ) -> Result<(), ConnectionError> {
         match step {
-            crate::xfer::Step::Request(req) => {
-                let msgs = self
-                    .stage
-                    .get_svc_processor_mut::<CliprdrClient>()
-                    .ok_or(ConnectionError::Unexpected)?
-                    .request_file_contents(req)
-                    .map_err(|_| ConnectionError::Unexpected)?;
-                self.send_svc(msgs)
+            crate::xfer::Step::Request(reqs) => {
+                for req in reqs {
+                    let msgs = self
+                        .stage
+                        .get_svc_processor_mut::<CliprdrClient>()
+                        .ok_or(ConnectionError::Unexpected)?
+                        .request_file_contents(req)
+                        .map_err(|_| ConnectionError::Unexpected)?;
+                    self.send_svc(msgs)?;
+                }
+                Ok(())
             }
             crate::xfer::Step::Done(top_level) => {
                 tracing::info!(
@@ -783,10 +786,28 @@ impl Session {
                 .unwrap_or_default(),
             None => return Ok(()),
         };
+        // At most one piece of a file is sent per round: sending blocks this
+        // loop, and the picture (and its confirmations) must keep flowing
+        // while a copy runs. The other requests wait for the next round.
+        let mut piece_sent = false;
+        let mut later = Vec::new();
         for action in actions {
+            if matches!(action, ClipAction::FileRequest(_)) {
+                if piece_sent {
+                    later.push(action);
+                    continue;
+                }
+                piece_sent = true;
+            }
             match self.handle_clip_action(action, events) {
                 Ok(()) | Err(ConnectionError::Unexpected) => {}
                 Err(e) => return Err(e),
+            }
+        }
+        if !later.is_empty() {
+            if let Some(Ok(mut q)) = self.clip.as_ref().map(|c| c.queue.lock()) {
+                later.append(&mut q);
+                *q = later;
             }
         }
         Ok(())
