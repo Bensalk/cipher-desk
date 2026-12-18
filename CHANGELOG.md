@@ -2,6 +2,18 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.22 (18 Dec 2026) — test build
+
+### Changed (Video test level)
+- **Smoother over the internet.** Video pictures are now much smaller: a full HD screen starts at about 2.5 Mbit/s (was about 12), close to what other remote-access apps use. Before, pictures queued on the way and the viewer showed them up to a second late, with freezes.
+- **Quality follows the line.** When pictures start to queue, the sharing PC lowers the quality at once; when the line is calm again, it raises it step by step (up to about 6 Mbit/s for full HD). Moving pictures may look a little softer on a busy line; still pictures sharpen again.
+- Fewer pictures on the way at once (6, was 12), so what the viewer shows stays current.
+- The timing summary in the sharing PC's log now also shows the rate it aims for.
+
+### Changed
+- File copies use smaller pieces (128 KB, was 512 KB), so video confirmations are not held up behind them on a slow upload.
+- The sharing PC needs **Update** on its Share screen page for these changes.
+
 ## v1.2.21 (18 Dec 2026) — test build
 
 ### Changed

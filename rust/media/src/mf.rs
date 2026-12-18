@@ -212,7 +212,7 @@ fn new_type(subtype: &GUID, width: u32, height: u32) -> windows::core::Result<IM
 
 /// Sets a whole-number codec setting. Not every encoder has every setting:
 /// failures are ignored (the encoder keeps its own choice).
-fn set_codec_value(api: &ICodecAPI, key: &GUID, value: u32) {
+fn set_codec_value(api: &ICodecAPI, key: &GUID, value: u32) -> bool {
     let mut v = VARIANT::default();
     // SAFETY: writes the type tag and the matching union field of a
     // zero-initialised VARIANT; a VT_UI4 holds no references to release.
@@ -222,7 +222,7 @@ fn set_codec_value(api: &ICodecAPI, key: &GUID, value: u32) {
         inner.Anonymous.ulVal = value;
     }
     // SAFETY: `key` and `v` live for the call.
-    let _ = unsafe { api.SetValue(key, &v) };
+    unsafe { api.SetValue(key, &v) }.is_ok()
 }
 
 /// Copies `bytes` into a new Media Foundation sample.
@@ -367,6 +367,8 @@ pub(crate) struct Encoder {
     spare: Vec<Candidate>,
     width: u32,
     height: u32,
+    /// Bits per second asked of the encoder (a fallback encoder gets it too).
+    bitrate: u32,
 }
 
 // SAFETY: the encoder's COM objects are created in the multithreaded
@@ -395,6 +397,7 @@ impl Encoder {
         width: u16,
         height: u16,
         preferred: Option<&str>,
+        bitrate: u32,
     ) -> Result<Self, MediaError> {
         let (width, height) = (u32::from(width), u32::from(height));
         let mut list = candidates();
@@ -416,14 +419,15 @@ impl Encoder {
         list.reverse(); // `pop` takes the best first
         let mut last = MediaError::Unavailable;
         while let Some(c) = list.pop() {
-            match OpenEncoder::open(&c, width, height) {
+            match OpenEncoder::open(&c, width, height, bitrate) {
                 Ok(current) => {
-                    tracing::info!(encoder = %current.name, hardware = current.hardware, width, height, "video encoder ready");
+                    tracing::info!(encoder = %current.name, hardware = current.hardware, width, height, kbps = bitrate / 1000, "video encoder ready");
                     return Ok(Self {
                         current,
                         spare: list,
                         width,
                         height,
+                        bitrate,
                     });
                 }
                 Err(e) => {
@@ -443,6 +447,16 @@ impl Encoder {
         self.current.hardware
     }
 
+    /// Changes the bits per second while encoding. False when the encoder
+    /// does not take a new rate (it keeps the old one).
+    pub(crate) fn set_bitrate(&mut self, bitrate: u32) -> bool {
+        self.bitrate = bitrate;
+        self.current
+            .codec
+            .as_ref()
+            .is_some_and(|api| set_codec_value(api, &CODECAPI_AVEncCommonMeanBitRate, bitrate))
+    }
+
     /// H.264 for the pictures the encoder finished during this call (which
     /// may be earlier ones: a graphics chip gives each out a little later),
     /// and how many pictures that is.
@@ -459,7 +473,8 @@ impl Encoder {
             Err(e) => {
                 tracing::info!(encoder = %self.current.name, error = %e, "video encoder failed; trying the next one");
                 while let Some(c) = self.spare.pop() {
-                    let Ok(next) = OpenEncoder::open(&c, self.width, self.height) else {
+                    let Ok(next) = OpenEncoder::open(&c, self.width, self.height, self.bitrate)
+                    else {
                         continue;
                     };
                     self.current = next;
@@ -474,7 +489,7 @@ impl Encoder {
 }
 
 impl OpenEncoder {
-    fn open(c: &Candidate, width: u32, height: u32) -> Result<Self, MediaError> {
+    fn open(c: &Candidate, width: u32, height: u32, bitrate: u32) -> Result<Self, MediaError> {
         // SAFETY: creates the encoder the activation object describes.
         let t: IMFTransform =
             unsafe { c.activate.ActivateObject() }.map_err(|e| failed("start", &e))?;
@@ -491,18 +506,17 @@ impl OpenEncoder {
                 let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
             }
         }
-        let bitrate = (width * height * 6).clamp(2_000_000, 40_000_000);
         let codec = t.cast::<ICodecAPI>().ok();
         if let Some(api) = &codec {
-            set_codec_value(api, &CODECAPI_AVLowLatencyMode, 1);
-            set_codec_value(
+            let _ = set_codec_value(api, &CODECAPI_AVLowLatencyMode, 1);
+            let _ = set_codec_value(
                 api,
                 &CODECAPI_AVEncCommonRateControlMode,
                 eAVEncCommonRateControlMode_LowDelayVBR.0 as u32,
             );
-            set_codec_value(api, &CODECAPI_AVEncCommonMeanBitRate, bitrate);
-            set_codec_value(api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
-            set_codec_value(api, &CODECAPI_AVEncMPVGOPSize, KEY_FRAME_EVERY);
+            let _ = set_codec_value(api, &CODECAPI_AVEncCommonMeanBitRate, bitrate);
+            let _ = set_codec_value(api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
+            let _ = set_codec_value(api, &CODECAPI_AVEncMPVGOPSize, KEY_FRAME_EVERY);
         }
         // Encoders take their output type first, then the input type.
         let out =

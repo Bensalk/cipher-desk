@@ -14,11 +14,11 @@ use ironrdp_cliprdr::pdu::{
 };
 
 /// Most bytes asked for in one piece. Files of any size travel as a series of
-/// pieces written straight to disk, so memory use stays small. Small enough
-/// that one piece crosses a slow upload in about a second: the other side
-/// sends it in one go and reads nothing meanwhile (picture updates and video
-/// confirmations wait), so big pieces froze the picture during a copy.
-pub const CHUNK: u32 = 512 * 1024;
+/// pieces written straight to disk, so memory use stays small. Kept small: the
+/// other side sends a piece in one go, and video confirmations it sends after
+/// it wait behind it on the line, so big pieces held up the picture during a
+/// copy over a slow upload.
+pub const CHUNK: u32 = 128 * 1024;
 
 /// Pieces asked for before the first has arrived. Asking for one piece at a
 /// time made every piece wait a whole round trip, which is slow over the

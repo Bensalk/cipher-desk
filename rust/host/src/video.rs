@@ -238,10 +238,120 @@ const RECENT_PICTURES: usize = 4;
 const WHOLE_REPAINT_EVERY: Duration = Duration::from_secs(2);
 
 /// Pictures that may be on their way to the viewer before the host waits for
-/// its confirmations (the pipeline's own default is 3). Over the internet a
-/// confirmation takes a round trip plus the viewer's unpacking: with only a
-/// few pictures on the way the host spent most of its time waiting.
-const MAX_IN_FLIGHT: u32 = 12;
+/// its confirmations (the pipeline's own default is 3). A few cover the round
+/// trip over the internet; many more only make a queue, and the viewer then
+/// shows pictures that are already old.
+const MAX_IN_FLIGHT: u32 = 6;
+
+/// How often [`RateControl`] looks at the round trip.
+const RATE_CHECK_EVERY: Duration = Duration::from_millis(500);
+/// Time between two steps down (the average round trip needs a moment to
+/// show the effect of the last step).
+const RATE_DOWN_GAP: Duration = Duration::from_secs(1);
+/// How long the line must stay calm before a step up.
+const RATE_UP_AFTER: Duration = Duration::from_secs(3);
+
+/// Keeps the video's bits per second to what the line carries. When the round
+/// trip grows well past its usual value (pictures queue on the way) or
+/// pictures had to be skipped, it steps down at once; after a calm while it
+/// steps up again, so a good line gets a sharper picture.
+#[derive(Debug)]
+pub(crate) struct RateControl {
+    bitrate: u32,
+    min: u32,
+    max: u32,
+    /// The usual round trip on this line, in ms (the lowest seen, slowly
+    /// following a line that got slower for good).
+    usual: Option<f32>,
+    skipped: u32,
+    last_check: Option<Instant>,
+    last_down: Option<Instant>,
+    calm_since: Instant,
+    /// Steps taken (for the timing summary).
+    pub(crate) steps: u32,
+}
+
+impl RateControl {
+    pub(crate) fn new(bitrate: u32, min: u32, max: u32, now: Instant) -> Self {
+        Self {
+            bitrate: bitrate.clamp(min, max),
+            min,
+            max,
+            usual: None,
+            skipped: 0,
+            last_check: None,
+            last_down: None,
+            calm_since: now,
+            steps: 0,
+        }
+    }
+
+    pub(crate) fn bitrate(&self) -> u32 {
+        self.bitrate
+    }
+
+    /// New limits (another screen size); the rate stays inside them.
+    pub(crate) fn set_bounds(&mut self, min: u32, max: u32) {
+        self.min = min;
+        self.max = max.max(min);
+        self.bitrate = self.bitrate.clamp(self.min, self.max);
+    }
+
+    /// A picture was skipped because the viewer was behind.
+    pub(crate) fn note_skipped(&mut self) {
+        self.skipped += 1;
+    }
+
+    /// Looks at the average round trip (ms, if known). Returns the new rate
+    /// when it changed.
+    pub(crate) fn update(&mut self, now: Instant, round_trip: Option<f32>) -> Option<u32> {
+        if self
+            .last_check
+            .is_some_and(|t| now.duration_since(t) < RATE_CHECK_EVERY)
+        {
+            return None;
+        }
+        self.last_check = Some(now);
+        let skipped = std::mem::take(&mut self.skipped) > 0;
+        let slow = match (round_trip, self.usual) {
+            (Some(rtt), Some(usual)) => {
+                // Follow a line that got slower for good, slowly.
+                self.usual = Some(if rtt < usual {
+                    rtt
+                } else {
+                    usual + (rtt - usual) * 0.02
+                });
+                rtt > usual * 1.5 + 60.0
+            }
+            (Some(rtt), None) => {
+                self.usual = Some(rtt);
+                false
+            }
+            (None, _) => false,
+        };
+        if slow || skipped {
+            self.calm_since = now;
+            if self
+                .last_down
+                .is_some_and(|t| now.duration_since(t) < RATE_DOWN_GAP)
+                || self.bitrate <= self.min
+            {
+                return None;
+            }
+            self.last_down = Some(now);
+            self.bitrate = (self.bitrate / 10 * 7).max(self.min);
+            self.steps += 1;
+            return Some(self.bitrate);
+        }
+        if now.duration_since(self.calm_since) >= RATE_UP_AFTER && self.bitrate < self.max {
+            self.calm_since = now;
+            self.bitrate = (self.bitrate / 100 * 115).min(self.max);
+            self.steps += 1;
+            return Some(self.bitrate);
+        }
+        None
+    }
+}
 
 /// When the viewer is behind, how long the host waits for a confirmation
 /// before skipping this picture (the next one is newer anyway).
@@ -267,6 +377,10 @@ struct Stats {
     grabs: u32,
     /// Average round trip (sent until the viewer confirmed), in ms.
     round_trip: Option<f32>,
+    /// Bits per second the encoder aimed for at the end.
+    kbps: u32,
+    /// Rate changes in this period.
+    rate_steps: u32,
 }
 
 impl Stats {
@@ -279,7 +393,7 @@ impl Stats {
             let secs = since.elapsed().as_secs_f64();
             let whole = u64::from(width) * u64::from(height);
             tracing::info!(
-                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms), round trip avg {} ms, {} KB/s, skipped {} pictures waiting for the viewer, changed area avg {}%",
+                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%",
                 f64::from(self.pictures) / secs,
                 f64::from(self.sent) / secs,
                 self.grab.as_millis() / u128::from(self.grabs.max(1)),
@@ -288,12 +402,15 @@ impl Stats {
                 self.encode_max.as_millis(),
                 self.round_trip.map_or_else(|| "?".to_owned(), |ms| format!("{ms:.0}")),
                 (self.bytes as f64 / 1024.0 / secs).round(),
+                self.kbps,
+                self.rate_steps,
                 self.waits,
                 self.area * 100 / (whole.max(1) * u64::from(self.sent.max(1))),
             );
         }
         *self = Self {
             since: Some(Instant::now()),
+            kbps: self.kbps,
             ..Self::default()
         };
     }
@@ -324,6 +441,8 @@ pub(crate) struct VideoSender {
     /// When the whole picture was last repainted on the viewer.
     last_whole: Instant,
     stats: Stats,
+    /// Bits per second for the line (made with the first encoder).
+    rate: Option<RateControl>,
     started: Instant,
 }
 
@@ -350,6 +469,7 @@ impl VideoSender {
             outstanding: 0,
             last_whole: Instant::now(),
             stats: Stats::default(),
+            rate: None,
             started: Instant::now(),
         }
     }
@@ -431,7 +551,7 @@ impl VideoSender {
         }
 
         // 1. The viewer confirmed H.264 and keeps up.
-        {
+        let round_trip = {
             let Ok(mut gfx) = server.lock() else {
                 return Sent::NotVideo(frame);
             };
@@ -454,11 +574,21 @@ impl VideoSender {
                 };
                 if !caught_up {
                     self.stats.waits += 1;
+                    if let Some(rate) = self.rate.as_mut() {
+                        rate.note_skipped();
+                        self.apply_rate(None);
+                    }
                     self.pending = Some((frame, tries));
                     return Sent::Later;
                 }
+                None
+            } else {
+                gfx.qoe_snapshot()
+                    .filter(|q| q.total_rtt_samples > 0)
+                    .map(|q| q.avg_rtt_ms)
             }
-        }
+        };
+        self.apply_rate(round_trip);
 
         // 2. An encoder for this size (before anything is shown on the
         //    viewer, so a computer without one never shows an empty picture).
@@ -468,7 +598,23 @@ impl VideoSender {
             self.outstanding = 0;
             self.recent.clear();
             match rdpv_media::VideoEncoder::open(width, height) {
-                Ok(e) => {
+                Ok(mut e) => {
+                    let (min, max) = (
+                        rdpv_media::min_bitrate(),
+                        rdpv_media::max_bitrate(width, height),
+                    );
+                    match self.rate.as_mut() {
+                        // A new size keeps what was learned about the line.
+                        Some(rate) => {
+                            rate.set_bounds(min, max);
+                            let _ = e.set_bitrate(rate.bitrate());
+                        }
+                        None => {
+                            self.rate =
+                                Some(RateControl::new(e.bitrate(), min, max, Instant::now()));
+                        }
+                    }
+                    self.stats.kbps = e.bitrate() / 1000;
                     tracing::info!(
                         encoder = e.name(),
                         graphics_chip = e.hardware(),
@@ -595,6 +741,24 @@ impl VideoSender {
         }
     }
 
+    /// Lets [`RateControl`] look at the line and gives a new rate to the
+    /// encoder.
+    fn apply_rate(&mut self, round_trip: Option<f32>) {
+        let Some(rate) = self.rate.as_mut() else {
+            return;
+        };
+        let Some(bitrate) = rate.update(Instant::now(), round_trip) else {
+            return;
+        };
+        self.stats.rate_steps += 1;
+        if let Some(encoder) = self.encoder.as_mut() {
+            if !encoder.set_bitrate(bitrate) && rate.steps == 1 {
+                tracing::info!("video: this encoder keeps its starting rate");
+            }
+            self.stats.kbps = encoder.bitrate() / 1000;
+        }
+    }
+
     fn set_surface(&mut self, surface: Option<(u16, u16, u16)>) {
         self.surface = surface;
         if let Ok(mut l) = self.link.0.lock() {
@@ -664,6 +828,51 @@ pub(crate) fn available() -> bool {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_rate_steps_down_when_pictures_queue_and_up_when_calm() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut rate = RateControl::new(2_500_000, 500_000, 6_000_000, t0);
+        // The usual round trip is learned first: no change.
+        assert_eq!(rate.update(at(0), Some(100.0)), None);
+        assert_eq!(rate.update(at(600), Some(110.0)), None);
+        // Pictures queue: the round trip doubles -> one step down.
+        assert_eq!(rate.update(at(1200), Some(400.0)), Some(1_750_000));
+        // Still slow, but the last step was less than a second ago.
+        assert_eq!(rate.update(at(1800), Some(380.0)), None);
+        // Still slow a second later: down again.
+        assert_eq!(rate.update(at(2400), Some(350.0)), Some(1_225_000));
+        // Calm for 3 seconds: one step up, then another 3 seconds later.
+        assert_eq!(rate.update(at(3000), Some(100.0)), None);
+        assert_eq!(rate.update(at(5500), Some(100.0)), Some(1_408_750));
+        assert_eq!(rate.update(at(6000), Some(100.0)), None);
+        assert_eq!(rate.update(at(8600), Some(100.0)), Some(1_620_005));
+        // Skipped pictures count as slow even without a round trip.
+        rate.note_skipped();
+        assert_eq!(rate.update(at(9200), None), Some(1_134_000));
+        assert_eq!(rate.steps, 5);
+    }
+
+    #[test]
+    fn the_rate_stays_within_its_bounds() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut rate = RateControl::new(600_000, 500_000, 700_000, t0);
+        let _ = rate.update(at(0), Some(100.0));
+        assert_eq!(rate.update(at(2), Some(900.0)), Some(500_000));
+        assert_eq!(
+            rate.update(at(4), Some(900.0)),
+            None,
+            "already at the lowest"
+        );
+        for s in (10..60).step_by(4) {
+            let _ = rate.update(at(s), Some(100.0));
+        }
+        assert_eq!(rate.bitrate(), 700_000);
+        rate.set_bounds(800_000, 900_000);
+        assert_eq!(rate.bitrate(), 800_000);
+    }
 
     #[test]
     fn h264_follows_the_capability_flags() {

@@ -74,6 +74,30 @@ pub fn encoders() -> Vec<EncoderInfo> {
     }
 }
 
+/// Bits per second a new encoder starts with for `width` x `height`: about
+/// 2.5 Mbit/s for a 1920 x 1080 screen. Enough for clear moving pictures
+/// without filling an ordinary internet line (the sender lowers or raises it
+/// as the line allows, between [`min_bitrate`] and [`max_bitrate`]).
+#[must_use]
+pub fn start_bitrate(width: u16, height: u16) -> u32 {
+    (u32::from(width) * u32::from(height) * 5 / 4)
+        .min(5_000_000)
+        .clamp(min_bitrate(), max_bitrate(width, height))
+}
+
+/// The lowest bits per second the sender goes down to.
+#[must_use]
+pub const fn min_bitrate() -> u32 {
+    500_000
+}
+
+/// The highest bits per second the sender goes up to for this size (about
+/// 6 Mbit/s for 1920 x 1080).
+#[must_use]
+pub fn max_bitrate(width: u16, height: u16) -> u32 {
+    (u32::from(width) * u32::from(height) * 3).clamp(2_000_000, 16_000_000)
+}
+
 /// What one [`VideoEncoder::encode`] call gave back.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Encoded {
@@ -91,6 +115,7 @@ pub struct VideoEncoder {
     nv12: Vec<u8>,
     /// See [`TEST_FAILING_ENCODER`].
     fail_for_test: bool,
+    bitrate: u32,
     #[cfg(windows)]
     inner: mf::Encoder,
 }
@@ -117,16 +142,19 @@ impl VideoEncoder {
             let preferred = preferred_encoder();
             let fail_for_test = cfg!(feature = "test-without-graphics-chip")
                 && preferred.as_deref() == Some(TEST_FAILING_ENCODER);
+            let bitrate = start_bitrate(width, height);
             let inner = mf::Encoder::open(
                 yuv::padded(width),
                 yuv::padded(height),
                 preferred.as_deref(),
+                bitrate,
             )?;
             Ok(Self {
                 width,
                 height,
                 nv12: Vec::new(),
                 fail_for_test,
+                bitrate,
                 inner,
             })
         }
@@ -152,6 +180,28 @@ impl VideoEncoder {
         #[cfg(not(windows))]
         {
             ""
+        }
+    }
+
+    /// Bits per second the encoder aims for now.
+    #[must_use]
+    pub fn bitrate(&self) -> u32 {
+        self.bitrate
+    }
+
+    /// Changes the bits per second from the next picture on (kept between
+    /// [`min_bitrate`] and [`max_bitrate`]). False when the encoder can't
+    /// change it while running.
+    pub fn set_bitrate(&mut self, bitrate: u32) -> bool {
+        let bitrate = bitrate.clamp(min_bitrate(), max_bitrate(self.width, self.height));
+        self.bitrate = bitrate;
+        #[cfg(windows)]
+        {
+            self.inner.set_bitrate(bitrate)
+        }
+        #[cfg(not(windows))]
+        {
+            false
         }
     }
 
@@ -238,6 +288,17 @@ mod tests {
         assert_eq!(preferred_encoder().as_deref(), Some("Example encoder"));
         set_preferred_encoder(None);
         assert_eq!(preferred_encoder(), None);
+    }
+
+    #[test]
+    fn bit_rates_suit_the_screen_size() {
+        // A full HD screen starts near 2.5 Mbit/s and may go up to about 6.
+        assert_eq!(start_bitrate(1920, 1080), 2_592_000);
+        assert_eq!(max_bitrate(1920, 1080), 6_220_800);
+        // A small screen still gets a usable rate; a huge one is capped.
+        assert_eq!(start_bitrate(320, 200), min_bitrate());
+        assert_eq!(max_bitrate(7680, 4320), 16_000_000);
+        assert_eq!(start_bitrate(3840, 2160), 5_000_000);
     }
 
     #[test]
