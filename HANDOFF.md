@@ -3,29 +3,46 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 18 Dec 2026 (v1.2.21 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
+_Last updated: 19 Dec 2026 (v1.2.23 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
-- **v1.2.21 TEST DRAFT (18 Dec), waiting for Bensal's test** (release run
-  50228705446 on `1fc04f1`; 10 assets; APK/MSI/ZIP checksums OK; same key).
-  Draft: https://github.com/Bensalk/cipher-desk/releases/tag/untagged-978d8316d0e4e83d38ac
-  Why: his v1.2.20 logs showed 8-14 pictures/s with Smoother capture OFF (3-7
-  with it ON: Windows reports YouTube changes rarely), many "waited for the
-  viewer"; Server PC upload 84 Mbps (speedtest), so bandwidth is not the limit:
-  ack round trips are. Laptop (old, 2.4 GHz WiFi): 44 down / 49 up, ping 42 ms
-  idle but 420 ms while uploading (bufferbloat) -> a laptop->host copy delays
-  every video ack. Changes: `MAX_IN_FLIGHT` 4 -> 12; when behind, wait up to
-  20 ms (`BEHIND_WAIT`) for an ack instead of skipping the tick; while video is
-  active the capture loop uses plain `capture()` (not the smooth grab); summary
-  adds screen read avg/max and round trip avg (egfx `qoe_snapshot`). Files:
-  `xfer::Receiver` keeps `PIECES_ON_THE_WAY`=4 requests per file (1 if size
-  unknown), unique stream ids from a global counter, writes in order (early
-  pieces buffered), `Step::Request(Vec<_>)`; the viewer answers at most ONE
-  file piece per poll (`service_clipboard` puts the rest back), so reading and
-  acks continue during a copy. No live file-copy test exists in CI (unit test
-  `several_pieces_are_asked_for_at_once_and_written_in_order`): check his copy
-  test. He may test with a network cable on the laptop.
+- **v1.2.23 TEST DRAFT (19 Dec), waiting for Bensal's test** (release run
+  50453759441 on `e2db688`; 10 assets; APK/MSI/ZIP checksums OK; same key).
+  Draft: https://github.com/Bensalk/cipher-desk/releases/tag/untagged-f8dcdd7ec6fa3627c1fb
+  The sharing PC needs **Update** on its Share screen page.
+  Why (his v1.2.22 logs, wired LAN, sharing PC at 2560x1440): host made only
+  12-13 pictures/s because screen read (~25 ms) and encode (~46 ms) ran one
+  after the other; encoder used ~2 of the allowed 11 Mbit/s (soft picture);
+  viewer unpack ~58 ms per picture for long stretches (~12 ms at other times,
+  cause unknown); 3 file copies from the viewer were ignored by the host
+  (`hdrop_pending` stayed set after an earlier received file); one connection
+  reset from the network side, noticed by the viewer only after ~20 s; the
+  service update failed while an old copy was still running.
+  Changes: `rust/host/src/ahead.rs` (helper thread reads the next screen
+  while the last is encoded; video only; pictures older than 100 ms are not
+  used); `yuv::bgra_to_nv12` rewritten (row pairs, up to 4 threads, output
+  identical to the old one, test `the_split_conversion_matches_the_simple_one`);
+  encoder max quantiser follows the rate (`rdpv_media::max_quantiser`: 30 at
+  or above the start rate, 36 at half, none below) via `CODECAPI_AVEncVideoMaxQP`;
+  viewer decoder looks again for up to 4 ms before DRAIN, and its summary
+  shows "held back N of M"; host summary shows "colours avg" (conversion
+  time); host takes a viewer file announcement unless it comes within 3 s of
+  writing received files (`is_echo_of_our_write`); keepalive 5 s / 2 s x 3
+  (~11 s), Linux/Android unanswered-data limit stays 30 s; service install
+  ends leftover copies of the installed exe (PowerShell, path passed in an
+  env var), else moves the running exe aside to `.old`; on any failed admin
+  command the service writes `ERROR=` to the result file and the Share screen
+  page shows it.
+  What to read in his next logs: host "pictures/s", "screen read", "encode
+  avg … colours avg", "max_qp" in "video encoder ready" (51 = the encoder
+  refused the limit); viewer "unpack avg" and "held back N of M (K came by
+  looking again)", and "own_buffers" in "video decoder ready".
+- **v1.2.22 TEST DRAFT** (tested 19 Dec, see above): smaller bitrate with
+  automatic rate control (`RateControl` in `host/src/video.rs`), 6 pictures in
+  flight, 128 KB file pieces.
+  Draft: https://github.com/Bensalk/cipher-desk/releases/tag/untagged-f9d306985019e268f9e1
+- **v1.2.21 TEST DRAFT** (tested): several file pieces on the way at once.
 - **v1.2.20 TEST DRAFT** (tested 18 Dec: small gain, YouTube still choppy at
   240p/480p; 70-82 MB copy laptop->host ~0.1-0.25 MB/s and video ~1 picture/s
   during it): (release run
@@ -48,9 +65,11 @@ _Last updated: 18 Dec 2026 (v1.2.21 TEST DRAFT from branch `video-step1`; main s
   count of his recording) and the pointer felt choppy; a 57 MB copy during
   Video froze the session; host held the dead session ~6 min (fixed above).
   Old drafts v1.2.18/v1.2.19 can be deleted via his Chrome when he agrees.
-- **Planned next** (agreed, after v1.2.21 works): "Picture made by" switch on the Share screen
-  page (Automatic / Graphics chip with chip choice / Processor; default
-  Processor; "Video (test)" leaves the viewer quality list), mouse pointer sent
+- **Planned next** (agreed): v1.2.24 = "Picture made by" switch on the Share
+  screen page (Automatic / Processor only, no chip choice; default Processor
+  until Video is smooth; "Video (test)" leaves the viewer quality list; the
+  connected screen and Settings show "In use now: Graphics chip (name)" or
+  "Processor" with the reason, with a warning after a fallback). Later: mouse pointer sent
   separately (behind a switch, tablet touch untouched), lossless sharpen when
   the screen is still. Then the tablet part (Android MediaCodec).
 - v1.2.18 field test (Bensal, laptop viewer -> Server PC): video never ran.
