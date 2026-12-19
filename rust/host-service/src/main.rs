@@ -76,6 +76,7 @@ fn main() {
     if admin {
         if let Err(e) = config::data_dir().and_then(|d| secure::lock_down(&d)) {
             eprintln!("ERROR={e:#}");
+            manage::report_error(&e);
             std::process::exit(1);
         }
     }
@@ -113,6 +114,7 @@ fn main() {
     if let Err(e) = result {
         tracing::error!(error = %format!("{e:#}"), "command failed");
         eprintln!("ERROR={e:#}");
+        manage::report_error(&e);
         std::process::exit(1);
     }
 }

@@ -283,7 +283,10 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
     await _runService(() async {
       final (status, password) = await HostService.install();
       if (!status.installed) {
-        _snack('Sign-in screen access could not be turned on. Please try again.');
+        final why = status.error;
+        _snack(why == null
+            ? 'Sign-in screen access could not be turned on. Please try again.'
+            : 'Sign-in screen access could not be turned on: $why');
         return;
       }
       if (password != null && mounted) {
@@ -404,7 +407,10 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
                 onPressed: () => _runService(() async {
                   final status = await HostService.update();
                   if (!status.installed) {
-                    _snack('The update did not finish. Please try again.');
+                    final why = status.error;
+                    _snack(why == null
+                        ? 'The update did not finish. Please try again.'
+                        : 'The update did not finish: $why');
                   } else {
                     _snack('The background service is up to date.');
                   }

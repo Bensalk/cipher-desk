@@ -370,6 +370,8 @@ struct Stats {
     bytes: u64,
     encode: Duration,
     encode_max: Duration,
+    /// Part of `encode`: turning the picture into the encoder's colours.
+    convert: Duration,
     waits: u32,
     area: u64,
     grab: Duration,
@@ -393,13 +395,14 @@ impl Stats {
             let secs = since.elapsed().as_secs_f64();
             let whole = u64::from(width) * u64::from(height);
             tracing::info!(
-                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%",
+                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%",
                 f64::from(self.pictures) / secs,
                 f64::from(self.sent) / secs,
                 self.grab.as_millis() / u128::from(self.grabs.max(1)),
                 self.grab_max.as_millis(),
                 self.encode.as_millis() / u128::from(self.pictures.max(1)),
                 self.encode_max.as_millis(),
+                self.convert.as_millis() / u128::from(self.pictures.max(1)),
                 self.round_trip.map_or_else(|| "?".to_owned(), |ms| format!("{ms:.0}")),
                 (self.bytes as f64 / 1024.0 / secs).round(),
                 self.kbps,
@@ -651,6 +654,7 @@ impl VideoSender {
         self.stats.pictures += 1;
         self.stats.encode += took;
         self.stats.encode_max = self.stats.encode_max.max(took);
+        self.stats.convert += encoded.convert;
         if self.recent.len() == RECENT_PICTURES {
             self.recent.pop_front();
         }

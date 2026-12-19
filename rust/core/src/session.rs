@@ -1443,12 +1443,18 @@ fn set_timeouts(tcp: &TcpStream, t: Option<Duration>) -> io::Result<()> {
 }
 
 /// Detects a network that disappears silently (Wi-Fi off, cable out, NAT
-/// dropped): after 15 s without traffic the system probes every 5 s, and after
-/// 3 unanswered probes (about 30 s) reads fail, the session ends with
-/// `ConnectionLost` and the app reconnects (F13).
-const KEEPALIVE_IDLE: Duration = Duration::from_secs(15);
-const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(5);
+/// dropped, a private network link restarting): after 5 s without traffic
+/// the system probes every 2 s, and after 3 unanswered probes (about 11 s)
+/// reads fail, the session ends with `ConnectionLost` and the app
+/// reconnects (F13).
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(5);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(2);
 const KEEPALIVE_PROBES: u32 = 3;
+/// How long data typed into a connection may wait for an answer before the
+/// connection counts as lost (Linux and Android; slow mobile lines can stall
+/// for a while, so this stays longer than the idle check).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const UNANSWERED_DATA_LIMIT: Duration = Duration::from_secs(30);
 
 fn set_keepalive(tcp: &TcpStream) -> io::Result<()> {
     let ka = socket2::TcpKeepalive::new()
@@ -1461,7 +1467,7 @@ fn set_keepalive(tcp: &TcpStream) -> io::Result<()> {
     // typed into a dead connection, this limits how long unacknowledged data
     // is retried before the connection is declared lost (Linux and Android).
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    sock.set_tcp_user_timeout(Some(KEEPALIVE_IDLE + KEEPALIVE_INTERVAL * KEEPALIVE_PROBES))?;
+    sock.set_tcp_user_timeout(Some(UNANSWERED_DATA_LIMIT))?;
     Ok(())
 }
 

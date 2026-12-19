@@ -16,6 +16,7 @@
 //! Screen capture and input are platform parts ([`FrameSource`], [`InputSink`]);
 //! Windows has real ones, tests use synthetic ones.
 
+mod ahead;
 #[cfg(windows)]
 pub mod clipboard;
 pub mod frames;
@@ -496,8 +497,45 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
 fn capture_loop<S: FrameSource + Send>(
     source: &Mutex<S>,
     tx: &tokio::sync::mpsc::Sender<DisplayUpdate>,
+    size: DesktopSize,
+    video: video::VideoLink,
+) {
+    // While video runs, a helper reads the next screen picture while the
+    // last one is being encoded.
+    let ahead = ahead::Ahead::default();
+    std::thread::scope(|scope| {
+        let helper = std::thread::Builder::new()
+            .name("cipher-desk-capture-ahead".into())
+            .spawn_scoped(scope, || {
+                ahead.run(|| source.lock().ok().map(|mut s| s.capture()));
+            });
+        if let Err(e) = &helper {
+            tracing::warn!(error = %e, "screen read-ahead thread did not start");
+        }
+        // Ends the helper however the loop ends (also on a panic).
+        let _stop = StopAhead(&ahead);
+        capture_pictures(source, tx, size, video, helper.is_ok().then_some(&ahead));
+    });
+}
+
+/// Ends the read-ahead helper when dropped.
+struct StopAhead<'a>(&'a ahead::Ahead);
+
+impl Drop for StopAhead<'_> {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
+/// A picture read ahead is used only if it is at most this old.
+const AHEAD_MAX_AGE: std::time::Duration = std::time::Duration::from_millis(100);
+
+fn capture_pictures<S: FrameSource + Send>(
+    source: &Mutex<S>,
+    tx: &tokio::sync::mpsc::Sender<DisplayUpdate>,
     mut size: DesktopSize,
     video: video::VideoLink,
+    ahead: Option<&ahead::Ahead>,
 ) {
     let mut differ = frames::Differ::default();
     let mut video = video::VideoSender::new(video);
@@ -529,14 +567,33 @@ fn capture_loop<S: FrameSource + Send>(
         // Windows to report changes, which it does only now and then for a
         // playing video, so video pictures were missed.
         let video_on = video.active();
-        let grab = match source.lock() {
-            Ok(mut s) if video_on => s
-                .capture()
-                .map(|frame| frames::Grab::Changed { frame, areas: None }),
-            Ok(mut s) => s.grab(),
-            Err(_) => return,
+        let read_ahead = if video_on {
+            ahead.and_then(|a| a.take(AHEAD_MAX_AGE))
+        } else {
+            if let Some(a) = ahead {
+                a.pause();
+            }
+            None
         };
-        let grabbed = started.elapsed();
+        let (grab, grabbed) = match read_ahead {
+            // Read while the last picture was encoded: how long the read
+            // itself took is what the timing summary shows.
+            Some(read) => (
+                read.frame
+                    .map(|frame| frames::Grab::Changed { frame, areas: None }),
+                read.took,
+            ),
+            None => {
+                let grab = match source.lock() {
+                    Ok(mut s) if video_on => s
+                        .capture()
+                        .map(|frame| frames::Grab::Changed { frame, areas: None }),
+                    Ok(mut s) => s.grab(),
+                    Err(_) => return,
+                };
+                (grab, started.elapsed())
+            }
+        };
         video.note_grab(grabbed);
         if whole_again_at.is_some_and(|t| t <= std::time::Instant::now()) {
             whole_again_at = None;

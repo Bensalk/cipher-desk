@@ -2,6 +2,20 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.23 (19 Dec 2026) — test build
+
+### Changed (Video test level)
+- **More pictures per second on the sharing PC.** It now reads the next screen while the last one is being encoded, instead of one after the other, and turns each picture into the encoder's colours using several processor cores. On a big screen (1440p) this should lift the picture rate well above the 12 per second seen before.
+- **Sharper picture.** When the line has room, the encoder may no longer make pictures rougher than a set limit, so text and backgrounds stay sharp instead of the encoder saving bits it was allowed to use. On a slow line the limit is lifted, so the line is not overrun.
+- **Faster unpacking on the viewer.** When the decoder holds a picture back, the viewer first looks again for a moment before asking for it, which is slow.
+- The timing summaries in both logs now show more detail: how long the colour step takes on the sharing PC, and how often the viewer's decoder held a picture back.
+
+### Fixed
+- **Copying files a second time works.** After the sharing PC had received files once, new files copied on the viewer were ignored until reconnecting. Now a new copy is taken, as long as it comes a few seconds after the last one.
+- **A dropped connection is noticed sooner.** When the network between the two PCs drops for a moment, the viewer notices in about 11 seconds (was 20 to 30) and reconnects by itself.
+- **Updating the background service works when an old copy is still running.** The update now ends leftover copies itself, and if the file still can't be replaced it is moved aside. When an update or setup does fail, the Share screen page now shows the reason instead of only "Please try again".
+- The sharing PC needs **Update** on its Share screen page for these changes.
+
 ## v1.2.22 (18 Dec 2026) — test build
 
 ### Changed (Video test level)

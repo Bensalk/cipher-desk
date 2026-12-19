@@ -19,6 +19,7 @@ class HostServiceStatus {
     this.videoEncoders = const [],
     this.videoEncoder,
     this.needsUpdate = false,
+    this.error,
   });
 
   final bool installed;
@@ -54,6 +55,10 @@ class HostServiceStatus {
   /// The installed service is older than this app (or in an unsafe place):
   /// offer to update it.
   final bool needsUpdate;
+
+  /// Why the last admin command failed, in the service program's words
+  /// (null when it did not fail or gave no reason).
+  final String? error;
 
   static const none = HostServiceStatus(installed: false, running: false);
 }
@@ -170,7 +175,11 @@ class HostService {
   }
 
   static HostServiceStatus _statusFrom(Map<String, String> m) {
-    if (m['INSTALLED'] != '1') return HostServiceStatus.none;
+    if (m['INSTALLED'] != '1') {
+      final error = m['ERROR']?.trim();
+      if (error == null || error.isEmpty) return HostServiceStatus.none;
+      return HostServiceStatus(installed: false, running: false, error: error);
+    }
     return HostServiceStatus(
       installed: true,
       running: m['RUNNING'] == '1',

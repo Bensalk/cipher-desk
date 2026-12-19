@@ -35,6 +35,9 @@ fn clamp(v: i32) -> u8 {
 /// packed) into NV12 at the padded size ([`padded`]), into `out`. The
 /// padding repeats the last column and row, so the edges stay clean.
 ///
+/// Large pictures are split between the processor's cores (each part is
+/// a band of whole row pairs), so a big screen does not hold up the video.
+///
 /// Returns the padded width and height, or `None` when `bgra` is too short.
 pub fn bgra_to_nv12(bgra: &[u8], width: u16, height: u16, out: &mut Vec<u8>) -> Option<(u16, u16)> {
     let (w, h) = (usize::from(width), usize::from(height));
@@ -46,41 +49,99 @@ pub fn bgra_to_nv12(bgra: &[u8], width: u16, height: u16, out: &mut Vec<u8>) -> 
     out.clear();
     out.resize(pwu * phu * 3 / 2, 0);
     let (luma, chroma) = out.split_at_mut(pwu * phu);
+    let src = bgra.get(..w * h * 4)?;
+    let pairs = phu / 2;
+    let parts = if pairs >= MIN_PAIRS_PER_PART * 2 {
+        std::thread::available_parallelism()
+            .map_or(1, std::num::NonZero::get)
+            .clamp(1, MAX_PARTS)
+    } else {
+        1
+    };
+    let per = pairs.div_ceil(parts).max(1);
+    if parts == 1 {
+        convert_rows(src, w, h, pwu, 0, luma, chroma);
+    } else {
+        std::thread::scope(|scope| {
+            let bands = luma
+                .chunks_mut(per * 2 * pwu)
+                .zip(chroma.chunks_mut(per * pwu))
+                .enumerate();
+            for (i, (l, c)) in bands {
+                scope.spawn(move || convert_rows(src, w, h, pwu, i * per, l, c));
+            }
+        });
+    }
+    Some((pw, ph))
+}
 
-    // Source pixel for padded coordinates (edges repeated).
-    let px = |x: usize, y: usize| -> (i32, i32, i32) {
-        let i = (y.min(h - 1) * w + x.min(w - 1)) * 4;
-        match bgra.get(i..i + 3) {
-            Some([b, g, r]) => (i32::from(*r), i32::from(*g), i32::from(*b)),
+/// At most this many parts work on one picture at the same time.
+const MAX_PARTS: usize = 4;
+/// Pictures with fewer row pairs than twice this are converted in one part.
+const MIN_PAIRS_PER_PART: usize = 64;
+
+/// Converts the row pairs starting at `first_pair` into `luma` (two padded
+/// rows per pair) and `chroma` (one interleaved row per pair). `src` holds
+/// `w` x `h` BGRA pixels; positions past its edges repeat the last ones.
+fn convert_rows(
+    src: &[u8],
+    w: usize,
+    h: usize,
+    pw: usize,
+    first_pair: usize,
+    luma: &mut [u8],
+    chroma: &mut [u8],
+) {
+    let row = |y: usize| -> &[u8] {
+        let y = y.min(h - 1);
+        src.get(y * w * 4..(y + 1) * w * 4).unwrap_or(&[])
+    };
+    let pixel = |r: &[u8], x: usize| -> (i32, i32, i32) {
+        let i = x.min(w - 1) * 4;
+        match r.get(i..i + 3) {
+            Some([b, g, rr]) => (i32::from(*rr), i32::from(*g), i32::from(*b)),
             _ => (0, 0, 0),
         }
     };
-
-    for (y, row) in luma.chunks_exact_mut(pwu).enumerate() {
-        for (x, out_px) in row.iter_mut().enumerate() {
-            let (r, g, b) = px(x, y);
-            *out_px = clamp((Y_R * r + Y_G * g + Y_B * b + 128) >> 8);
-        }
-    }
-    for (cy, row) in chroma.chunks_exact_mut(pwu).enumerate() {
-        for (cx, pair) in row.chunks_exact_mut(2).enumerate() {
-            // Average of the 2 x 2 block this chroma sample covers.
-            let (mut r, mut g, mut b) = (0, 0, 0);
-            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                let (pr, pg, pb) = px(cx * 2 + dx, cy * 2 + dy);
-                r += pr;
-                g += pg;
-                b += pb;
+    let lum = |(r, g, b): (i32, i32, i32)| clamp((Y_R * r + Y_G * g + Y_B * b + 128) >> 8);
+    let pairs = luma
+        .chunks_exact_mut(2 * pw)
+        .zip(chroma.chunks_exact_mut(pw));
+    for (k, (lrows, crow)) in pairs.enumerate() {
+        let y0 = (first_pair + k) * 2;
+        let (r0, r1) = (row(y0), row(y0 + 1));
+        let (l0, l1) = lrows.split_at_mut(pw);
+        let blocks = l0
+            .chunks_exact_mut(2)
+            .zip(l1.chunks_exact_mut(2))
+            .zip(crow.chunks_exact_mut(2))
+            .enumerate();
+        for (cx, ((top, bottom), uv)) in blocks {
+            let x = cx * 2;
+            let p = [
+                pixel(r0, x),
+                pixel(r0, x + 1),
+                pixel(r1, x),
+                pixel(r1, x + 1),
+            ];
+            if let ([t0, t1], [b0, b1]) = (top, bottom) {
+                *t0 = lum(p[0]);
+                *t1 = lum(p[1]);
+                *b0 = lum(p[2]);
+                *b1 = lum(p[3]);
             }
+            // Average of the 2 x 2 block this chroma sample covers.
+            let (r, g, b) = p
+                .iter()
+                .fold((0, 0, 0), |(r, g, b), q| (r + q.0, g + q.1, b + q.2));
             let u = (U_R * r + U_G * g + U_B * b + 512) >> 10;
             let v = (V_R * r + V_G * g + V_B * b + 512) >> 10;
-            if let [pu, pv] = pair {
+            if let [pu, pv] = uv {
                 *pu = clamp(u + 128);
                 *pv = clamp(v + 128);
             }
         }
     }
-    Some((pw, ph))
 }
 
 /// Splits an NV12 picture (`stride` bytes per row, luma rows then the
@@ -132,6 +193,84 @@ mod tests {
             }
         }
         bgra
+    }
+
+    /// The earlier, one-pixel-at-a-time conversion (the new one must match it).
+    /// Converts a `width` x `height` BGRA picture (4 bytes per pixel, rows
+    /// packed) into NV12 at the padded size ([`padded`]), into `out`. The
+    /// padding repeats the last column and row, so the edges stay clean.
+    ///
+    /// Returns the padded width and height, or `None` when `bgra` is too short.
+    fn reference_nv12(
+        bgra: &[u8],
+        width: u16,
+        height: u16,
+        out: &mut Vec<u8>,
+    ) -> Option<(u16, u16)> {
+        let (w, h) = (usize::from(width), usize::from(height));
+        if w == 0 || h == 0 || bgra.len() < w * h * 4 {
+            return None;
+        }
+        let (pw, ph) = (padded(width), padded(height));
+        let (pwu, phu) = (usize::from(pw), usize::from(ph));
+        out.clear();
+        out.resize(pwu * phu * 3 / 2, 0);
+        let (luma, chroma) = out.split_at_mut(pwu * phu);
+
+        // Source pixel for padded coordinates (edges repeated).
+        let px = |x: usize, y: usize| -> (i32, i32, i32) {
+            let i = (y.min(h - 1) * w + x.min(w - 1)) * 4;
+            match bgra.get(i..i + 3) {
+                Some([b, g, r]) => (i32::from(*r), i32::from(*g), i32::from(*b)),
+                _ => (0, 0, 0),
+            }
+        };
+
+        for (y, row) in luma.chunks_exact_mut(pwu).enumerate() {
+            for (x, out_px) in row.iter_mut().enumerate() {
+                let (r, g, b) = px(x, y);
+                *out_px = clamp((Y_R * r + Y_G * g + Y_B * b + 128) >> 8);
+            }
+        }
+        for (cy, row) in chroma.chunks_exact_mut(pwu).enumerate() {
+            for (cx, pair) in row.chunks_exact_mut(2).enumerate() {
+                // Average of the 2 x 2 block this chroma sample covers.
+                let (mut r, mut g, mut b) = (0, 0, 0);
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let (pr, pg, pb) = px(cx * 2 + dx, cy * 2 + dy);
+                    r += pr;
+                    g += pg;
+                    b += pb;
+                }
+                let u = (U_R * r + U_G * g + U_B * b + 512) >> 10;
+                let v = (V_R * r + V_G * g + V_B * b + 512) >> 10;
+                if let [pu, pv] = pair {
+                    *pu = clamp(u + 128);
+                    *pv = clamp(v + 128);
+                }
+            }
+        }
+        Some((pw, ph))
+    }
+
+    #[test]
+    fn the_split_conversion_matches_the_simple_one() {
+        for (w, h) in [
+            (70, 37),
+            (16, 16),
+            (1920, 1080),
+            (2560, 1440),
+            (1366, 768),
+            (33, 300),
+        ] {
+            let bgra = picture(w, h);
+            let (mut fast, mut simple) = (Vec::new(), Vec::new());
+            assert_eq!(
+                bgra_to_nv12(&bgra, w, h, &mut fast),
+                reference_nv12(&bgra, w, h, &mut simple)
+            );
+            assert!(fast == simple, "{w}x{h} differs");
+        }
     }
 
     #[test]

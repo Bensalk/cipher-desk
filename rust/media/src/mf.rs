@@ -26,11 +26,11 @@ use windows::Win32::Media::MediaFoundation::{
     eAVEncCommonRateControlMode_LowDelayVBR, eAVEncH264VProfile_Main, CLSID_MSH264DecoderMFT,
     CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
     CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
-    CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate,
-    IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform,
-    METransformHaveOutput, METransformNeedInput, MFCreateDXGIDeviceManager, MFCreateMediaType,
-    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFStartup, MFTEnumEx,
-    MFT_FRIENDLY_NAME_Attribute, MFVideoFormat_H264, MFVideoFormat_NV12,
+    CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVEncVideoMaxQP, CODECAPI_AVLowLatencyMode,
+    ICodecAPI, IMFActivate, IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFSample,
+    IMFTransform, METransformHaveOutput, METransformNeedInput, MFCreateDXGIDeviceManager,
+    MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFStartup,
+    MFTEnumEx, MFT_FRIENDLY_NAME_Attribute, MFVideoFormat_H264, MFVideoFormat_NV12,
     MFVideoInterlace_Progressive, MFSTARTUP_LITE, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG,
     MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
     MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
@@ -60,6 +60,15 @@ const OUTPUT_WAIT: Duration = Duration::from_millis(150);
 /// A picture that does not depend on earlier ones at least this often (in
 /// pictures: about every 5 seconds), so the viewer's picture heals by itself.
 const KEY_FRAME_EVERY: u32 = 150;
+
+/// [`crate::max_quantiser`] for the padded size the encoder works at.
+fn max_quantiser_for(bitrate: u32, width: u32, height: u32) -> u32 {
+    crate::max_quantiser(
+        bitrate,
+        u16::try_from(width).unwrap_or(u16::MAX),
+        u16::try_from(height).unwrap_or(u16::MAX),
+    )
+}
 
 fn failed(what: &str, e: &windows::core::Error) -> MediaError {
     MediaError::Failed(format!("{what}: {:#010x}", e.code().0))
@@ -384,6 +393,8 @@ struct OpenEncoder {
     events: Option<IMFMediaEventGenerator>,
     /// Pictures the asynchronous encoder asked for and has not had yet.
     wanted: u32,
+    /// The roughness limit the encoder took (51: none, its own choice).
+    max_qp: u32,
     name: String,
     hardware: bool,
     started: Instant,
@@ -421,7 +432,7 @@ impl Encoder {
         while let Some(c) = list.pop() {
             match OpenEncoder::open(&c, width, height, bitrate) {
                 Ok(current) => {
-                    tracing::info!(encoder = %current.name, hardware = current.hardware, width, height, kbps = bitrate / 1000, "video encoder ready");
+                    tracing::info!(encoder = %current.name, hardware = current.hardware, width, height, kbps = bitrate / 1000, max_qp = current.max_qp, "video encoder ready");
                     return Ok(Self {
                         current,
                         spare: list,
@@ -451,10 +462,15 @@ impl Encoder {
     /// does not take a new rate (it keeps the old one).
     pub(crate) fn set_bitrate(&mut self, bitrate: u32) -> bool {
         self.bitrate = bitrate;
-        self.current
-            .codec
-            .as_ref()
-            .is_some_and(|api| set_codec_value(api, &CODECAPI_AVEncCommonMeanBitRate, bitrate))
+        let Some(api) = self.current.codec.as_ref() else {
+            return false;
+        };
+        let taken = set_codec_value(api, &CODECAPI_AVEncCommonMeanBitRate, bitrate);
+        let qp = max_quantiser_for(bitrate, self.width, self.height);
+        if qp != self.current.max_qp && set_codec_value(api, &CODECAPI_AVEncVideoMaxQP, qp) {
+            self.current.max_qp = qp;
+        }
+        taken
     }
 
     /// H.264 for the pictures the encoder finished during this call (which
@@ -507,6 +523,8 @@ impl OpenEncoder {
             }
         }
         let codec = t.cast::<ICodecAPI>().ok();
+        // The encoder's own choice until it takes ours.
+        let mut max_qp = crate::NO_QUANTISER_LIMIT;
         if let Some(api) = &codec {
             let _ = set_codec_value(api, &CODECAPI_AVLowLatencyMode, 1);
             let _ = set_codec_value(
@@ -515,6 +533,10 @@ impl OpenEncoder {
                 eAVEncCommonRateControlMode_LowDelayVBR.0 as u32,
             );
             let _ = set_codec_value(api, &CODECAPI_AVEncCommonMeanBitRate, bitrate);
+            let qp = max_quantiser_for(bitrate, width, height);
+            if set_codec_value(api, &CODECAPI_AVEncVideoMaxQP, qp) {
+                max_qp = qp;
+            }
             let _ = set_codec_value(api, &CODECAPI_AVEncMPVDefaultBPictureCount, 0);
             let _ = set_codec_value(api, &CODECAPI_AVEncMPVGOPSize, KEY_FRAME_EVERY);
         }
@@ -557,6 +579,7 @@ impl OpenEncoder {
             codec,
             events,
             wanted: 0,
+            max_qp,
             name: c.name.clone(),
             hardware: c.hardware,
             started: Instant::now(),
@@ -744,6 +767,20 @@ pub(crate) struct Decoder {
     stats: DecodeStats,
 }
 
+/// Whether the decoder held a picture back, and how it came out.
+#[derive(Clone, Copy)]
+enum HeldBack {
+    No,
+    /// It came out by looking again after this long.
+    CameLater(Duration),
+    /// It had to be asked for; this long in all.
+    Asked(Duration),
+}
+
+/// How long the viewer looks again for a held-back picture before asking
+/// the decoder for it.
+const LOOK_AGAIN_FOR: Duration = Duration::from_millis(4);
+
 /// Counts for the viewer's video timing summary (one line every 5 seconds).
 #[derive(Default)]
 struct DecodeStats {
@@ -751,21 +788,43 @@ struct DecodeStats {
     pictures: u32,
     total: Duration,
     max: Duration,
+    /// Pictures the decoder held back and was asked to hand over.
+    held: u32,
+    /// Of those, how many came out by looking again (without asking).
+    came_later: u32,
+    /// Time spent waiting for held-back pictures.
+    held_wait: Duration,
 }
 
 impl DecodeStats {
-    fn note(&mut self, took: Duration) {
+    fn note(&mut self, took: Duration, wait: HeldBack) {
         let since = *self.since.get_or_insert_with(Instant::now);
         self.pictures += 1;
         self.total += took;
         self.max = self.max.max(took);
+        match wait {
+            HeldBack::No => {}
+            HeldBack::CameLater(t) => {
+                self.held += 1;
+                self.came_later += 1;
+                self.held_wait += t;
+            }
+            HeldBack::Asked(t) => {
+                self.held += 1;
+                self.held_wait += t;
+            }
+        }
         if since.elapsed() >= Duration::from_secs(5) {
             let secs = since.elapsed().as_secs_f64();
             tracing::info!(
-                "video viewer: {:.1} pictures/s unpacked, unpack avg {} ms (max {} ms)",
+                "video viewer: {:.1} pictures/s unpacked, unpack avg {} ms (max {} ms), held back {} of {} ({} came by looking again), waiting for them avg {} ms",
                 f64::from(self.pictures) / secs,
                 self.total.as_millis() / u128::from(self.pictures.max(1)),
                 self.max.as_millis(),
+                self.held,
+                self.pictures,
+                self.came_later,
+                self.held_wait.as_millis() / u128::from(self.held.max(1)),
             );
             *self = Self {
                 since: Some(Instant::now()),
@@ -866,7 +925,7 @@ impl OpenDecoder {
         })
     }
 
-    fn decode(&mut self, data: &[u8]) -> windows::core::Result<Option<Yuv420Frame>> {
+    fn decode(&mut self, data: &[u8]) -> windows::core::Result<(Option<Yuv420Frame>, HeldBack)> {
         self.last_time += FRAME_TIME;
         let sample = sample_from(data, self.last_time)?;
         let mut picture = None;
@@ -889,14 +948,28 @@ impl OpenDecoder {
                 break;
             }
         }
+        let mut held = HeldBack::No;
         if picture.is_none() && sent {
-            // The decoder holds the picture back for later ones: ask for it now.
-            // SAFETY: a standard message; the decoder then gives out what it
-            // holds and keeps decoding the stream that follows.
-            unsafe { self.tf.t.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0) }?;
-            picture = self.read_pictures()?;
+            let waiting = Instant::now();
+            // The graphics chip may just be finishing it: look again for a
+            // moment before asking for it (asking makes the decoder hand over
+            // everything it holds, which is slow).
+            while picture.is_none() && waiting.elapsed() < LOOK_AGAIN_FOR {
+                std::thread::sleep(Duration::from_millis(1));
+                picture = self.read_pictures()?;
+            }
+            if picture.is_some() {
+                held = HeldBack::CameLater(waiting.elapsed());
+            } else {
+                // The decoder holds the picture back for later ones: ask for it now.
+                // SAFETY: a standard message; the decoder then gives out what it
+                // holds and keeps decoding the stream that follows.
+                unsafe { self.tf.t.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0) }?;
+                picture = self.read_pictures()?;
+                held = HeldBack::Asked(waiting.elapsed());
+            }
         }
-        Ok(picture)
+        Ok((picture, held))
     }
 
     /// Reads every finished picture; returns the newest.
@@ -955,7 +1028,11 @@ impl Decoder {
         if self.inner.is_none() && !self.failed {
             match open_decoder() {
                 Ok((d, on)) => {
-                    tracing::info!(graphics_chip = %on, "video decoder ready");
+                    tracing::info!(
+                        graphics_chip = %on,
+                        own_buffers = d.tf.provides_samples,
+                        "video decoder ready"
+                    );
                     self.inner = Some(d);
                 }
                 Err(e) => {
@@ -1118,8 +1195,9 @@ impl H264Decoder for Decoder {
             return Err(DecoderError::msg("no video decoder"));
         };
         let result = d.decode(data);
-        self.stats.note(started.elapsed());
-        match result {
+        let held = result.as_ref().map_or(HeldBack::No, |(_, h)| *h);
+        self.stats.note(started.elapsed(), held);
+        match result.map(|(p, _)| p) {
             Ok(Some(frame)) => Ok(frame),
             Ok(None) => {
                 tracing::debug!(bytes = data.len(), "video decode gave no picture");

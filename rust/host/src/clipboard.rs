@@ -232,6 +232,27 @@ impl CliprdrBackendFactory for HostClipboard {
 
 impl CliprdrServerFactory for HostClipboard {}
 
+/// Milliseconds since 1970 (compared with `own_write_ms`).
+fn now_ms() -> u64 {
+    u64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis(),
+    )
+    .unwrap_or(u64::MAX)
+}
+
+/// A file announcement from the viewer this soon after we put received
+/// files on the clipboard is an echo of that write, not a new copy.
+const ECHO_WINDOW_MS: u64 = 3_000;
+
+/// True when a file announcement at `now_ms` is only the echo of our write
+/// of received files at `write_ms` (0: never written).
+fn is_echo_of_our_write(write_ms: u64, now_ms: u64) -> bool {
+    write_ms > 0 && now_ms.saturating_sub(write_ms) < ECHO_WINDOW_MS
+}
+
 /// Received files are only meant to be pasted (Ctrl+V) where the user wants
 /// them. Once something else has replaced them on the clipboard, they can no
 /// longer be pasted, so they are deleted from the Received folder instead of
@@ -741,11 +762,21 @@ impl CliprdrBackend for Backend {
             // initiation so a new transfer does not replace them before the
             // user can Ctrl+V in Explorer.
             if self.inner.hdrop_pending.load(Ordering::Relaxed) {
-                tracing::info!(
-                    "host clip: viewer announced files but hdrop_pending — \
-                     skipping SendInitiatePaste to protect CF_HDROP"
-                );
-                return;
+                let write_ms = self.inner.own_write_ms.load(Ordering::Relaxed);
+                if is_echo_of_our_write(write_ms, now_ms()) {
+                    tracing::info!(
+                        "host clip: viewer announced files right after we wrote received \
+                         files — skipping SendInitiatePaste to protect CF_HDROP"
+                    );
+                    return;
+                }
+                // Long after our write: the viewer's user copied new files on
+                // purpose. Take them (they replace the earlier ones on the
+                // clipboard, as any new copy does).
+                tracing::info!("host clip: viewer copied new files; taking them");
+                if self.inner.hdrop_pending.swap(false, Ordering::Relaxed) {
+                    forget_received_if_gone(&self.inner);
+                }
             }
             self.inner
                 .send(ClipboardMessage::SendInitiatePaste(file_format.id()));
@@ -1600,7 +1631,17 @@ mod winclip {
 
 #[cfg(test)]
 mod tests {
-    use super::decode_unicode_text;
+    use super::{decode_unicode_text, is_echo_of_our_write};
+
+    #[test]
+    fn a_new_copy_on_the_viewer_is_taken_after_the_echo_window() {
+        // Never wrote received files: nothing is an echo.
+        assert!(!is_echo_of_our_write(0, 10_000));
+        // Right after our write: an echo, skipped.
+        assert!(is_echo_of_our_write(10_000, 11_000));
+        // Minutes later: the viewer's user copied new files.
+        assert!(!is_echo_of_our_write(10_000, 300_000));
+    }
 
     #[test]
     fn decodes_utf16_with_terminator() {

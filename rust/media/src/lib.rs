@@ -98,6 +98,28 @@ pub fn max_bitrate(width: u16, height: u16) -> u32 {
     (u32::from(width) * u32::from(height) * 3).clamp(2_000_000, 16_000_000)
 }
 
+/// The roughest the encoder may make a picture (its largest quantiser) for
+/// `bitrate` on a `width` x `height` screen. With plenty of bits, a limit
+/// keeps text sharp instead of letting the encoder save bits it was
+/// allowed to use; on a slow line the limit goes, so the line is not
+/// overrun. 51 means no limit (H.264's largest quantiser).
+#[must_use]
+pub fn max_quantiser(bitrate: u32, width: u16, height: u16) -> u32 {
+    let start = start_bitrate(width, height);
+    if bitrate >= start {
+        SHARP_QUANTISER
+    } else if bitrate >= start / 2 {
+        FAIR_QUANTISER
+    } else {
+        NO_QUANTISER_LIMIT
+    }
+}
+
+/// Quantiser limits for [`max_quantiser`] (lower is sharper).
+const SHARP_QUANTISER: u32 = 30;
+const FAIR_QUANTISER: u32 = 36;
+pub const NO_QUANTISER_LIMIT: u32 = 51;
+
 /// What one [`VideoEncoder::encode`] call gave back.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Encoded {
@@ -106,6 +128,9 @@ pub struct Encoded {
     /// How many pictures that is. A graphics chip gives each picture out a
     /// little later, so this can be 0 now and 2 on the next call.
     pub pictures: u32,
+    /// How long turning the screen picture into the encoder's colours took
+    /// (the rest of the call is the encoder itself).
+    pub convert: std::time::Duration,
 }
 
 /// Turns screen pictures of one size into H.264.
@@ -226,17 +251,23 @@ impl VideoEncoder {
         if self.fail_for_test {
             return Err(MediaError::Failed("read: failure for a test".into()));
         }
+        let started = std::time::Instant::now();
         let Some(_) = yuv::bgra_to_nv12(bgra, self.width, self.height, &mut self.nv12) else {
             return Err(MediaError::Failed("picture has the wrong size".into()));
         };
+        let convert = started.elapsed();
         #[cfg(windows)]
         {
             let (h264, pictures) = self.inner.encode(&self.nv12, key_frame)?;
-            Ok(Encoded { h264, pictures })
+            Ok(Encoded {
+                h264,
+                pictures,
+                convert,
+            })
         }
         #[cfg(not(windows))]
         {
-            let _ = key_frame;
+            let _ = (key_frame, convert);
             Err(MediaError::Unavailable)
         }
     }
@@ -299,6 +330,17 @@ mod tests {
         assert_eq!(start_bitrate(320, 200), min_bitrate());
         assert_eq!(max_bitrate(7680, 4320), 16_000_000);
         assert_eq!(start_bitrate(3840, 2160), 5_000_000);
+    }
+
+    #[test]
+    fn the_quality_limit_follows_the_rate() {
+        let (w, h) = (2560, 1440);
+        let start = start_bitrate(w, h);
+        assert_eq!(max_quantiser(max_bitrate(w, h), w, h), 30);
+        assert_eq!(max_quantiser(start, w, h), 30);
+        assert_eq!(max_quantiser(start / 2, w, h), 36);
+        // A slow line: no limit, so the encoder can stay within the line.
+        assert_eq!(max_quantiser(min_bitrate(), w, h), NO_QUANTISER_LIMIT);
     }
 
     #[test]

@@ -109,6 +109,24 @@ impl Report {
     }
 }
 
+/// Writes why a command failed to the `--result` file (when one was given),
+/// so the app can show the reason: a command started through the admin
+/// prompt can't hand its error output back.
+pub fn report_error(e: &anyhow::Error) {
+    let mut r = Report::default();
+    r.set("ERROR", &one_line(&format!("{e:#}")));
+    r.finish("");
+}
+
+/// `text` on one line (the result file has one `KEY=value` per line).
+fn one_line(text: &str) -> String {
+    text.split(['\r', '\n'])
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn manager(access: ServiceManagerAccess) -> anyhow::Result<ServiceManager> {
     ServiceManager::local_computer(None::<&str>, access)
         .map_err(|e| anyhow::anyhow!("open the service manager (need administrator): {e}"))
@@ -153,7 +171,10 @@ fn stop_and_wait(service: &windows_service::service::Service) {
 }
 
 /// Copies this program to [`installed_exe`] (unless it already runs from
-/// there), retrying while the old copy is still closing.
+/// there), retrying while the old copy is still closing. If an old copy keeps
+/// running (a leftover from before), it is ended; if the file still can't be
+/// replaced, the old file is moved aside (Windows allows renaming a program
+/// that is running) and removed on the next update.
 fn copy_program(target: &std::path::Path) -> anyhow::Result<()> {
     let exe = std::env::current_exe().context("find this program")?;
     if same_file(&exe, target) {
@@ -164,21 +185,73 @@ fn copy_program(target: &std::path::Path) -> anyhow::Result<()> {
         anyhow::bail!("the program folder is a link; not installing there");
     }
     std::fs::create_dir_all(dir).context("create the program folder")?;
+    let aside = target.with_extension("old");
+    // Left from an earlier update that had to move a running copy aside.
+    let _ = std::fs::remove_file(&aside);
     let tmp = target.with_extension("new");
     std::fs::copy(&exe, &tmp).context("copy the service program")?;
-    let mut last = None;
-    for _ in 0..20 {
-        match std::fs::rename(&tmp, target) {
-            Ok(()) => return Ok(()),
-            Err(e) => last = Some(e),
+    let try_replace = |tries: u32| -> Option<std::io::Error> {
+        let mut last = None;
+        for _ in 0..tries {
+            match std::fs::rename(&tmp, target) {
+                Ok(()) => return None,
+                Err(e) => last = Some(e),
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
         }
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        last
+    };
+    let Some(first) = try_replace(4) else {
+        return Ok(());
+    };
+    tracing::info!(error = %first, "the old service program is still in use; ending leftover copies");
+    end_leftover_copies(target);
+    let Some(second) = try_replace(6) else {
+        return Ok(());
+    };
+    // Still in use: move it aside and put the new one in its place.
+    if std::fs::rename(target, &aside).is_ok() && std::fs::rename(&tmp, target).is_ok() {
+        tracing::info!("the old service program was moved aside; it goes with the next update");
+        return Ok(());
     }
     let _ = std::fs::remove_file(&tmp);
     Err(anyhow::anyhow!(
-        "replace the service program: {}",
-        last.map_or_else(String::new, |e| e.to_string())
+        "the old service program is still in use and could not be replaced ({second}). \
+         Restart this PC, then press Update again"
     ))
+}
+
+/// Ends every running copy of the installed service program (leftovers that
+/// did not close with the service). Uses Windows PowerShell; the path is
+/// passed in an environment variable, never inside the command text.
+fn end_leftover_copies(target: &std::path::Path) {
+    let Some(windir) = std::env::var_os("SystemRoot") else {
+        return;
+    };
+    let powershell = std::path::Path::new(&windir)
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe");
+    let ended = std::process::Command::new(powershell)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-Process -Name 'cipher-desk-host-service' -ErrorAction SilentlyContinue | \
+             Where-Object { $_.Path -eq $env:CIPHER_DESK_OLD_PROGRAM } | \
+             Stop-Process -Force -ErrorAction SilentlyContinue",
+        ])
+        .env("CIPHER_DESK_OLD_PROGRAM", target)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !ended {
+        tracing::warn!("could not end leftover copies of the service program");
+    }
+    // Windows needs a moment to release the file after a program ends.
+    std::thread::sleep(std::time::Duration::from_secs(1));
 }
 
 /// Only administrators and Windows itself may stop, change or remove the
