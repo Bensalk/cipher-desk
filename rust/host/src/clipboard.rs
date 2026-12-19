@@ -232,17 +232,6 @@ impl CliprdrBackendFactory for HostClipboard {
 
 impl CliprdrServerFactory for HostClipboard {}
 
-/// Milliseconds since 1970 (compared with `own_write_ms`).
-fn now_ms() -> u64 {
-    u64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis(),
-    )
-    .unwrap_or(u64::MAX)
-}
-
 /// A file announcement from the viewer this soon after we put received
 /// files on the clipboard is an echo of that write, not a new copy.
 const ECHO_WINDOW_MS: u64 = 3_000;
