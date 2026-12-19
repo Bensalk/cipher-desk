@@ -238,10 +238,26 @@ const RECENT_PICTURES: usize = 4;
 const WHOLE_REPAINT_EVERY: Duration = Duration::from_secs(2);
 
 /// Pictures that may be on their way to the viewer before the host waits for
-/// its confirmations (the pipeline's own default is 3). A few cover the round
-/// trip over the internet; many more only make a queue, and the viewer then
-/// shows pictures that are already old.
-const MAX_IN_FLIGHT: u32 = 6;
+/// its confirmations (the pipeline's own default is 3): enough to cover the
+/// line's usual round trip at full frame rate ([`in_flight_for`]). Fewer made
+/// the host wait (and skip pictures) on every longer round trip, so video
+/// ran at well under its frame rate on lines with room to spare; many more
+/// only make a queue, and the viewer then shows pictures that are already old.
+const MIN_IN_FLIGHT: u32 = 6;
+const MAX_IN_FLIGHT: u32 = 16;
+/// Time between pictures at full frame rate (ms).
+const PICTURE_EVERY_MS: f32 = 33.0;
+
+/// Pictures allowed on the way for a usual round trip of `usual_ms`: the
+/// round trip's worth of pictures at full frame rate, plus a few for the
+/// viewer's own time to show them.
+fn in_flight_for(usual_ms: Option<f32>) -> u32 {
+    let Some(ms) = usual_ms.filter(|m| m.is_finite() && *m > 0.0) else {
+        return MIN_IN_FLIGHT;
+    };
+    let pictures = (ms / PICTURE_EVERY_MS).ceil() as u32 + 3;
+    pictures.clamp(MIN_IN_FLIGHT, MAX_IN_FLIGHT)
+}
 
 /// How often [`RateControl`] looks at the round trip.
 const RATE_CHECK_EVERY: Duration = Duration::from_millis(500);
@@ -255,10 +271,14 @@ const RATE_UP_AFTER: Duration = Duration::from_secs(3);
 const LINE_FULL_SHARE: f64 = 0.6;
 /// A round trip above this (ms) counts as a full line whatever was sent.
 const VERY_SLOW_MS: f32 = 1000.0;
+/// The round trip counts as grown (pictures queue on the way) above the
+/// usual one times this, plus the margin.
+const SLOW_FACTOR: f32 = 2.0;
+const SLOW_MARGIN_MS: f32 = 60.0;
 
 /// Keeps the video's bits per second to what the line carries. When the round
-/// trip grows well past its usual value (pictures queue on the way) or
-/// pictures had to be skipped, it steps down at once; after a calm while it
+/// trip grows well past its usual value while the line is in full use
+/// (pictures queue on the way), it steps down; after a calm while it
 /// steps up again, so a good line gets a sharper picture.
 #[derive(Debug)]
 pub(crate) struct RateControl {
@@ -298,6 +318,11 @@ impl RateControl {
         self.bitrate
     }
 
+    /// The usual round trip on this line (ms), once known.
+    pub(crate) fn usual_round_trip(&self) -> Option<f32> {
+        self.usual
+    }
+
     /// New limits (another screen size); the rate stays inside them.
     pub(crate) fn set_bounds(&mut self, min: u32, max: u32) {
         self.min = min;
@@ -326,7 +351,8 @@ impl RateControl {
         }
         let since = self.last_check.map(|t| now.duration_since(t));
         self.last_check = Some(now);
-        let skipped = std::mem::take(&mut self.skipped) > 0;
+        // Counted for the summary only (see below).
+        self.skipped = 0;
         let sent = std::mem::take(&mut self.sent);
         // Bits per second that really went out since the last check.
         let sent_rate = since
@@ -340,7 +366,7 @@ impl RateControl {
                 } else {
                     usual + (rtt - usual) * 0.02
                 });
-                rtt > usual * 1.5 + 60.0
+                rtt > usual * SLOW_FACTOR + SLOW_MARGIN_MS
             }
             (Some(rtt), None) => {
                 self.usual = Some(rtt);
@@ -354,7 +380,12 @@ impl RateControl {
         // answer counts as a full line either way.
         let line_full = sent_rate >= f64::from(self.bitrate) * LINE_FULL_SHARE
             || round_trip.is_some_and(|rtt| rtt > VERY_SLOW_MS);
-        if slow || skipped {
+        // A skipped picture alone says nothing about the line: the host waits
+        // for the viewer's confirmations (see [`in_flight_for`]), and a busy
+        // viewer or a long but steady round trip fills that wait without the
+        // line being full. Counting skips here pushed the rate down to the
+        // floor (and kept it there) on lines with room to spare.
+        if slow {
             self.calm_since = now;
             if !line_full {
                 return None;
@@ -589,7 +620,8 @@ impl VideoSender {
             if !gfx.is_ready() || !gfx.supports_avc420() {
                 return Sent::NotVideo(frame);
             }
-            gfx.set_max_frames_in_flight(MAX_IN_FLIGHT);
+            let usual = self.rate.as_ref().and_then(RateControl::usual_round_trip);
+            gfx.set_max_frames_in_flight(in_flight_for(usual));
             if gfx.should_backpressure() {
                 // Give the confirmation a moment (without holding the
                 // pipeline: the network side needs it to take the reply).
@@ -865,6 +897,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_pictures_on_the_way_cover_the_round_trip() {
+        assert_eq!(in_flight_for(None), MIN_IN_FLIGHT);
+        // A local line: the least.
+        assert_eq!(in_flight_for(Some(20.0)), MIN_IN_FLIGHT);
+        // 160 ms over the internet: 5 pictures' time plus 3.
+        assert_eq!(in_flight_for(Some(160.0)), 8);
+        // Very long round trips stop at the most.
+        assert_eq!(in_flight_for(Some(2000.0)), MAX_IN_FLIGHT);
+    }
+
+    #[test]
+    fn skipped_pictures_on_a_steady_line_do_not_blur_the_picture() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut rate = RateControl::new(4_000_000, 500_000, 11_000_000, t0);
+        let _ = rate.update(at(0), Some(160.0));
+        // Pictures are skipped all the time, the line is used to the full
+        // rate, but the round trip stays where it usually is: no step down,
+        // and the rate still climbs when calm.
+        let mut ups = 0;
+        for i in 1..30u64 {
+            rate.note_sent(400_000);
+            rate.note_skipped();
+            if let Some(new) = rate.update(at(i * 600), Some(200.0)) {
+                assert!(new > 4_000_000, "stepped down to {new}");
+                ups += 1;
+            }
+        }
+        assert!(ups >= 3, "the rate should climb, climbed {ups} times");
+    }
+
+    #[test]
     fn the_rate_steps_down_when_pictures_queue_and_up_when_calm() {
         const FULL: usize = 10_000_000;
         let t0 = Instant::now();
@@ -887,11 +951,11 @@ mod tests {
         assert_eq!(rate.update(at(5500), Some(100.0)), Some(1_408_750));
         assert_eq!(rate.update(at(6000), Some(100.0)), None);
         assert_eq!(rate.update(at(8600), Some(100.0)), Some(1_620_005));
-        // Skipped pictures count as slow even without a round trip.
+        // Skipped pictures alone (no grown round trip) change nothing.
         rate.note_skipped();
         rate.note_sent(FULL);
-        assert_eq!(rate.update(at(9200), None), Some(1_134_000));
-        assert_eq!(rate.steps, 5);
+        assert_eq!(rate.update(at(9200), None), None);
+        assert_eq!(rate.steps, 4);
     }
 
     #[test]

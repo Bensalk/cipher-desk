@@ -2,6 +2,15 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.25 (20 Dec 2026) — test build
+
+### Fixed (Video test level)
+- **Smoother video over the internet.** The sharing PC allowed only a few pictures on their way at once and then waited for the viewer to confirm them. Over a longer round trip that limit was reached all the time, so pictures were skipped and video ran well below its frame rate, on fast and slow viewers alike. The number of pictures on the way now follows the line's usual round trip.
+- **The picture no longer stays blurry after skipped pictures.** Skipped pictures counted as a full line, which pushed the quality down to its lowest and kept it there. Now only a round trip that really grows while the line is in full use lowers the quality, and it climbs back when the line is calm.
+- **Copying a file no longer freezes the video.** A copy kept up to half a megabyte of file data on its way. Over a slow upload that took seconds to pass, and the video confirmations sent behind it waited just as long, so the picture froze and the copy itself could fail. A copy now keeps only about a fifth of a second of data on its way, measured from how fast its pieces really arrive.
+- **Steadier picture quality.** The video encoder now aims for a steady quality instead of the lowest possible delay (encoders that don't offer this keep the old mode; the log shows which).
+- The sharing PC needs **Update** on its Share screen page for these changes; the viewer needs this version too for the file copy fix.
+
 ## v1.2.24 (19 Dec 2026) — test build
 
 ### Changed (Video test level)

@@ -23,7 +23,8 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
 };
 use windows::Win32::Media::MediaFoundation::{
-    eAVEncCommonRateControlMode_LowDelayVBR, eAVEncH264VProfile_Main, CLSID_MSH264DecoderMFT,
+    eAVEncCommonRateControlMode_LowDelayVBR, eAVEncCommonRateControlMode_UnconstrainedVBR,
+    eAVEncH264VProfile_Main, CLSID_MSH264DecoderMFT,
     CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
     CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
     CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVEncVideoMaxQP, CODECAPI_AVLowLatencyMode,
@@ -395,6 +396,8 @@ struct OpenEncoder {
     wanted: u32,
     /// The roughness limit the encoder took (51: none, its own choice).
     max_qp: u32,
+    /// The encoder took the steady-quality mode (else the low-delay one).
+    steady: bool,
     name: String,
     hardware: bool,
     started: Instant,
@@ -432,7 +435,7 @@ impl Encoder {
         while let Some(c) = list.pop() {
             match OpenEncoder::open(&c, width, height, bitrate) {
                 Ok(current) => {
-                    tracing::info!(encoder = %current.name, hardware = current.hardware, width, height, kbps = bitrate / 1000, max_qp = current.max_qp, "video encoder ready");
+                    tracing::info!(encoder = %current.name, hardware = current.hardware, width, height, kbps = bitrate / 1000, max_qp = current.max_qp, steady_quality = current.steady, "video encoder ready");
                     return Ok(Self {
                         current,
                         spare: list,
@@ -525,13 +528,26 @@ impl OpenEncoder {
         let codec = t.cast::<ICodecAPI>().ok();
         // The encoder's own choice until it takes ours.
         let mut max_qp = crate::NO_QUANTISER_LIMIT;
+        let mut steady = false;
         if let Some(api) = &codec {
             let _ = set_codec_value(api, &CODECAPI_AVLowLatencyMode, 1);
-            let _ = set_codec_value(
+            // Steady quality: the low-delay mode lets the encoder make any
+            // picture rougher to hit the rate exactly, even with room to
+            // spare on the line. Responsiveness is kept by the host itself
+            // (the rate it sets, and waiting for the viewer). Encoders that
+            // don't offer it keep the low-delay mode.
+            steady = set_codec_value(
                 api,
                 &CODECAPI_AVEncCommonRateControlMode,
-                eAVEncCommonRateControlMode_LowDelayVBR.0 as u32,
+                eAVEncCommonRateControlMode_UnconstrainedVBR.0 as u32,
             );
+            if !steady {
+                let _ = set_codec_value(
+                    api,
+                    &CODECAPI_AVEncCommonRateControlMode,
+                    eAVEncCommonRateControlMode_LowDelayVBR.0 as u32,
+                );
+            }
             let _ = set_codec_value(api, &CODECAPI_AVEncCommonMeanBitRate, bitrate);
             let qp = max_quantiser_for(bitrate, width, height);
             if set_codec_value(api, &CODECAPI_AVEncVideoMaxQP, qp) {
@@ -580,6 +596,7 @@ impl OpenEncoder {
             events,
             wanted: 0,
             max_qp,
+            steady,
             name: c.name.clone(),
             hardware: c.hardware,
             started: Instant::now(),

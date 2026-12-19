@@ -14,17 +14,75 @@ use ironrdp_cliprdr::pdu::{
 };
 
 /// Most bytes asked for in one piece. Files of any size travel as a series of
-/// pieces written straight to disk, so memory use stays small. Kept small: the
-/// other side sends a piece in one go, and video confirmations it sends after
-/// it wait behind it on the line, so big pieces held up the picture during a
-/// copy over a slow upload.
+/// pieces written straight to disk, so memory use stays small.
 pub const CHUNK: u32 = 128 * 1024;
 
-/// Pieces asked for before the first has arrived. Asking for one piece at a
-/// time made every piece wait a whole round trip, which is slow over the
-/// internet; a few on the way keep the connection busy, while each answer
-/// stays small enough not to hold up the picture.
+/// Smallest piece asked for (on a slow line pieces shrink so each answer
+/// passes quickly).
+const MIN_PIECE: u32 = 16 * 1024;
+
+/// Most pieces on the way at once.
 pub const PIECES_ON_THE_WAY: usize = 4;
+
+/// Bytes asked for before anything has arrived (the speed is not known yet).
+const START_ON_THE_WAY: u64 = 128 * 1024;
+/// Fewest and most bytes kept on the way.
+const MIN_ON_THE_WAY: u64 = 64 * 1024;
+const MAX_ON_THE_WAY: u64 = CHUNK as u64 * PIECES_ON_THE_WAY as u64;
+/// Bytes kept on the way are what the line carries in this time. The other
+/// side sends each answer in one go, and the video confirmations it sends
+/// wait behind whatever is queued: keeping the queue this short keeps the
+/// picture moving during a copy, even over a slow upload.
+const QUEUE_SECS: f64 = 0.2;
+/// How long the speed is measured before the amount on the way is adjusted.
+const MEASURE_EVERY: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// How many bytes a copy keeps on the way: follows the speed the pieces
+/// really arrive at, so the line never holds more than [`QUEUE_SECS`] of
+/// file data.
+#[derive(Debug)]
+struct Pace {
+    on_the_way: u64,
+    since: Option<std::time::Instant>,
+    bytes: u64,
+}
+
+impl Pace {
+    fn new() -> Self {
+        Self {
+            on_the_way: START_ON_THE_WAY,
+            since: None,
+            bytes: 0,
+        }
+    }
+
+    /// Size of each piece to ask for: at least two pieces fit on the way,
+    /// so the line stays busy while one answer travels.
+    fn piece(&self) -> u32 {
+        u32::try_from(self.on_the_way / 2)
+            .unwrap_or(CHUNK)
+            .clamp(MIN_PIECE, CHUNK)
+    }
+
+    /// `bytes` of a piece arrived at `now`.
+    fn arrived(&mut self, bytes: usize, now: std::time::Instant) {
+        let since = *self.since.get_or_insert(now);
+        self.bytes = self.bytes.saturating_add(bytes as u64);
+        let took = now.duration_since(since);
+        if took < MEASURE_EVERY {
+            return;
+        }
+        let speed = self.bytes as f64 / took.as_secs_f64();
+        // Grow at most double per step (the speed seen is held back by the
+        // amount on the way), shrink at once.
+        let wanted = (speed * QUEUE_SECS) as u64;
+        self.on_the_way = wanted
+            .min(self.on_the_way.saturating_mul(2))
+            .clamp(MIN_ON_THE_WAY, MAX_ON_THE_WAY);
+        self.since = Some(now);
+        self.bytes = 0;
+    }
+}
 
 /// Request ids for pieces, unique across copies, so an answer meant for an
 /// earlier or stopped copy is never taken for a piece of this one.
@@ -326,6 +384,7 @@ pub struct Receiver {
     received: u64,
     /// Last progress reported ([`Receiver::progress`]), in percent.
     reported: u8,
+    pace: Pace,
 }
 
 impl Receiver {
@@ -383,6 +442,7 @@ impl Receiver {
             total_bytes,
             received: 0,
             reported: 0,
+            pace: Pace::new(),
         };
         let step = r.advance();
         (r, step)
@@ -404,6 +464,7 @@ impl Receiver {
             self.abandon();
             return Some(self.advance());
         };
+        self.pace.arrived(bytes.len(), std::time::Instant::now());
         cur.early.insert(stream_id, bytes.to_vec());
         // Write every piece that is next in line.
         let mut finished = false;
@@ -519,20 +580,27 @@ impl Receiver {
         Step::Done(std::mem::take(&mut self.top_level))
     }
 
-    /// Requests that keep up to [`PIECES_ON_THE_WAY`] pieces of the current
-    /// file on the way (one at a time when its size is unknown).
+    /// Requests that keep the paced amount of the current file on the way
+    /// (one piece at a time when its size is unknown).
     fn requests(&mut self) -> Vec<FileContentsRequest> {
         let data_id = self.data_id;
+        let budget = self.pace.on_the_way;
+        let piece = self.pace.piece();
         let Some(cur) = self.current.as_mut() else {
             return Vec::new();
         };
-        let window = if cur.size.is_some() {
-            PIECES_ON_THE_WAY
-        } else {
-            1
-        };
+        let known = cur.size.is_some();
         let mut out = Vec::new();
-        while cur.on_the_way.len() < window {
+        loop {
+            let waiting: u64 = cur.on_the_way.iter().map(|&(_, n)| u64::from(n)).sum();
+            let full = if known {
+                cur.on_the_way.len() >= PIECES_ON_THE_WAY || waiting >= budget
+            } else {
+                !cur.on_the_way.is_empty()
+            };
+            if full {
+                break;
+            }
             let left = match cur.size {
                 Some(size) => size.saturating_sub(cur.asked_to),
                 None => u64::from(CHUNK),
@@ -540,7 +608,8 @@ impl Receiver {
             if left == 0 {
                 break;
             }
-            let asked = u32::try_from(left.min(u64::from(CHUNK))).unwrap_or(CHUNK);
+            let size = if known { piece } else { CHUNK };
+            let asked = u32::try_from(left.min(u64::from(size))).unwrap_or(size);
             let stream_id = NEXT_STREAM.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             out.push(FileContentsRequest {
                 stream_id,
@@ -919,7 +988,8 @@ mod tests {
     #[test]
     fn several_pieces_are_asked_for_at_once_and_written_in_order() {
         let dst = tempfile_dir("window");
-        let size = u64::from(CHUNK) * 5 + 10;
+        let unit = u64::from(Pace::new().piece());
+        let size = unit * 5 + 10;
         let items = vec![RemoteItem {
             name: "big.bin".into(),
             relative_path: None,
@@ -930,38 +1000,64 @@ mod tests {
         let Step::Request(reqs) = step else {
             panic!("expected requests")
         };
-        assert_eq!(reqs.len(), PIECES_ON_THE_WAY);
+        assert_eq!(reqs.len(), 2, "two pieces on the way at the start");
         let piece = |r: &FileContentsRequest| {
-            let fill = u8::try_from(r.position / u64::from(CHUNK)).expect("small");
+            let fill = u8::try_from(r.position / unit).expect("small");
             vec![fill; usize::try_from(r.requested_size).expect("fits")]
         };
         // The second piece arrives first: nothing new is asked for yet.
         assert_eq!(rx.on_data(reqs[1].stream_id, Some(&piece(&reqs[1]))), None);
         // An answer that is not ours is ignored.
         assert_eq!(rx.on_data(u32::MAX, Some(b"zz")), None);
-        // The first piece: both are written, two more are asked for.
+        // The first piece: both are written, more are asked for.
         let Some(Step::Request(more)) = rx.on_data(reqs[0].stream_id, Some(&piece(&reqs[0])))
         else {
             panic!("expected more requests")
         };
-        assert_eq!(more.len(), 2);
-        assert_eq!(more[1].requested_size, 10);
-        let mut all: Vec<FileContentsRequest> = reqs[2..].to_vec();
-        all.extend(more);
+        let mut queue: std::collections::VecDeque<FileContentsRequest> = more.into();
         let mut last = None;
-        for r in &all {
-            last = rx.on_data(r.stream_id, Some(&piece(r)));
+        while let Some(r) = queue.pop_front() {
+            assert!(r.requested_size <= CHUNK);
+            match rx.on_data(r.stream_id, Some(&piece(&r))) {
+                Some(Step::Request(next)) => queue.extend(next),
+                other => last = other,
+            }
         }
         assert_eq!(last, Some(Step::Done(vec![dst.join("big.bin")])));
         let written = std::fs::read(dst.join("big.bin")).expect("file");
         assert_eq!(written.len() as u64, size);
-        for (i, chunk) in written.chunks(CHUNK as usize).enumerate() {
+        for (i, chunk) in written.chunks(usize::try_from(unit).expect("fits")).enumerate() {
             assert!(
                 chunk.iter().all(|&b| usize::from(b) == i),
                 "piece {i} out of place"
             );
         }
         let _ = std::fs::remove_dir_all(dst);
+    }
+
+    #[test]
+    fn a_slow_line_keeps_little_file_data_on_the_way() {
+        // About 1 Mbit/s: 125 KB a second.
+        let mut pace = Pace::new();
+        let t = std::time::Instant::now();
+        for i in 1..=20u64 {
+            pace.arrived(12_500, t + std::time::Duration::from_millis(i * 100));
+        }
+        assert_eq!(pace.on_the_way, MIN_ON_THE_WAY);
+        // Each answer is small, so a video confirmation never waits long.
+        assert!(u64::from(pace.piece()) <= MIN_ON_THE_WAY / 2);
+    }
+
+    #[test]
+    fn a_fast_line_keeps_the_most_on_the_way() {
+        // About 100 Mbit/s.
+        let mut pace = Pace::new();
+        let t = std::time::Instant::now();
+        for i in 1..=40u64 {
+            pace.arrived(1_250_000, t + std::time::Duration::from_millis(i * 100));
+        }
+        assert_eq!(pace.on_the_way, MAX_ON_THE_WAY);
+        assert_eq!(pace.piece(), CHUNK);
     }
 
     fn tempfile_dir(tag: &str) -> PathBuf {
