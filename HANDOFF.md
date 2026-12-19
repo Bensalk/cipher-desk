@@ -3,41 +3,37 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 19 Dec 2026 (v1.2.23 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
+_Last updated: 19 Dec 2026 (v1.2.24 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
-- **v1.2.23 TEST DRAFT (19 Dec), waiting for Bensal's test** (release run
-  50453759441 on `e2db688`; 10 assets; APK/MSI/ZIP checksums OK; same key).
+- **v1.2.24 TEST DRAFT (19 Dec), waiting for Bensal's test** (release run
+  50488765402 on `db1f266`, Android job re-run once for a Maven 429; 10
+  assets; APK/MSI/ZIP checksums OK; same key).
+  Draft: https://github.com/Bensalk/cipher-desk/releases/tag/untagged-7b12be33be9807379079
+  The sharing PC needs **Update**.
+  Why (his v1.2.23 logs, 2560x1440, wired): host now ~20 pictures/s (read-ahead
+  works; screen read ~29 ms is the slowest host step), max_qp=30 accepted, both
+  file copies arrived (the second "viewer copied new files; taking them"), the
+  service update worked. But the viewer (RTX 5080) has long stretches of ~60 ms
+  per picture (fast ~10 ms stretches between; "held back 0", so not DRAIN);
+  slow stretches coincide with tiny pictures (little change on screen); GPU
+  power saving suspected, unproven. Those queued pictures (round trip ~350 ms,
+  skips) made `RateControl` drop to the 500 kbit/s minimum while only ~3 of 11
+  Mbit/s were sent -> blur.
+  Changes: `RateControl::note_sent`; steps down only if the line is full (sent
+  >= 60% of the aim, `LINE_FULL_SHARE`) or round trip > 1 s (`VERY_SLOW_MS`);
+  test `a_busy_viewer_on_a_free_line_keeps_the_picture_sharp`. Max quantiser
+  26 at/above start rate, 32 at half (was 30/36). Viewer summary splits time
+  into giving / taking out / rearranging (`Parts` in `mf.rs`).
+  Next agreed: v1.2.25 "sharp when still" (own update). Then the Automatic /
+  Processor switch; Bensal's main viewer PC has a strong 8-core processor, so
+  processor decoding there may avoid the slow stretches (today the app only
+  decodes on a graphics chip; processor codecs are test-feature only).
+- **v1.2.23 TEST DRAFT** (tested 19 Dec, see above): read-ahead thread,
+  multi-core colour conversion, max quantiser, second file copies, ~11 s
+  keepalive, service update ends leftover copies and shows `ERROR=`.
   Draft: https://github.com/Bensalk/cipher-desk/releases/tag/untagged-f8dcdd7ec6fa3627c1fb
-  The sharing PC needs **Update** on its Share screen page.
-  Why (his v1.2.22 logs, wired LAN, sharing PC at 2560x1440): host made only
-  12-13 pictures/s because screen read (~25 ms) and encode (~46 ms) ran one
-  after the other; encoder used ~2 of the allowed 11 Mbit/s (soft picture);
-  viewer unpack ~58 ms per picture for long stretches (~12 ms at other times,
-  cause unknown); 3 file copies from the viewer were ignored by the host
-  (`hdrop_pending` stayed set after an earlier received file); one connection
-  reset from the network side, noticed by the viewer only after ~20 s; the
-  service update failed while an old copy was still running.
-  Changes: `rust/host/src/ahead.rs` (helper thread reads the next screen
-  while the last is encoded; video only; pictures older than 100 ms are not
-  used); `yuv::bgra_to_nv12` rewritten (row pairs, up to 4 threads, output
-  identical to the old one, test `the_split_conversion_matches_the_simple_one`);
-  encoder max quantiser follows the rate (`rdpv_media::max_quantiser`: 30 at
-  or above the start rate, 36 at half, none below) via `CODECAPI_AVEncVideoMaxQP`;
-  viewer decoder looks again for up to 4 ms before DRAIN, and its summary
-  shows "held back N of M"; host summary shows "colours avg" (conversion
-  time); host takes a viewer file announcement unless it comes within 3 s of
-  writing received files (`is_echo_of_our_write`); keepalive 5 s / 2 s x 3
-  (~11 s), Linux/Android unanswered-data limit stays 30 s; service install
-  ends leftover copies of the installed exe (PowerShell, path passed in an
-  env var), else moves the running exe aside to `.old`; on any failed admin
-  command the service writes `ERROR=` to the result file and the Share screen
-  page shows it.
-  What to read in his next logs: host "pictures/s", "screen read", "encode
-  avg … colours avg", "max_qp" in "video encoder ready" (51 = the encoder
-  refused the limit); viewer "unpack avg" and "held back N of M (K came by
-  looking again)", and "own_buffers" in "video decoder ready".
 - **v1.2.22 TEST DRAFT** (tested 19 Dec, see above): smaller bitrate with
   automatic rate control (`RateControl` in `host/src/video.rs`), 6 pictures in
   flight, 128 KB file pieces.
