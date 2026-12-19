@@ -1026,7 +1026,10 @@ mod tests {
         assert_eq!(last, Some(Step::Done(vec![dst.join("big.bin")])));
         let written = std::fs::read(dst.join("big.bin")).expect("file");
         assert_eq!(written.len() as u64, size);
-        for (i, chunk) in written.chunks(usize::try_from(unit).expect("fits")).enumerate() {
+        for (i, chunk) in written
+            .chunks(usize::try_from(unit).expect("fits"))
+            .enumerate()
+        {
             assert!(
                 chunk.iter().all(|&b| usize::from(b) == i),
                 "piece {i} out of place"
