@@ -3,11 +3,39 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 19 Dec 2026 (v1.2.24 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
+_Last updated: 20 Dec 2026 (v1.2.25 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
-- **v1.2.24 TEST DRAFT (19 Dec), waiting for Bensal's test** (release run
+- **v1.2.25 TEST DRAFT (20 Dec), waiting for Bensal's test** (release run
+  50533408257 on `894765d`). The sharing PC needs **Update**; the viewer needs
+  v1.2.25 too (file copy pacing is in the shared receiver).
+  Why (his v1.2.24 logs: laptop viewer over the internet, host at 1080p, round
+  trip ~150-200 ms): even before any copy, the host skipped pictures all the
+  time ("skipped 7-30 waiting for the viewer") because only 6 pictures could be
+  on the way (6 x ~45 ms < round trip), and every skip reset the calm timer,
+  while the 60%-of-aim "line full" test is circular (sent follows the aim), so
+  the rate fell to 500 kbit/s and stayed there for minutes -> blur + stutter.
+  During a 82 MB copy laptop->host: 4 x 128 KB pieces on the way over a ~1
+  Mbit/s upload = seconds of queue; video confirmations waited behind it
+  (round trip 2-3 s, 150 skips per 5 s), the copy crawled and failed
+  (CB_RESPONSE_FAIL). On the RTX 5080 test (round trip ~25 ms, 0 skips) the
+  host made only ~20 pictures/s at 1440p: screen read ~29 ms + encode ~32 ms
+  on the Server PC — not fixed yet, check in the next log.
+  Changes: `in_flight_for(usual rtt)` = ceil(rtt/33 ms)+3, 6..16
+  (`MIN_IN_FLIGHT`/`MAX_IN_FLIGHT`); `RateControl` ignores skips, steps down
+  only when the round trip grew (`SLOW_FACTOR` 2.0 x usual + 60 ms) and the
+  line is in use, exposes `usual_round_trip`; `xfer::Pace` keeps ~0.2 s of
+  file data on the way (`QUEUE_SECS`, 64 KB..512 KB, pieces 16..128 KB, at
+  least two on the way); encoder asks for UnconstrainedVBR (falls back to
+  LowDelayVBR; logged as `steady_quality=`). Quality-vs-speed NOT raised
+  (encode time already limits frame rate).
+  Bensal's rule: only call it fixed when HE confirms it on his own test.
+  Next: his test (laptop with his 2K monitor + 5080) with both logs; then the
+  host frame-rate limit (encode ~32 ms at 1440p), "sharp when still", the
+  Automatic / Processor switch.
+- **v1.2.24 TEST DRAFT** (tested 19-20 Dec, see above).
+  Old notes: (release run
   50488765402 on `db1f266`, Android job re-run once for a Maven 429; 10
   assets; APK/MSI/ZIP checksums OK; same key).
   Draft: https://github.com/Bensalk/cipher-desk/releases/tag/untagged-7b12be33be9807379079
