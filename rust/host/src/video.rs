@@ -250,6 +250,11 @@ const RATE_CHECK_EVERY: Duration = Duration::from_millis(500);
 const RATE_DOWN_GAP: Duration = Duration::from_secs(1);
 /// How long the line must stay calm before a step up.
 const RATE_UP_AFTER: Duration = Duration::from_secs(3);
+/// The line counts as full when at least this share of the allowed bits
+/// really goes out.
+const LINE_FULL_SHARE: f64 = 0.6;
+/// A round trip above this (ms) counts as a full line whatever was sent.
+const VERY_SLOW_MS: f32 = 1000.0;
 
 /// Keeps the video's bits per second to what the line carries. When the round
 /// trip grows well past its usual value (pictures queue on the way) or
@@ -267,6 +272,8 @@ pub(crate) struct RateControl {
     last_check: Option<Instant>,
     last_down: Option<Instant>,
     calm_since: Instant,
+    /// Bytes sent since the last check.
+    sent: u64,
     /// Steps taken (for the timing summary).
     pub(crate) steps: u32,
 }
@@ -282,6 +289,7 @@ impl RateControl {
             last_check: None,
             last_down: None,
             calm_since: now,
+            sent: 0,
             steps: 0,
         }
     }
@@ -295,6 +303,11 @@ impl RateControl {
         self.min = min;
         self.max = max.max(min);
         self.bitrate = self.bitrate.clamp(self.min, self.max);
+    }
+
+    /// A picture of `bytes` went out.
+    pub(crate) fn note_sent(&mut self, bytes: usize) {
+        self.sent = self.sent.saturating_add(bytes as u64);
     }
 
     /// A picture was skipped because the viewer was behind.
@@ -311,8 +324,14 @@ impl RateControl {
         {
             return None;
         }
+        let since = self.last_check.map(|t| now.duration_since(t));
         self.last_check = Some(now);
         let skipped = std::mem::take(&mut self.skipped) > 0;
+        let sent = std::mem::take(&mut self.sent);
+        // Bits per second that really went out since the last check.
+        let sent_rate = since
+            .filter(|d| !d.is_zero())
+            .map_or(0.0, |d| sent as f64 * 8.0 / d.as_secs_f64());
         let slow = match (round_trip, self.usual) {
             (Some(rtt), Some(usual)) => {
                 // Follow a line that got slower for good, slowly.
@@ -329,8 +348,17 @@ impl RateControl {
             }
             (None, _) => false,
         };
+        // Only a full line is helped by fewer bits. When far fewer bits go
+        // out than allowed, pictures queue for another reason (a busy
+        // viewer): a lower rate would only blur the picture. A very slow
+        // answer counts as a full line either way.
+        let line_full = sent_rate >= f64::from(self.bitrate) * LINE_FULL_SHARE
+            || round_trip.is_some_and(|rtt| rtt > VERY_SLOW_MS);
         if slow || skipped {
             self.calm_since = now;
+            if !line_full {
+                return None;
+            }
             if self
                 .last_down
                 .is_some_and(|t| now.duration_since(t) < RATE_DOWN_GAP)
@@ -735,6 +763,9 @@ impl VideoSender {
             }
             self.stats.sent += 1;
             self.stats.bytes += encoded.h264.len() as u64;
+            if let Some(rate) = self.rate.as_mut() {
+                rate.note_sent(encoded.h264.len());
+            }
             self.stats.area += area.pixels();
             self.stats.note(width, height);
             self.last = Some(frame);
@@ -835,17 +866,21 @@ mod tests {
 
     #[test]
     fn the_rate_steps_down_when_pictures_queue_and_up_when_calm() {
+        const FULL: usize = 10_000_000;
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         let mut rate = RateControl::new(2_500_000, 500_000, 6_000_000, t0);
         // The usual round trip is learned first: no change.
         assert_eq!(rate.update(at(0), Some(100.0)), None);
         assert_eq!(rate.update(at(600), Some(110.0)), None);
-        // Pictures queue: the round trip doubles -> one step down.
+        // Pictures queue on a full line: the round trip doubles -> one step down.
+        rate.note_sent(FULL);
         assert_eq!(rate.update(at(1200), Some(400.0)), Some(1_750_000));
         // Still slow, but the last step was less than a second ago.
+        rate.note_sent(FULL);
         assert_eq!(rate.update(at(1800), Some(380.0)), None);
         // Still slow a second later: down again.
+        rate.note_sent(FULL);
         assert_eq!(rate.update(at(2400), Some(350.0)), Some(1_225_000));
         // Calm for 3 seconds: one step up, then another 3 seconds later.
         assert_eq!(rate.update(at(3000), Some(100.0)), None);
@@ -854,8 +889,27 @@ mod tests {
         assert_eq!(rate.update(at(8600), Some(100.0)), Some(1_620_005));
         // Skipped pictures count as slow even without a round trip.
         rate.note_skipped();
+        rate.note_sent(FULL);
         assert_eq!(rate.update(at(9200), None), Some(1_134_000));
         assert_eq!(rate.steps, 5);
+    }
+
+    #[test]
+    fn a_busy_viewer_on_a_free_line_keeps_the_picture_sharp() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut rate = RateControl::new(11_000_000, 500_000, 11_000_000, t0);
+        let _ = rate.update(at(0), Some(25.0));
+        // Pictures queue (round trip 350 ms, skips), but only about 3 of the
+        // allowed 11 Mbit/s go out: the line is not full, the rate stays.
+        for i in 1..20u64 {
+            rate.note_sent(220_000); // per 0.6 s: about 2.9 Mbit/s
+            rate.note_skipped();
+            assert_eq!(rate.update(at(i * 600), Some(350.0)), None);
+        }
+        assert_eq!(rate.bitrate(), 11_000_000);
+        // A very slow answer counts as a full line whatever was sent.
+        assert_eq!(rate.update(at(13_000), Some(1500.0)), Some(7_700_000));
     }
 
     #[test]
@@ -864,6 +918,7 @@ mod tests {
         let at = |s: u64| t0 + Duration::from_secs(s);
         let mut rate = RateControl::new(600_000, 500_000, 700_000, t0);
         let _ = rate.update(at(0), Some(100.0));
+        rate.note_sent(10_000_000);
         assert_eq!(rate.update(at(2), Some(900.0)), Some(500_000));
         assert_eq!(
             rate.update(at(4), Some(900.0)),

@@ -794,12 +794,17 @@ struct DecodeStats {
     came_later: u32,
     /// Time spent waiting for held-back pictures.
     held_wait: Duration,
+    /// Sum of where the time went.
+    parts: Parts,
 }
 
 impl DecodeStats {
-    fn note(&mut self, took: Duration, wait: HeldBack) {
+    fn note(&mut self, took: Duration, wait: HeldBack, parts: Parts) {
         let since = *self.since.get_or_insert_with(Instant::now);
         self.pictures += 1;
+        self.parts.input += parts.input;
+        self.parts.out += parts.out;
+        self.parts.convert += parts.convert;
         self.total += took;
         self.max = self.max.max(took);
         match wait {
@@ -817,10 +822,13 @@ impl DecodeStats {
         if since.elapsed() >= Duration::from_secs(5) {
             let secs = since.elapsed().as_secs_f64();
             tracing::info!(
-                "video viewer: {:.1} pictures/s unpacked, unpack avg {} ms (max {} ms), held back {} of {} ({} came by looking again), waiting for them avg {} ms",
+                "video viewer: {:.1} pictures/s unpacked, unpack avg {} ms (max {} ms; giving avg {} ms, taking out avg {} ms, rearranging avg {} ms), held back {} of {} ({} came by looking again), waiting for them avg {} ms",
                 f64::from(self.pictures) / secs,
                 self.total.as_millis() / u128::from(self.pictures.max(1)),
                 self.max.as_millis(),
+                self.parts.input.as_millis() / u128::from(self.pictures.max(1)),
+                self.parts.out.as_millis() / u128::from(self.pictures.max(1)),
+                self.parts.convert.as_millis() / u128::from(self.pictures.max(1)),
                 self.held,
                 self.pictures,
                 self.came_later,
@@ -846,6 +854,20 @@ struct OpenDecoder {
     height: u32,
     stride: u32,
     last_time: i64,
+    /// Where the time of the last picture went.
+    parts: Parts,
+}
+
+/// Where the time of one viewer picture went.
+#[derive(Clone, Copy, Default)]
+struct Parts {
+    /// Handing the picture to the decoder.
+    input: Duration,
+    /// Taking the finished picture out of the decoder (from the graphics
+    /// chip's memory into the processor's).
+    out: Duration,
+    /// Rearranging it for drawing.
+    convert: Duration,
 }
 
 /// Picks the decoder's NV12 output and returns its size and row stride.
@@ -922,16 +944,21 @@ impl OpenDecoder {
             height,
             stride,
             last_time: 0,
+            parts: Parts::default(),
         })
     }
 
     fn decode(&mut self, data: &[u8]) -> windows::core::Result<(Option<Yuv420Frame>, HeldBack)> {
+        self.parts = Parts::default();
         self.last_time += FRAME_TIME;
         let sample = sample_from(data, self.last_time)?;
         let mut picture = None;
         let mut sent = false;
         for _ in 0..3 {
-            match self.tf.input(&sample) {
+            let started = Instant::now();
+            let given = self.tf.input(&sample);
+            self.parts.input += started.elapsed();
+            match given {
                 Ok(()) => sent = true,
                 // Still holding pictures: read them, then try again.
                 Err(e) if e.code() == MF_E_NOTACCEPTING => {}
@@ -982,11 +1009,16 @@ impl OpenDecoder {
                 (*w, *h, *s) = choose_nv12(t)?;
                 Ok(())
             };
-            match self.tf.pull(min, &mut on_change)? {
+            let started = Instant::now();
+            let pulled = self.tf.pull(min, &mut on_change)?;
+            self.parts.out += started.elapsed();
+            match pulled {
                 Pulled::Data(bytes) => {
+                    let started = Instant::now();
                     if let Some(f) = self.to_frame(&bytes) {
                         picture = Some(f);
                     }
+                    self.parts.convert += started.elapsed();
                 }
                 Pulled::Changed => {}
                 Pulled::NeedInput => return Ok(picture),
@@ -1196,7 +1228,8 @@ impl H264Decoder for Decoder {
         };
         let result = d.decode(data);
         let held = result.as_ref().map_or(HeldBack::No, |(_, h)| *h);
-        self.stats.note(started.elapsed(), held);
+        let parts = d.parts;
+        self.stats.note(started.elapsed(), held, parts);
         match result.map(|(p, _)| p) {
             Ok(Some(frame)) => Ok(frame),
             Ok(None) => {

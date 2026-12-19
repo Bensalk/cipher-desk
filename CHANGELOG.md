@@ -2,6 +2,14 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.24 (19 Dec 2026) — test build
+
+### Changed (Video test level)
+- **The picture no longer turns blurry when the viewer is busy.** The sharing PC lowered the picture quality whenever pictures queued up, even when the line had plenty of room and the viewer was simply slow to show them. Now the quality only goes down when the line itself is full (or answers very slowly); otherwise fewer pictures are sent and each one stays sharp.
+- **Sharper picture when the line has room.** The limit on how rough the encoder may make a picture is stricter.
+- The viewer's timing summary now shows where each picture's time goes (handing it to the decoder, taking it out of the graphics chip, rearranging it), to find the cause of slow stretches on some graphics cards.
+- The sharing PC needs **Update** on its Share screen page for these changes.
+
 ## v1.2.23 (19 Dec 2026) — test build
 
 ### Changed (Video test level)

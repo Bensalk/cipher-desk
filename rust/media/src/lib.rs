@@ -116,8 +116,8 @@ pub fn max_quantiser(bitrate: u32, width: u16, height: u16) -> u32 {
 }
 
 /// Quantiser limits for [`max_quantiser`] (lower is sharper).
-const SHARP_QUANTISER: u32 = 30;
-const FAIR_QUANTISER: u32 = 36;
+const SHARP_QUANTISER: u32 = 26;
+const FAIR_QUANTISER: u32 = 32;
 pub const NO_QUANTISER_LIMIT: u32 = 51;
 
 /// What one [`VideoEncoder::encode`] call gave back.
@@ -336,9 +336,9 @@ mod tests {
     fn the_quality_limit_follows_the_rate() {
         let (w, h) = (2560, 1440);
         let start = start_bitrate(w, h);
-        assert_eq!(max_quantiser(max_bitrate(w, h), w, h), 30);
-        assert_eq!(max_quantiser(start, w, h), 30);
-        assert_eq!(max_quantiser(start / 2, w, h), 36);
+        assert_eq!(max_quantiser(max_bitrate(w, h), w, h), 26);
+        assert_eq!(max_quantiser(start, w, h), 26);
+        assert_eq!(max_quantiser(start / 2, w, h), 32);
         // A slow line: no limit, so the encoder can stay within the line.
         assert_eq!(max_quantiser(min_bitrate(), w, h), NO_QUANTISER_LIMIT);
     }
