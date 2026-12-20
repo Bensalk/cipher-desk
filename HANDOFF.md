@@ -3,11 +3,34 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 20 Dec 2026 (v1.2.27 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
+_Last updated: 20 Dec 2026 (v1.2.28 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
-- **v1.2.27 TEST DRAFT (20 Dec), waiting for Bensal's laptop test** (release
+- **v1.2.28 TEST DRAFT (20 Dec), measuring build, waiting for Bensal's test**
+  (release run 50619622326 on `0b41d84`, draft
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-fb388cf3f8ae3f515041,
+  10 assets, checksums OK, cert grep 1). Viewer only. Adds
+  `app/lib/session/screen_stats.dart` (+test): Report Problem gets a
+  "Screen on this device (UTC, every 5 s ...)" section: pictures/s arrived vs
+  shown (whole / changed part), getting a picture ready, Flutter frame layout
+  and raster times (`addTimingsCallback`), key to screen (first key down to
+  next shown picture, dropped after 2 s).
+  Why (his v1.2.27 laptop test): copy 82 MB laptop->host in 5-8 s (was ~1-2
+  Mbit/s) -> his words "copying is fast now". At 1080p host made 28-29
+  pictures/s, 0 skips, rtt 25-40 ms, and the laptop unpacked 28-29/s, yet he
+  saw heavy frame loss even at 144p YouTube + slight typing delay -> the loss
+  is after the Rust side (Flutter decode/compose/paint), unmeasured until
+  now. Rough minute 10:45:46-10:46:31 UTC: rtt 200-290 ms, skips, rate fell
+  to ~2 Mbit/s, changed area 100% (cause unknown, he is not sure). After he
+  switched the host to 2K (10:54 UTC) the laptop received only 4-6/s with
+  40-60 ms decode+draw; his worker.log was copied before that, so the host
+  side at 2K is unknown. Clarity: 1080p host stretched on his 2K monitor is
+  soft; 2K host on 2K monitor is clear. He asked NOT for quality changes in
+  this build; "sharp when still" comes after the measurement fix.
+  Next: his test with both logs (worker.log copied AFTER the test), 1080p
+  and 2K parts.
+- **v1.2.27 TEST DRAFT (20 Dec)** (tested 20 Dec, see above; release
   run 50605225491 on `f151de4`, draft
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-5fd1880bb090380f7164,
   10 assets, checksums OK, cert grep 1). Viewer-only changes (host Update not
