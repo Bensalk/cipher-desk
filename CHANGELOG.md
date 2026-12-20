@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.28 (20 Dec 2026) — test build
+
+### Improved (viewer)
+- **Report Problem now shows what reaches this device's screen.** Every 5 seconds while the picture changes, the log notes how many pictures arrived and how many were shown, how long each took to get ready, how long the graphics chip took per screen frame, and how long a key press took to show. Numbers only: never what was on the screen or what was typed.
+
 ## v1.2.27 (20 Dec 2026) — test build
 
 ### Improved (viewer)

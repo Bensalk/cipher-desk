@@ -19,6 +19,7 @@ import '../platform/secure_window.dart';
 import '../platform/session_service.dart';
 import '../session/changed_area.dart';
 import '../session/keyboard_layout.dart';
+import '../session/screen_stats.dart';
 import '../session/lock_keys.dart';
 import '../session/numpad_keys.dart';
 import '../session/windows_locks.dart';
@@ -263,6 +264,29 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// The part of [_pixels] not yet in [_image].
   final ChangedArea _changed = ChangedArea();
 
+  /// What reaches this device's screen, summed up every 5 s for Report
+  /// Problem (numbers only).
+  final ScreenStats _screenStats = ScreenStats();
+  final List<String> _screenLines = [];
+
+  void _noteScreen() {
+    final now = DateTime.now();
+    final line = _screenStats.summary(now);
+    if (line == null) return;
+    // In UTC, like the session log above it.
+    final t = now.toUtc();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final ms = t.millisecond.toString().padLeft(3, '0');
+    _screenLines.add('${two(t.hour)}:${two(t.minute)}:${two(t.second)}.$ms screen: $line');
+    if (_screenLines.length > 400) _screenLines.removeAt(0);
+  }
+
+  void _onFrameTimings(List<ui.FrameTiming> timings) {
+    for (final t in timings) {
+      _screenStats.frame(t.buildDuration, t.rasterDuration);
+    }
+  }
+
   // Android background grace period (decision 8).
   Timer? _backgroundTimer;
   bool _serviceStarted = false;
@@ -309,6 +333,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addTimingsCallback(_onFrameTimings);
     // "Block screenshots" protects the remote screen while it is shown here.
     SecureWindow.setViewing(true);
     // Start after the first frame: _start reads the window size with View.of,
@@ -728,6 +753,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       _pixels.setRange(dst, dst + n, u.rgba, src);
     }
     _changed.add(u.x, u.y, u.width, u.height, _width, _height);
+    _screenStats.arrived(DateTime.now());
     _dirty = true;
     _decode();
   }
@@ -745,6 +771,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final width = _width;
     final height = _height;
     final area = _changed.take();
+    final started = Stopwatch()..start();
     final sameSize = base != null && base.width == width && base.height == height;
     if (sameSize && area == null) {
       _decoding = false;
@@ -755,7 +782,13 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         base.height != height ||
         area == null ||
         ChangedArea.nearlyWhole(area, width, height)) {
-      ui.decodeImageFromPixels(_pixels, width, height, ui.PixelFormat.rgba8888, _show);
+      ui.decodeImageFromPixels(
+        _pixels,
+        width,
+        height,
+        ui.PixelFormat.rgba8888,
+        (img) => _show(img, started, whole: true),
+      );
       return;
     }
     final part = ChangedArea.copy(_pixels, width, area);
@@ -781,17 +814,19 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       final img = picture.toImageSync(width, height);
       picture.dispose();
       patch.dispose();
-      _show(img);
+      _show(img, started, whole: false);
     });
   }
 
   /// Shows [img] (the newest picture) and sends what changed meanwhile.
-  void _show(ui.Image img) {
+  void _show(ui.Image img, Stopwatch started, {required bool whole}) {
     _decoding = false;
     if (!mounted) {
       img.dispose();
       return;
     }
+    _screenStats.shown(DateTime.now(), started.elapsed, whole: whole);
+    _noteScreen();
     final old = _image;
     setState(() => _image = img);
     old?.dispose();
@@ -875,6 +910,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       if (!content.endsWith('\n')) content += '\n';
       content += '\nTouch and lock keys on this device (newest last):\n';
       content += '${_diagLines.join('\n')}\n';
+    }
+    _noteScreen();
+    if (_screenLines.isNotEmpty) {
+      if (!content.endsWith('\n')) content += '\n';
+      content += '\nScreen on this device (UTC, every 5 s while pictures change):\n';
+      content += '${_screenLines.join('\n')}\n';
     }
     final fileName = 'cipher-desk-log-${DateTime.now().millisecondsSinceEpoch}.txt';
 
@@ -987,6 +1028,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     if (_immersive) AppWindow.setFullScreen(false);
     SecureWindow.setViewing(false);
     WidgetsBinding.instance.removeObserver(this);
+    WidgetsBinding.instance.removeTimingsCallback(_onFrameTimings);
     _clipTimer?.cancel();
     _backgroundTimer?.cancel();
     _receivedBatchTimer?.cancel();
@@ -1244,6 +1286,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final sc = scancodeFor(e.physicalKey);
     if (sc == null) return KeyEventResult.ignored;
     final down = e is KeyDownEvent || e is KeyRepeatEvent;
+    if (e is KeyDownEvent) _screenStats.keyDown(DateTime.now());
     var code = sc.code;
     var extended = sc.extended;
     if (!_isAndroid) {
