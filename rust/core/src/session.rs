@@ -171,7 +171,9 @@ struct ClipState {
     /// Where files the remote sends are written (`None` turns receiving off).
     receive_dir: Option<PathBuf>,
     /// Files this device currently offers to the remote, as advertised.
-    outgoing: Vec<crate::xfer::Outgoing>,
+    outgoing: std::sync::Arc<Vec<crate::xfer::Outgoing>>,
+    /// Reads the pieces of `outgoing` the remote asks for.
+    pieces: crate::xfer::PieceReader,
     /// Files arriving from the remote (one copy at a time, in pieces).
     receiving: Option<crate::xfer::Receiver>,
     /// How far the remote has got copying `outgoing`.
@@ -269,7 +271,8 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
             last_remote: None,
             ready: false,
             receive_dir,
-            outgoing: Vec::new(),
+            outgoing: std::sync::Arc::default(),
+            pieces: crate::xfer::PieceReader::default(),
             sending: crate::xfer::SendProgress::default(),
             receiving: None,
         })
@@ -560,6 +563,14 @@ impl Session {
                 caught_up = true;
                 break;
             }
+            // File pieces and clipboard requests are answered between the
+            // pictures, not only once a round ends: a slow picture (a big
+            // screen on a slow graphics chip) no longer slows a copy down.
+            if let Err(err) = self.service_clipboard(&mut events) {
+                self.end(&mut events, Some(err));
+                caught_up = true;
+                break;
+            }
         }
         if !self.ended {
             if let Err(err) = self.service_clipboard(&mut events) {
@@ -642,7 +653,7 @@ impl Session {
         }
         let was_sending = clip.sending.in_progress();
         if was_sending {
-            clip.outgoing.clear();
+            clip.outgoing = std::sync::Arc::default();
             clip.sending = crate::xfer::SendProgress::new(&[]);
             tracing::info!("clip: file send cancelled from this side");
         }
@@ -673,7 +684,7 @@ impl Session {
             let descriptors: Vec<FileDescriptor> =
                 files.iter().map(|o| o.descriptor.clone()).collect();
             clip.sending = crate::xfer::SendProgress::new(&files);
-            clip.outgoing = files;
+            clip.outgoing = std::sync::Arc::new(files);
             descriptors
         };
         let result = self
@@ -786,29 +797,58 @@ impl Session {
                 .unwrap_or_default(),
             None => return Ok(()),
         };
-        // At most one piece of a file is sent per round: sending blocks this
-        // loop, and the picture (and its confirmations) must keep flowing
-        // while a copy runs. The other requests wait for the next round.
-        let mut piece_sent = false;
-        let mut later = Vec::new();
         for action in actions {
-            if matches!(action, ClipAction::FileRequest(_)) {
-                if piece_sent {
-                    later.push(action);
-                    continue;
-                }
-                piece_sent = true;
-            }
             match self.handle_clip_action(action, events) {
                 Ok(()) | Err(ConnectionError::Unexpected) => {}
                 Err(e) => return Err(e),
             }
         }
-        if !later.is_empty() {
-            if let Some(Ok(mut q)) = self.clip.as_ref().map(|c| c.queue.lock()) {
-                later.append(&mut q);
-                *q = later;
-            }
+        self.send_ready_pieces(events)
+    }
+
+    /// Sends the file pieces the helper thread has read, in the order the
+    /// host asked for them. A piece goes out as soon as it is read, between
+    /// the pictures, so a copy runs at the line's speed.
+    fn send_ready_pieces(&mut self, events: &mut Vec<SessionEvent>) -> Result<(), ConnectionError> {
+        let ready = match self.clip.as_mut() {
+            Some(clip) if clip.pieces.waiting() > 0 => clip.pieces.ready(),
+            _ => return Ok(()),
+        };
+        for (request, answer) in ready {
+            let response = {
+                let Some(clip) = self.clip.as_mut() else {
+                    return Ok(());
+                };
+                match answer {
+                    Some(crate::xfer::FileContentsAnswer::Size(size)) => {
+                        FileContentsResponse::new_size_response(request.stream_id, size)
+                    }
+                    Some(crate::xfer::FileContentsAnswer::Data(bytes)) => {
+                        let taken = usize::try_from(request.index).ok().and_then(|i| {
+                            clip.sending
+                                .on_piece(i, request.position, bytes.len() as u64)
+                        });
+                        if let Some((percent, done, total)) = taken {
+                            events.push(SessionEvent::SendProgress {
+                                percent,
+                                done,
+                                total,
+                            });
+                        }
+                        FileContentsResponse::new_data_response(request.stream_id, bytes)
+                    }
+                    None => FileContentsResponse::new_error(request.stream_id),
+                }
+            };
+            let msgs = match self
+                .stage
+                .get_svc_processor_mut::<CliprdrClient>()
+                .map(|c| c.submit_file_contents(response))
+            {
+                Some(Ok(msgs)) => msgs,
+                _ => continue,
+            };
+            self.send_svc(msgs)?;
         }
         Ok(())
     }
@@ -945,45 +985,20 @@ impl Session {
                     }
                 }
                 ClipAction::FileRequest(request) => {
-                    tracing::info!(
+                    tracing::debug!(
                         stream_id = request.stream_id,
                         index = request.index,
                         outgoing_count = clip.outgoing.len(),
                         local_to_host = policy.local_to_host,
                         "clip: host requesting file data (FileRequest)"
                     );
-                    let answer = if policy.local_to_host {
-                        crate::xfer::answer(&clip.outgoing, &request)
+                    // Read on the helper thread; sent by `send_ready_pieces`.
+                    let offered = if policy.local_to_host {
+                        std::sync::Arc::clone(&clip.outgoing)
                     } else {
-                        None
+                        std::sync::Arc::default()
                     };
-                    let response = match answer {
-                        Some(crate::xfer::FileContentsAnswer::Size(size)) => {
-                            FileContentsResponse::new_size_response(request.stream_id, size)
-                        }
-                        Some(crate::xfer::FileContentsAnswer::Data(bytes)) => {
-                            let taken = usize::try_from(request.index).ok().and_then(|i| {
-                                clip.sending
-                                    .on_piece(i, request.position, bytes.len() as u64)
-                            });
-                            if let Some((percent, done, total)) = taken {
-                                events.push(SessionEvent::SendProgress {
-                                    percent,
-                                    done,
-                                    total,
-                                });
-                            }
-                            FileContentsResponse::new_data_response(request.stream_id, bytes)
-                        }
-                        None => FileContentsResponse::new_error(request.stream_id),
-                    };
-                    let msgs = self
-                        .stage
-                        .get_svc_processor_mut::<CliprdrClient>()
-                        .ok_or(ConnectionError::Unexpected)?
-                        .submit_file_contents(response)
-                        .map_err(|_| ConnectionError::Unexpected)?;
-                    self.send_svc(msgs)?;
+                    clip.pieces.ask(offered, request);
                 }
                 ClipAction::FileData { stream_id, bytes } => {
                     let mut progress = None;

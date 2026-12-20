@@ -256,18 +256,24 @@ fn sample_from(bytes: &[u8], time: i64) -> windows::core::Result<IMFSample> {
     }
 }
 
-/// The bytes of a sample, all its buffers in one piece.
-fn sample_bytes(sample: &IMFSample) -> windows::core::Result<Vec<u8>> {
-    // SAFETY: the buffer is locked only while its current length is copied out.
+/// Runs `read` on the bytes of a sample (all its buffers in one piece) while
+/// its buffer is locked, so a picture can be read straight from it without
+/// copying it out first.
+fn with_sample_bytes<T>(
+    sample: &IMFSample,
+    read: impl FnOnce(&[u8]) -> T,
+) -> windows::core::Result<T> {
+    // SAFETY: the buffer is locked only while `read` looks at its current
+    // length; the slice does not outlive the lock.
     unsafe {
         let buffer = sample.ConvertToContiguousBuffer()?;
         let mut data: *mut u8 = std::ptr::null_mut();
         let mut len = 0u32;
         buffer.Lock(&mut data, None, Some(&mut len as *mut u32))?;
         let out = if data.is_null() {
-            Vec::new()
+            read(&[])
         } else {
-            std::slice::from_raw_parts(data, len as usize).to_vec()
+            read(std::slice::from_raw_parts(data, len as usize))
         };
         buffer.Unlock()?;
         Ok(out)
@@ -283,7 +289,7 @@ struct Transform {
 
 enum Pulled {
     /// A finished output sample.
-    Data(Vec<u8>),
+    Data(IMFSample),
     /// The output format changed and was taken up; read again.
     Changed,
     /// Nothing until more input.
@@ -357,7 +363,7 @@ impl Transform {
         };
         match result {
             Ok(()) => match sample {
-                Some(s) => Ok(Pulled::Data(sample_bytes(&s)?)),
+                Some(s) => Ok(Pulled::Data(s)),
                 None => Ok(Pulled::NeedInput),
             },
             Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => Ok(Pulled::NeedInput),
@@ -619,8 +625,8 @@ impl OpenEncoder {
         let ours = self.out_type.clone();
         let mut restore = |t: &IMFTransform| encoder_format_changed(t, &ours);
         let pulled = self.tf.pull(min_size, &mut restore)?;
-        if let Pulled::Data(bytes) = &pulled {
-            out.extend_from_slice(bytes);
+        if let Pulled::Data(sample) = &pulled {
+            with_sample_bytes(sample, |bytes| out.extend_from_slice(bytes))?;
         }
         Ok(pulled)
     }
@@ -1030,9 +1036,10 @@ impl OpenDecoder {
             let pulled = self.tf.pull(min, &mut on_change)?;
             self.parts.out += started.elapsed();
             match pulled {
-                Pulled::Data(bytes) => {
+                Pulled::Data(sample) => {
+                    // Read straight from the decoder's buffer (no copy first).
                     let started = Instant::now();
-                    if let Some(f) = self.to_frame(&bytes) {
+                    if let Some(f) = with_sample_bytes(&sample, |bytes| self.to_frame(bytes))? {
                         picture = Some(f);
                     }
                     self.parts.convert += started.elapsed();

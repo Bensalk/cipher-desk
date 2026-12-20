@@ -664,6 +664,133 @@ pub enum FileContentsAnswer {
     Data(Vec<u8>),
 }
 
+/// A file piece the other side asked for and its answer, ready to send.
+pub type ReadPiece = (FileContentsRequest, Option<FileContentsAnswer>);
+
+/// Reads the pieces the other side asks for on a helper thread, in the order
+/// they were asked for, so a slow disk never holds up the session and its
+/// pictures. The file stays open between pieces.
+pub struct PieceReader {
+    ask: Option<std::sync::mpsc::Sender<(std::sync::Arc<Vec<Outgoing>>, FileContentsRequest)>>,
+    done: std::sync::mpsc::Receiver<ReadPiece>,
+    done_tx: std::sync::mpsc::Sender<ReadPiece>,
+    /// Asked for and not yet taken with [`PieceReader::ready`].
+    waiting: usize,
+}
+
+impl Default for PieceReader {
+    fn default() -> Self {
+        let (done_tx, done) = std::sync::mpsc::channel();
+        Self {
+            ask: None,
+            done,
+            done_tx,
+            waiting: 0,
+        }
+    }
+}
+
+impl PieceReader {
+    /// Starts reading the piece `request` asks for from `offered`.
+    pub fn ask(&mut self, offered: std::sync::Arc<Vec<Outgoing>>, request: FileContentsRequest) {
+        self.waiting += 1;
+        if self.ask.is_none() {
+            self.ask = self.start();
+        }
+        let job = (offered, request);
+        let job = match &self.ask {
+            Some(tx) => match tx.send(job) {
+                Ok(()) => return,
+                Err(std::sync::mpsc::SendError(job)) => job,
+            },
+            None => job,
+        };
+        // No helper thread: read it here.
+        let answer = answer(&job.0, &job.1);
+        let _ = self.done_tx.send((job.1, answer));
+    }
+
+    /// The pieces read so far, in the order they were asked for.
+    pub fn ready(&mut self) -> Vec<ReadPiece> {
+        let pieces: Vec<ReadPiece> = self.done.try_iter().collect();
+        self.waiting = self.waiting.saturating_sub(pieces.len());
+        pieces
+    }
+
+    /// Pieces asked for and not yet taken.
+    pub fn waiting(&self) -> usize {
+        self.waiting
+    }
+
+    fn start(
+        &self,
+    ) -> Option<std::sync::mpsc::Sender<(std::sync::Arc<Vec<Outgoing>>, FileContentsRequest)>> {
+        let (tx, rx) =
+            std::sync::mpsc::channel::<(std::sync::Arc<Vec<Outgoing>>, FileContentsRequest)>();
+        let done = self.done_tx.clone();
+        std::thread::Builder::new()
+            .name("file-pieces".to_owned())
+            .spawn(move || {
+                let mut open = OpenFile::default();
+                for (offered, request) in rx {
+                    let answer = open.answer(&offered, &request);
+                    if done.send((request, answer)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok()
+            .map(|_| tx)
+    }
+}
+
+/// The file the last piece came from, kept open for the next piece.
+#[derive(Default)]
+struct OpenFile {
+    file: Option<(PathBuf, std::fs::File)>,
+}
+
+impl OpenFile {
+    /// Like [`answer`], reading from the file kept open where it can.
+    fn answer(
+        &mut self,
+        offered: &[Outgoing],
+        request: &FileContentsRequest,
+    ) -> Option<FileContentsAnswer> {
+        use std::io::{Read, Seek, SeekFrom};
+        let item = usize::try_from(request.index)
+            .ok()
+            .and_then(|i| offered.get(i))?;
+        if item.is_dir || request.flags.contains(FileContentsFlags::SIZE) {
+            return answer(offered, request);
+        }
+        if self.file.as_ref().is_none_or(|(p, _)| *p != item.path) {
+            self.file = std::fs::File::open(&item.path)
+                .ok()
+                .map(|f| (item.path.clone(), f));
+        }
+        let read = self.file.as_mut().and_then(|(_, f)| {
+            f.seek(SeekFrom::Start(request.position)).ok()?;
+            let cap = u64::from(request.requested_size).min(MAX_SERVE);
+            let mut buf = vec![0u8; usize::try_from(cap).ok()?];
+            let mut got = 0usize;
+            while got < buf.len() {
+                match f.read(&mut buf[got..]) {
+                    Ok(0) => break,
+                    Ok(n) => got += n,
+                    Err(_) => return None,
+                }
+            }
+            buf.truncate(got);
+            Some(buf)
+        });
+        if read.is_none() {
+            self.file = None;
+        }
+        read.map(FileContentsAnswer::Data)
+    }
+}
+
 /// How far the host has got copying files this device offered (it pulls each
 /// file in pieces, so this device only sees the requests). Reports every couple
 /// of percent, like receiving does.
@@ -843,6 +970,56 @@ mod tests {
                 is_dir: false,
             })
             .collect()
+    }
+
+    #[test]
+    fn pieces_read_on_the_helper_thread_match_and_keep_their_order() {
+        let dir = tempfile::tempdir().expect("dir");
+        let a = dir.path().join("a.bin");
+        let b = dir.path().join("b.bin");
+        let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&a, &bytes).expect("a");
+        std::fs::write(&b, b"small").expect("b");
+        let offered = std::sync::Arc::new(offer(&[a, b]));
+        let request =
+            |stream_id: u32, index: i32, position: u64, size: u32, flags| FileContentsRequest {
+                stream_id,
+                index,
+                flags,
+                position,
+                requested_size: size,
+                data_id: None,
+            };
+        let asked = vec![
+            request(1, 0, 0, 0, FileContentsFlags::SIZE),
+            request(2, 0, 0, CHUNK, FileContentsFlags::RANGE),
+            request(3, 0, u64::from(CHUNK), CHUNK, FileContentsFlags::RANGE),
+            request(4, 1, 0, CHUNK, FileContentsFlags::RANGE),
+            request(5, 0, 2 * u64::from(CHUNK), CHUNK, FileContentsFlags::RANGE),
+            request(6, 9, 0, CHUNK, FileContentsFlags::RANGE),
+        ];
+        let mut reader = PieceReader::default();
+        for r in &asked {
+            reader.ask(std::sync::Arc::clone(&offered), r.clone());
+        }
+        let mut got = Vec::new();
+        let started = std::time::Instant::now();
+        while got.len() < asked.len() {
+            got.extend(reader.ready());
+            assert!(started.elapsed().as_secs() < 10, "pieces never came");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(reader.waiting(), 0);
+        for (r, (back, answered)) in asked.iter().zip(got) {
+            assert_eq!(*r, back, "same order as asked");
+            assert_eq!(
+                answered,
+                answer(&offered, r),
+                "same answer as a direct read"
+            );
+        }
+        // Nothing asked: nothing to send.
+        assert!(PieceReader::default().ready().is_empty());
     }
 
     #[test]

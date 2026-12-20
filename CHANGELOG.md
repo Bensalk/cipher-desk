@@ -2,6 +2,14 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.27 (20 Dec 2026) — test build
+
+### Improved (viewer)
+- **Smoother picture on big screens.** The viewer used to hand the whole remote picture to the graphics chip after every change (14 MB each time at 2560 x 1440). Now only the part that changed goes, and the graphics chip draws it over the picture already shown, so slower graphics chips keep up on big screens.
+- **Faster file copies from this device.** A file sent to the remote computer went one piece at a time, only between batches of pictures, so when pictures took long to show the copy crawled. Pieces are now read from the disk on a helper thread, with the file kept open, and each piece is sent as soon as it is ready, between the pictures.
+- **Slightly less work per video picture.** Each picture is read straight from the graphics chip's buffer, without copying it out first.
+- **Report Problem stays available after a normal disconnect**, so the log of the session just ended can still be saved.
+
 ## v1.2.26 (20 Dec 2026) — test build
 
 ### Improved (Video test level)

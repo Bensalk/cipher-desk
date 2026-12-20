@@ -17,6 +17,7 @@ import '../platform/file_clipboard.dart';
 import '../platform/remote_clipboard.dart';
 import '../platform/secure_window.dart';
 import '../platform/session_service.dart';
+import '../session/changed_area.dart';
 import '../session/keyboard_layout.dart';
 import '../session/lock_keys.dart';
 import '../session/numpad_keys.dart';
@@ -258,6 +259,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   ui.Image? _image;
   bool _decoding = false;
   bool _dirty = false;
+
+  /// The part of [_pixels] not yet in [_image].
+  final ChangedArea _changed = ChangedArea();
 
   // Android background grace period (decision 8).
   Timer? _backgroundTimer;
@@ -596,6 +600,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           _width = u.width;
           _height = u.height;
           _pixels = Uint8List(_width * _height * 4);
+          _changed.clear();
         });
       case UpdateKind.frame:
         _applyFrame(u);
@@ -722,26 +727,75 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       if (src + n > u.rgba.length || dst + n > _pixels.length) break;
       _pixels.setRange(dst, dst + n, u.rgba, src);
     }
+    _changed.add(u.x, u.y, u.width, u.height, _width, _height);
     _dirty = true;
     _decode();
   }
 
   /// Turns the framebuffer into an image, at most one decode at a time.
+  ///
+  /// Only the part that changed goes to the graphics chip, which draws it
+  /// over the picture already shown. The whole picture goes when the size
+  /// changed or most of it changed.
   void _decode() {
     if (_decoding || !_dirty) return;
     _decoding = true;
     _dirty = false;
-    ui.decodeImageFromPixels(_pixels, _width, _height, ui.PixelFormat.rgba8888, (img) {
+    final base = _image;
+    final width = _width;
+    final height = _height;
+    final area = _changed.take();
+    final sameSize = base != null && base.width == width && base.height == height;
+    if (sameSize && area == null) {
       _decoding = false;
-      if (!mounted) {
-        img.dispose();
+      return;
+    }
+    if (base == null ||
+        base.width != width ||
+        base.height != height ||
+        area == null ||
+        ChangedArea.nearlyWhole(area, width, height)) {
+      ui.decodeImageFromPixels(_pixels, width, height, ui.PixelFormat.rgba8888, _show);
+      return;
+    }
+    final part = ChangedArea.copy(_pixels, width, area);
+    ui.decodeImageFromPixels(part, area.width, area.height, ui.PixelFormat.rgba8888, (patch) {
+      if (!mounted || width != _width || height != _height || !identical(_image, base)) {
+        // The screen changed size meanwhile: the next picture is sent whole.
+        patch.dispose();
+        _decoding = false;
+        if (mounted) {
+          _dirty = true;
+          _decode();
+        }
         return;
       }
-      final old = _image;
-      setState(() => _image = img);
-      old?.dispose();
-      if (_dirty) _decode();
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      final paint = Paint()
+        ..blendMode = BlendMode.src
+        ..filterQuality = FilterQuality.none;
+      canvas.drawImage(base, Offset.zero, paint);
+      canvas.drawImage(patch, Offset(area.x.toDouble(), area.y.toDouble()), paint);
+      final picture = recorder.endRecording();
+      final img = picture.toImageSync(width, height);
+      picture.dispose();
+      patch.dispose();
+      _show(img);
     });
+  }
+
+  /// Shows [img] (the newest picture) and sends what changed meanwhile.
+  void _show(ui.Image img) {
+    _decoding = false;
+    if (!mounted) {
+      img.dispose();
+      return;
+    }
+    final old = _image;
+    setState(() => _image = img);
+    old?.dispose();
+    if (_dirty) _decode();
   }
 
   void _onEnded(ErrorInfo? error) {
@@ -1955,13 +2009,14 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                     onPressed: () => Navigator.of(context).pop(),
                     child: const Text('Back to connections'),
                   ),
-                  if (_error != null)
-                    OutlinedButton.icon(
-                      key: const Key('button-report-problem'),
-                      onPressed: _reportProblem,
-                      icon: const Icon(Icons.bug_report_outlined),
-                      label: const Text('Report Problem'),
-                    ),
+                  // Also after a normal disconnect: the log of the session
+                  // just ended is kept until the next connection.
+                  OutlinedButton.icon(
+                    key: const Key('button-report-problem'),
+                    onPressed: _reportProblem,
+                    icon: const Icon(Icons.bug_report_outlined),
+                    label: const Text('Report Problem'),
+                  ),
                 ],
               ),
             ),
