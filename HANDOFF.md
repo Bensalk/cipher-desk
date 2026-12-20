@@ -3,11 +3,44 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 20 Dec 2026 (v1.2.26 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
+_Last updated: 20 Dec 2026 (v1.2.27 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
-- **v1.2.26 TEST DRAFT (20 Dec), waiting for Bensal's test** (release run
+- **v1.2.27 TEST DRAFT (20 Dec), waiting for Bensal's laptop test** (release
+  run 50605225491 on `f151de4`, draft
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-5fd1880bb090380f7164,
+  10 assets, checksums OK, cert grep 1). Viewer-only changes (host Update not
+  needed, but harmless).
+  Why (his v1.2.26 laptop test, host at 1080p, laptop on office Ethernet,
+  Tailscale **direct 1 ms**): host made 21-25 pictures/s with 0 skips, screen
+  read 5-11 ms (step 1 worked). The 82 MB laptop->host copy ran at ~1-2 Mbit/s
+  and pushed rtt to ~2 s; the "failure" at the end was **his cancel**, not a
+  bug. Laptop at 2560x1440 (whole repaint every 2 s): unpack ~27 ms (taking
+  out 17-27, rearranging 4-5) + ~30 ms YUV->RGBA in egfx `region_to_rgba`
+  (scalar; full 2K frame is ~14 ms even on the cloud CPU) = 50-70 ms.
+  Found in code: (1) Flutter `_decode` re-uploaded the WHOLE framebuffer
+  (`decodeImageFromPixels`, 14.7 MB at 2K) after every change; (2) viewer sent
+  only ONE file piece per poll round (`service_clipboard`), and a round grows
+  with slow pictures -> laptop copy crawled, 5080 fast.
+  Changes: `app/lib/session/changed_area.dart` (+test) tracks the changed
+  rect; `_decode` uploads only that part and composes it over the old image
+  with `PictureRecorder` + `toImageSync` (BlendMode.src); whole upload when
+  size changed or >= 60% changed. `xfer::PieceReader` reads pieces on a
+  "file-pieces" thread (FIFO, file kept open, `OpenFile`); `ClipState.outgoing`
+  is `Arc<Vec<Outgoing>>`; `service_clipboard` runs after every PDU and
+  `send_ready_pieces` sends what is read (no one-per-round cap; host `Pace`
+  still limits data on the way). `mf.rs`: `Pulled::Data(IMFSample)`,
+  `with_sample_bytes` reads the decoder buffer in place (no `to_vec`).
+  Report Problem shown on the end screen after any disconnect.
+  Agreed next (his choice, "your suggestion"): **"sharp when still"** in the
+  next update (sharpness is his priority), then step 2 on the host (picture
+  stays on the GPU), Automatic/Processor switch, pointer sent separately.
+  Possible later: faster YUV->RGBA (would need a vendored ironrdp-egfx;
+  kept AVC444 for other hosts, so `supports_yuv420` must stay true).
+  Ask him for both logs (Report Problem now works after Disconnect) from a
+  laptop copy test.
+- **v1.2.26 TEST DRAFT (20 Dec)** (tested on the laptop 20 Dec, see above; release run
   50589715769 on `5a79693`). Sharing PC needs **Update**.
   Why (his v1.2.25 test, RTX 5080 viewer, host at 2560x1440): skips 0, rate
   stayed at max, 156 MB copy in ~1 min with no failure (v1.2.25 fixes work).
