@@ -2,6 +2,13 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.26 (20 Dec 2026) — test build
+
+### Improved (Video test level)
+- **Less work per picture on the sharing PC.** Each new screen picture used to be copied in full several times, each time into newly set aside memory. Now only the parts of the screen that changed are copied, and the memory is reused, so a busy PC with little free memory keeps up better at high resolutions.
+- **Sharper picture on a fast line.** The highest video rate is higher (about 20 Mbit/s at 2560 x 1440, 11 Mbit/s at 1920 x 1080) and the encoder may blur less. On a slower line the rate still goes down by itself.
+- The sharing PC needs **Update** on its Share screen page.
+
 ## v1.2.25 (20 Dec 2026) — test build
 
 ### Fixed (Video test level)

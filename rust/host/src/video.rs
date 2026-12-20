@@ -723,7 +723,9 @@ impl VideoSender {
         }
         self.outstanding = (self.outstanding + 1).saturating_sub(encoded.pictures);
         if encoded.h264.is_empty() {
-            self.last = Some(frame.clone());
+            if let Some(old) = self.last.replace(frame.reuse_copy()) {
+                crate::frames::recycle(old);
+            }
             // Still encoding: offer the picture again shortly so what the
             // encoder holds comes out.
             if tries < MAX_PENDING_TRIES {
@@ -800,7 +802,9 @@ impl VideoSender {
             }
             self.stats.area += area.pixels();
             self.stats.note(width, height);
-            self.last = Some(frame);
+            if let Some(old) = self.last.replace(frame) {
+                crate::frames::recycle(old);
+            }
             Sent::Video
         } else {
             self.give_up(&server, &events, "picture not sent");

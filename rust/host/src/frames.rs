@@ -30,10 +30,60 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// A copy that reuses a picture's memory given back with [`recycle`]
+    /// when one of the right size is there. A fresh block of a few MB for
+    /// every picture made the system find and clear new memory each time,
+    /// which was slow on a PC with little free memory.
+    #[must_use]
+    pub fn reuse_copy(&self) -> Self {
+        let mut bgra = take_buffer(self.bgra.len());
+        bgra.copy_from_slice(&self.bgra);
+        Self {
+            width: self.width,
+            height: self.height,
+            bgra,
+        }
+    }
+
     fn row(&self, y: usize) -> &[u8] {
         let w = usize::from(self.width) * 4;
         &self.bgra[y * w..(y + 1) * w]
     }
+}
+
+/// Picture memory given back, ready for the next picture of the same size.
+static SPARE: std::sync::Mutex<Vec<Vec<u8>>> = std::sync::Mutex::new(Vec::new());
+/// Most pictures kept spare.
+const MAX_SPARE: usize = 3;
+/// Smaller pictures are not worth keeping.
+const MIN_SPARE_BYTES: usize = 1 << 20;
+
+/// Gives a picture's memory back for [`take_buffer`] to reuse.
+pub fn recycle(frame: Frame) {
+    let bgra = frame.bgra;
+    if bgra.len() < MIN_SPARE_BYTES {
+        return;
+    }
+    if let Ok(mut spare) = SPARE.lock() {
+        if spare.len() < MAX_SPARE {
+            spare.push(bgra);
+        }
+    }
+}
+
+/// `len` bytes for a picture: memory given back earlier when one of that
+/// size is there (its old contents are left; the caller overwrites them),
+/// else a new zeroed block.
+#[must_use]
+pub fn take_buffer(len: usize) -> Vec<u8> {
+    if let Ok(mut spare) = SPARE.lock() {
+        if let Some(i) = spare.iter().position(|b| b.len() == len) {
+            return spare.swap_remove(i);
+        }
+        // Another size (the screen size changed): those are no use now.
+        spare.clear();
+    }
+    vec![0; len]
 }
 
 /// A rectangle of the screen: `(x, y, width, height)` in pixels.
@@ -247,6 +297,24 @@ impl FrameSource for SyntheticSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picture_memory_is_reused() {
+        let big = Frame {
+            width: 1024,
+            height: 1024,
+            bgra: vec![7; 1024 * 1024 * 4],
+        };
+        let copy = big.reuse_copy();
+        assert_eq!(copy.bgra, big.bgra);
+        let ptr = copy.bgra.as_ptr();
+        recycle(copy);
+        let again = big.reuse_copy();
+        assert_eq!(again.bgra.as_ptr(), ptr, "the same memory came back");
+        assert_eq!(again.bgra, big.bgra);
+        // A different size is a fresh block.
+        assert_eq!(take_buffer(16).len(), 16);
+    }
 
     fn solid(w: u16, h: u16, v: u8) -> Frame {
         Frame {

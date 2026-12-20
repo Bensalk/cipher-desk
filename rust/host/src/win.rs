@@ -14,9 +14,9 @@ use windows::core::Interface as _;
 use windows::Win32::Foundation::{HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
-    D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BOX,
+    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED,
@@ -585,6 +585,9 @@ struct Duplicator {
     staging: ID3D11Texture2D,
     width: u16,
     height: u16,
+    /// The copy texture holds a whole picture, so only changed parts need
+    /// copying into it from now on.
+    staging_full: bool,
 }
 
 impl Duplicator {
@@ -658,42 +661,31 @@ impl Duplicator {
                 staging: staging.context("no copy texture")?,
                 width,
                 height,
+                staging_full: false,
             })
         }
     }
 
-    /// The newest screen picture, or `None` if nothing changed since the last
-    /// one. An error means this duplication can't be used any more (screen
-    /// mode change, desktop switch, ...): open a new one.
-    fn grab(&mut self) -> anyhow::Result<Option<Frame>> {
-        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
-        let mut resource: Option<IDXGIResource> = None;
-        // SAFETY: `info` and `resource` are locals the call fills in.
-        let acquired = unsafe {
-            self.duplication
-                .AcquireNextFrame(0, &mut info, &mut resource)
-        };
-        match acquired {
-            Ok(()) => {}
-            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
-            Err(e) => return Err(anyhow::Error::new(e).context("next screen picture")),
-        }
-        let frame = self.copy(resource);
-        // SAFETY: a frame was acquired above and is released exactly once.
-        let _ = unsafe { self.duplication.ReleaseFrame() };
-        frame.map(Some)
+    /// Brings `last` up to date with the newest screen picture: `Ok(false)`
+    /// if nothing changed since the last one (or only the pointer moved, as
+    /// it is drawn in separately). An error means this duplication can't be
+    /// used any more (screen mode change, desktop switch, ...): open a new
+    /// one.
+    fn grab_into(&mut self, last: &mut Option<Frame>) -> anyhow::Result<bool> {
+        Ok(self.next_into(0, last)?.is_some())
     }
 
-    /// Smoother capture: waits up to `wait_ms` for the screen to change, then
-    /// returns the new picture and where it changed (`None` inside: unknown).
-    /// `Ok(None)`: no new picture (nothing changed, or only the pointer
-    /// moved; with `need_picture`, a pointer-only change still copies the
-    /// picture). An error means this duplication can't be used any more.
-    fn next(
+    /// Waits up to `wait_ms` for the screen to change, then brings `last` up
+    /// to date (copying only what changed) and returns where it changed
+    /// (`None` inside: unknown). `Ok(None)`: no new picture (nothing
+    /// changed, or only the pointer moved; without a picture in `last` yet,
+    /// a pointer-only change still copies one). An error means this
+    /// duplication can't be used any more.
+    fn next_into(
         &mut self,
         wait_ms: u32,
-        need_picture: bool,
-    ) -> anyhow::Result<Option<(Frame, Option<Vec<Area>>)>> {
+        last: &mut Option<Frame>,
+    ) -> anyhow::Result<Option<Option<Vec<Area>>>> {
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource: Option<IDXGIResource> = None;
         // SAFETY: `info` and `resource` are locals the call fills in.
@@ -706,14 +698,19 @@ impl Duplicator {
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
             Err(e) => return Err(anyhow::Error::new(e).context("next screen picture")),
         }
+        let need_picture = last.is_none() || !self.staging_full;
         // A picture of its own only when the desktop was redrawn; otherwise
         // just the pointer moved, and the last picture is still right.
         let result = if info.LastPresentTime == 0 && !need_picture {
             Ok(None)
         } else {
             let areas = self.changed_areas(&info);
-            self.copy(resource).map(|frame| Some((frame, areas)))
+            self.copy_into(resource, last, areas.as_deref())
+                .map(|()| Some(areas))
         };
+        if result.is_err() {
+            self.staging_full = false;
+        }
         // SAFETY: a frame was acquired above and is released exactly once.
         let _ = unsafe { self.duplication.ReleaseFrame() };
         result
@@ -773,7 +770,18 @@ impl Duplicator {
         Some(areas)
     }
 
-    fn copy(&mut self, resource: Option<IDXGIResource>) -> anyhow::Result<Frame> {
+    /// Copies the acquired picture into `last`. When `last` already holds
+    /// the previous picture, only `areas` (where Windows said the screen
+    /// changed) are copied, on the graphics chip and then into memory; else
+    /// the whole picture, into `last`'s own memory when the size still fits.
+    /// Copying the whole 2560 x 1440 screen (15 MB) for every picture was
+    /// the slowest part of video on a busy PC.
+    fn copy_into(
+        &mut self,
+        resource: Option<IDXGIResource>,
+        last: &mut Option<Frame>,
+        areas: Option<&[Area]>,
+    ) -> anyhow::Result<()> {
         let texture = resource
             .context("no screen picture")?
             .cast::<ID3D11Texture2D>()
@@ -788,36 +796,102 @@ impl Duplicator {
             anyhow::bail!("screen picture format changed");
         }
         let (w, h) = (usize::from(self.width), usize::from(self.height));
-        let mut bgra = vec![0u8; w * h * 4];
+        let len = w * h * 4;
+        let fits = last.as_ref().is_some_and(|f| {
+            f.width == self.width && f.height == self.height && f.bgra.len() == len
+        });
+        let parts = if fits && self.staging_full {
+            areas
+        } else {
+            None
+        };
+        if !fits {
+            if let Some(old) = last.take() {
+                crate::frames::recycle(old);
+            }
+            *last = Some(Frame {
+                width: self.width,
+                height: self.height,
+                bgra: crate::frames::take_buffer(len),
+            });
+        }
+        let Some(frame) = last.as_mut() else {
+            anyhow::bail!("no picture to copy into");
+        };
+        if parts.is_some_and(<[Area]>::is_empty) {
+            return Ok(());
+        }
+        let boxes: Vec<Area> = parts
+            .map(|p| {
+                p.iter()
+                    .copied()
+                    .filter(|&(x, y, aw, ah)| aw > 0 && ah > 0 && x + aw <= w && y + ah <= h)
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         // SAFETY: the staging texture has the same size and format as the
-        // screen picture (checked above). While it is mapped, `pData` points
-        // to `RowPitch` bytes per row for `h` rows, and each row holds at
-        // least `w × 4` bytes, so every slice read here is inside the mapping.
-        // It is unmapped before the block ends.
+        // screen picture (checked above), and every box lies inside it
+        // (filtered above). While it is mapped, `pData` points to `RowPitch`
+        // bytes per row for `h` rows, and each row holds at least `w × 4`
+        // bytes, so every slice read here is inside the mapping; every
+        // slice written lies inside `frame`, which is `w × h × 4` bytes. It
+        // is unmapped before the block ends.
         unsafe {
-            self.context.CopyResource(&self.staging, &texture);
+            if parts.is_some() {
+                for &(x, y, aw, ah) in &boxes {
+                    let b = D3D11_BOX {
+                        left: x as u32,
+                        top: y as u32,
+                        front: 0,
+                        right: (x + aw) as u32,
+                        bottom: (y + ah) as u32,
+                        back: 1,
+                    };
+                    self.context.CopySubresourceRegion(
+                        &self.staging,
+                        0,
+                        x as u32,
+                        y as u32,
+                        0,
+                        &texture,
+                        0,
+                        Some(&b),
+                    );
+                }
+            } else {
+                self.context.CopyResource(&self.staging, &texture);
+            }
             self.context
                 .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
                 .context("read screen picture")?;
             let pitch = mapped.RowPitch as usize;
             let base = mapped.pData.cast::<u8>().cast_const();
-            if !base.is_null() && pitch >= w * 4 {
-                for row in 0..h {
-                    let src = core::slice::from_raw_parts(base.add(row * pitch), w * 4);
-                    bgra[row * w * 4..(row + 1) * w * 4].copy_from_slice(src);
+            let readable = !base.is_null() && pitch >= w * 4;
+            if readable {
+                if parts.is_some() {
+                    for &(x, y, aw, ah) in &boxes {
+                        for row in y..y + ah {
+                            let src =
+                                core::slice::from_raw_parts(base.add(row * pitch + x * 4), aw * 4);
+                            let d = (row * w + x) * 4;
+                            frame.bgra[d..d + aw * 4].copy_from_slice(src);
+                        }
+                    }
+                } else {
+                    for row in 0..h {
+                        let src = core::slice::from_raw_parts(base.add(row * pitch), w * 4);
+                        frame.bgra[row * w * 4..(row + 1) * w * 4].copy_from_slice(src);
+                    }
                 }
             }
             self.context.Unmap(&self.staging, 0);
-            if base.is_null() || pitch < w * 4 {
+            if !readable {
                 anyhow::bail!("screen picture could not be read");
             }
         }
-        Ok(Frame {
-            width: self.width,
-            height: self.height,
-            bgra,
-        })
+        self.staging_full = true;
+        Ok(())
     }
 }
 
@@ -904,18 +978,14 @@ impl GraphicsCapture {
         let now = std::time::Instant::now();
         self.open_if_due(now);
         if let Some(d) = self.duplicator.as_mut() {
-            match d.grab() {
-                Ok(Some(frame)) => self.last = Some(frame),
-                Ok(None) => {}
-                Err(e) => {
-                    self.note(&e);
-                    self.duplicator = None;
-                    self.last = None;
-                    self.retry_at = Some(now + std::time::Duration::from_secs(1));
-                }
+            if let Err(e) = d.grab_into(&mut self.last) {
+                self.note(&e);
+                self.duplicator = None;
+                self.last = None;
+                self.retry_at = Some(now + std::time::Duration::from_secs(1));
             }
             if let Some(last) = &self.last {
-                let mut frame = last.clone();
+                let mut frame = last.reuse_copy();
                 draw_pointer_into(&mut frame);
                 return Ok(frame);
             }
@@ -940,12 +1010,8 @@ impl GraphicsCapture {
                 areas: None,
             });
         };
-        let need_picture = self.last.is_none();
-        let mut areas = match d.next(SMOOTH_WAIT_MS, need_picture) {
-            Ok(Some((frame, areas))) => {
-                self.last = Some(frame);
-                areas
-            }
+        let mut areas = match d.next_into(SMOOTH_WAIT_MS, &mut self.last) {
+            Ok(Some(areas)) => areas,
             Ok(None) => Some(Vec::new()),
             Err(e) => {
                 self.note(&e);
@@ -982,7 +1048,7 @@ impl GraphicsCapture {
                 areas.extend(pointer_area(p, last.width, last.height));
             }
         }
-        let mut frame = last.clone();
+        let mut frame = last.reuse_copy();
         draw_pointer_at(&mut frame, pointer);
         self.pointer = pointer;
         Ok(Grab::Changed { frame, areas })

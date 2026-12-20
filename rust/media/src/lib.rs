@@ -92,10 +92,12 @@ pub const fn min_bitrate() -> u32 {
 }
 
 /// The highest bits per second the sender goes up to for this size (about
-/// 6 Mbit/s for 1920 x 1080).
+/// 11 Mbit/s for 1920 x 1080, 20 Mbit/s for 2560 x 1440). The sender only
+/// gets there on a line with room to spare; it lowers the rate as soon as
+/// the line fills.
 #[must_use]
 pub fn max_bitrate(width: u16, height: u16) -> u32 {
-    (u32::from(width) * u32::from(height) * 3).clamp(2_000_000, 16_000_000)
+    (u32::from(width) * u32::from(height) * 11 / 2).clamp(2_000_000, 24_000_000)
 }
 
 /// The roughest the encoder may make a picture (its largest quantiser) for
@@ -116,8 +118,8 @@ pub fn max_quantiser(bitrate: u32, width: u16, height: u16) -> u32 {
 }
 
 /// Quantiser limits for [`max_quantiser`] (lower is sharper).
-const SHARP_QUANTISER: u32 = 26;
-const FAIR_QUANTISER: u32 = 32;
+const SHARP_QUANTISER: u32 = 23;
+const FAIR_QUANTISER: u32 = 29;
 pub const NO_QUANTISER_LIMIT: u32 = 51;
 
 /// What one [`VideoEncoder::encode`] call gave back.
@@ -323,12 +325,13 @@ mod tests {
 
     #[test]
     fn bit_rates_suit_the_screen_size() {
-        // A full HD screen starts near 2.5 Mbit/s and may go up to about 6.
+        // A full HD screen starts near 2.5 Mbit/s and may go up to about 11.
         assert_eq!(start_bitrate(1920, 1080), 2_592_000);
-        assert_eq!(max_bitrate(1920, 1080), 6_220_800);
+        assert_eq!(max_bitrate(1920, 1080), 11_404_800);
+        assert_eq!(max_bitrate(2560, 1440), 20_275_200);
         // A small screen still gets a usable rate; a huge one is capped.
         assert_eq!(start_bitrate(320, 200), min_bitrate());
-        assert_eq!(max_bitrate(7680, 4320), 16_000_000);
+        assert_eq!(max_bitrate(7680, 4320), 24_000_000);
         assert_eq!(start_bitrate(3840, 2160), 5_000_000);
     }
 
@@ -336,9 +339,9 @@ mod tests {
     fn the_quality_limit_follows_the_rate() {
         let (w, h) = (2560, 1440);
         let start = start_bitrate(w, h);
-        assert_eq!(max_quantiser(max_bitrate(w, h), w, h), 26);
-        assert_eq!(max_quantiser(start, w, h), 26);
-        assert_eq!(max_quantiser(start / 2, w, h), 32);
+        assert_eq!(max_quantiser(max_bitrate(w, h), w, h), 23);
+        assert_eq!(max_quantiser(start, w, h), 23);
+        assert_eq!(max_quantiser(start / 2, w, h), 29);
         // A slow line: no limit, so the encoder can stay within the line.
         assert_eq!(max_quantiser(min_bitrate(), w, h), NO_QUANTISER_LIMIT);
     }
