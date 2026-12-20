@@ -3,11 +3,36 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 20 Dec 2026 (v1.2.25 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
+_Last updated: 20 Dec 2026 (v1.2.26 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
-- **v1.2.25 TEST DRAFT (20 Dec), waiting for Bensal's test** (release run
+- **v1.2.26 TEST DRAFT (20 Dec), waiting for Bensal's test** (release run
+  50589715769 on `5a79693`). Sharing PC needs **Update**.
+  Why (his v1.2.25 test, RTX 5080 viewer, host at 2560x1440): skips 0, rate
+  stayed at max, 156 MB copy in ~1 min with no failure (v1.2.25 fixes work).
+  But YouTube made only 3-10 pictures/s: host screen read 50-150 ms (max
+  ~500) and colours 15-100 ms during YouTube vs 7 / 5 ms idle (Server PC: i3,
+  4 GB RAM at 87%, UHD 630 shared with YouTube). Viewer (5080): ~58 ms
+  "taking out" per tiny picture when pictures are rare (GPU power saving) —
+  hurts typing feel; fix planned with the Automatic / Processor switch.
+  Bensal: the other remote-access app he uses plays 2K smoothly on the same
+  PCs, so the hardware can do it.
+  Agreed plan (his choice): two steps. Step 1 = v1.2.26: `Duplicator`
+  `next_into`/`grab_into`/`copy_into` copy only Windows' dirty/move rects
+  (CopySubresourceRegion to staging, then those rows) into `GraphicsCapture.last`
+  in place (`staging_full` flag); pointer-only changes copy nothing;
+  `frames::take_buffer`/`recycle`/`Frame::reuse_copy` (pool of 3 big
+  buffers) for the per-picture copy; `VideoSender` recycles its old `last`.
+  `max_bitrate` = w*h*5.5 (2..24 Mbit/s; 20.3 at 1440p), quantiser limit
+  23/29 (was 26/32). Step 2 (next, agreed): picture never leaves the
+  graphics chip (shared D3D11 device, GPU pointer, video processor BGRA->NV12,
+  encoder with a DXGI device manager + DXGI surface samples, fallback to the
+  memory path). Then "sharp when still", then Automatic / Processor switch.
+  Sharpness is judged on the 5080 + 27" 2K monitor; the laptop (1080p) is for
+  the slower line and file copy.
+- **v1.2.25 TEST DRAFT** (tested 20 Dec, see above).
+  Old notes: (release run
   50533408257 on `894765d`). The sharing PC needs **Update**; the viewer needs
   v1.2.25 too (file copy pacing is in the shared receiver).
   Why (his v1.2.24 logs: laptop viewer over the internet, host at 1080p, round
