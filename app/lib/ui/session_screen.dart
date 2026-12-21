@@ -17,7 +17,6 @@ import '../platform/file_clipboard.dart';
 import '../platform/remote_clipboard.dart';
 import '../platform/secure_window.dart';
 import '../platform/session_service.dart';
-import '../session/changed_area.dart';
 import '../session/keyboard_layout.dart';
 import '../session/screen_stats.dart';
 import '../session/lock_keys.dart';
@@ -256,13 +255,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   // Remote framebuffer (RGBA) and the image decoded from it.
   int _width = 0;
   int _height = 0;
-  Uint8List _pixels = Uint8List(0);
   ui.Image? _image;
   bool _decoding = false;
-  bool _dirty = false;
 
-  /// The part of [_pixels] not yet in [_image].
-  final ChangedArea _changed = ChangedArea();
+  /// Changed parts received and not yet in [_image], oldest first. Each is
+  /// handed to the graphics chip as it came, without copying it again.
+  final List<_Patch> _pending = [];
 
   /// What reaches this device's screen, summed up every 5 s for Report
   /// Problem (numbers only).
@@ -624,8 +622,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         setState(() {
           _width = u.width;
           _height = u.height;
-          _pixels = Uint8List(_width * _height * 4);
-          _changed.clear();
+          // The whole new screen follows as one part.
+          _pending.clear();
         });
       case UpdateKind.frame:
         _applyFrame(u);
@@ -742,65 +740,37 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   void _applyFrame(SessionUpdate u) {
     if (_width == 0 || _height == 0) return;
-    final rowBytes = u.width * 4;
-    for (var row = 0; row < u.height; row++) {
-      final y = u.y + row;
-      if (y >= _height) break;
-      final dst = (y * _width + u.x) * 4;
-      final src = row * rowBytes;
-      final n = rowBytes.clamp(0, (_width - u.x) * 4);
-      if (src + n > u.rgba.length || dst + n > _pixels.length) break;
-      _pixels.setRange(dst, dst + n, u.rgba, src);
-    }
-    _changed.add(u.x, u.y, u.width, u.height, _width, _height);
+    if (u.width <= 0 || u.height <= 0 || u.rgba.length < u.width * u.height * 4) return;
+    final patch = _Patch(u.x, u.y, u.width, u.height, u.rgba);
+    // A part that covers the whole screen replaces everything before it.
+    if (patch.covers(_width, _height)) _pending.clear();
+    _pending.add(patch);
     _screenStats.arrived(DateTime.now());
-    _dirty = true;
     _decode();
   }
 
-  /// Turns the framebuffer into an image, at most one decode at a time.
-  ///
-  /// Only the part that changed goes to the graphics chip, which draws it
-  /// over the picture already shown. The whole picture goes when the size
-  /// changed or most of it changed.
+  /// Puts the changed parts on screen, one batch at a time: each part goes to
+  /// the graphics chip as received, and the graphics chip draws them over the
+  /// picture already shown, in the order they came.
   void _decode() {
-    if (_decoding || !_dirty) return;
+    if (_decoding || _pending.isEmpty) return;
     _decoding = true;
-    _dirty = false;
-    final base = _image;
     final width = _width;
     final height = _height;
-    final area = _changed.take();
+    final parts = List<_Patch>.of(_pending);
+    _pending.clear();
     final started = Stopwatch()..start();
-    final sameSize = base != null && base.width == width && base.height == height;
-    if (sameSize && area == null) {
-      _decoding = false;
-      return;
-    }
-    if (base == null ||
-        base.width != width ||
-        base.height != height ||
-        area == null ||
-        ChangedArea.nearlyWhole(area, width, height)) {
-      ui.decodeImageFromPixels(
-        _pixels,
-        width,
-        height,
-        ui.PixelFormat.rgba8888,
-        (img) => _show(img, started, whole: true),
-      );
-      return;
-    }
-    final part = ChangedArea.copy(_pixels, width, area);
-    ui.decodeImageFromPixels(part, area.width, area.height, ui.PixelFormat.rgba8888, (patch) {
+    final base = _image;
+    final fresh = base == null || base.width != width || base.height != height;
+    final whole = fresh || parts.any((p) => p.covers(width, height));
+    Future.wait(parts.map((p) => p.decode())).then((images) {
       if (!mounted || width != _width || height != _height || !identical(_image, base)) {
-        // The screen changed size meanwhile: the next picture is sent whole.
-        patch.dispose();
-        _decoding = false;
-        if (mounted) {
-          _dirty = true;
-          _decode();
+        // The screen changed size meanwhile: the new whole screen follows.
+        for (final img in images) {
+          img.dispose();
         }
+        _decoding = false;
+        if (mounted) _decode();
         return;
       }
       final recorder = ui.PictureRecorder();
@@ -808,13 +778,27 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       final paint = Paint()
         ..blendMode = BlendMode.src
         ..filterQuality = FilterQuality.none;
-      canvas.drawImage(base, Offset.zero, paint);
-      canvas.drawImage(patch, Offset(area.x.toDouble(), area.y.toDouble()), paint);
+      if (fresh) {
+        canvas.drawRect(
+          Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+          Paint()..color = const Color(0xFF000000),
+        );
+      } else {
+        canvas.drawImage(base, Offset.zero, paint);
+      }
+      for (var i = 0; i < parts.length; i++) {
+        canvas.drawImage(images[i], Offset(parts[i].x.toDouble(), parts[i].y.toDouble()), paint);
+      }
       final picture = recorder.endRecording();
       final img = picture.toImageSync(width, height);
       picture.dispose();
-      patch.dispose();
-      _show(img, started, whole: false);
+      for (final i in images) {
+        i.dispose();
+      }
+      _show(img, started, whole: whole);
+    }, onError: (Object _) {
+      _decoding = false;
+      if (mounted) _decode();
     });
   }
 
@@ -830,7 +814,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final old = _image;
     setState(() => _image = img);
     old?.dispose();
-    if (_dirty) _decode();
+    _decode();
   }
 
   void _onEnded(ErrorInfo? error) {
@@ -2358,5 +2342,25 @@ class _CodeDialogState extends State<_CodeDialog> {
         FilledButton(onPressed: _valid ? _submit : null, child: const Text('Connect')),
       ],
     );
+  }
+}
+
+/// One changed part of the remote screen, as received.
+class _Patch {
+  _Patch(this.x, this.y, this.width, this.height, this.rgba);
+
+  final int x;
+  final int y;
+  final int width;
+  final int height;
+  final Uint8List rgba;
+
+  bool covers(int screenWidth, int screenHeight) =>
+      x <= 0 && y <= 0 && x + width >= screenWidth && y + height >= screenHeight;
+
+  Future<ui.Image> decode() {
+    final done = Completer<ui.Image>();
+    ui.decodeImageFromPixels(rgba, width, height, ui.PixelFormat.rgba8888, done.complete);
+    return done.future;
   }
 }

@@ -2,6 +2,14 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.30 (21 Dec 2026) — test build
+
+### Fixed (sharing computer)
+- **Typing lagged while a video played.** When the viewer was slower than the video, the sharing computer let more and more pictures queue up for it, up to about a second's worth, and every key press waited behind them. It also took the longer delay as a slow line and lowered the picture quality. The queue now follows the line's own delay and stays short, so keys show up quickly and quality stays up.
+
+### Improved (viewer)
+- **Less work per picture.** Each changed part goes to the graphics chip as it arrives, instead of first being copied into a full-screen picture and copied out again. Slower computers keep up with more of the video.
+
 ## v1.2.29 (21 Dec 2026) — test build
 
 ### Fixed (viewer)

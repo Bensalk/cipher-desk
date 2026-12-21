@@ -239,23 +239,25 @@ const WHOLE_REPAINT_EVERY: Duration = Duration::from_secs(2);
 
 /// Pictures that may be on their way to the viewer before the host waits for
 /// its confirmations (the pipeline's own default is 3): enough to cover the
-/// line's usual round trip at full frame rate ([`in_flight_for`]). Fewer made
+/// line's own round trip at full frame rate ([`in_flight_for`]). Fewer made
 /// the host wait (and skip pictures) on every longer round trip, so video
 /// ran at well under its frame rate on lines with room to spare; many more
-/// only make a queue, and the viewer then shows pictures that are already old.
-const MIN_IN_FLIGHT: u32 = 6;
+/// only make a queue, and the viewer then shows pictures that are already old
+/// (and typing waits behind them).
+const MIN_IN_FLIGHT: u32 = 3;
 const MAX_IN_FLIGHT: u32 = 16;
 /// Time between pictures at full frame rate (ms).
 const PICTURE_EVERY_MS: f32 = 33.0;
 
-/// Pictures allowed on the way for a usual round trip of `usual_ms`: the
-/// round trip's worth of pictures at full frame rate, plus a few for the
-/// viewer's own time to show them.
-fn in_flight_for(usual_ms: Option<f32>) -> u32 {
-    let Some(ms) = usual_ms.filter(|m| m.is_finite() && *m > 0.0) else {
+/// Pictures allowed on the way for a line round trip of `line_ms`: the
+/// round trip's worth of pictures at full frame rate, plus two for the
+/// viewer's own time to show them. A slow viewer does not raise it: its
+/// queue would only grow, and with it the delay of every picture and key.
+fn in_flight_for(line_ms: Option<f32>) -> u32 {
+    let Some(ms) = line_ms.filter(|m| m.is_finite() && *m > 0.0) else {
         return MIN_IN_FLIGHT;
     };
-    let pictures = (ms / PICTURE_EVERY_MS).ceil() as u32 + 3;
+    let pictures = (ms / PICTURE_EVERY_MS).ceil() as u32 + 2;
     pictures.clamp(MIN_IN_FLIGHT, MAX_IN_FLIGHT)
 }
 
@@ -288,6 +290,9 @@ pub(crate) struct RateControl {
     /// The usual round trip on this line, in ms (the lowest seen, slowly
     /// following a line that got slower for good).
     usual: Option<f32>,
+    /// The lowest round trip seen in this session (ms): the line's own,
+    /// without any queue in front of the viewer.
+    lowest: Option<f32>,
     skipped: u32,
     last_check: Option<Instant>,
     last_down: Option<Instant>,
@@ -305,6 +310,7 @@ impl RateControl {
             min,
             max,
             usual: None,
+            lowest: None,
             skipped: 0,
             last_check: None,
             last_down: None,
@@ -319,8 +325,23 @@ impl RateControl {
     }
 
     /// The usual round trip on this line (ms), once known.
+    #[cfg(test)]
     pub(crate) fn usual_round_trip(&self) -> Option<f32> {
         self.usual
+    }
+
+    /// The line's own round trip (ms): the lowest seen in this session.
+    /// A viewer that is slow to show pictures makes the average longer, and
+    /// basing the queue on that would let the queue (and the delay of every
+    /// picture and key) grow without end; the lowest does not move.
+    pub(crate) fn line_round_trip(&self) -> Option<f32> {
+        self.lowest
+    }
+
+    fn note_round_trip(&mut self, ms: f32) {
+        if ms.is_finite() && ms > 0.0 && self.lowest.is_none_or(|l| ms < l) {
+            self.lowest = Some(ms);
+        }
     }
 
     /// New limits (another screen size); the rate stays inside them.
@@ -358,6 +379,9 @@ impl RateControl {
         let sent_rate = since
             .filter(|d| !d.is_zero())
             .map_or(0.0, |d| sent as f64 * 8.0 / d.as_secs_f64());
+        if let Some(rtt) = round_trip {
+            self.note_round_trip(rtt);
+        }
         let slow = match (round_trip, self.usual) {
             (Some(rtt), Some(usual)) => {
                 // Follow a line that got slower for good, slowly.
@@ -620,8 +644,8 @@ impl VideoSender {
             if !gfx.is_ready() || !gfx.supports_avc420() {
                 return Sent::NotVideo(frame);
             }
-            let usual = self.rate.as_ref().and_then(RateControl::usual_round_trip);
-            gfx.set_max_frames_in_flight(in_flight_for(usual));
+            let line = self.rate.as_ref().and_then(RateControl::line_round_trip);
+            gfx.set_max_frames_in_flight(in_flight_for(line));
             if gfx.should_backpressure() {
                 // Give the confirmation a moment (without holding the
                 // pipeline: the network side needs it to take the reply).
@@ -905,10 +929,43 @@ mod tests {
         assert_eq!(in_flight_for(None), MIN_IN_FLIGHT);
         // A local line: the least.
         assert_eq!(in_flight_for(Some(20.0)), MIN_IN_FLIGHT);
-        // 160 ms over the internet: 5 pictures' time plus 3.
-        assert_eq!(in_flight_for(Some(160.0)), 8);
+        // 160 ms over the internet: 5 pictures' time plus 2.
+        assert_eq!(in_flight_for(Some(160.0)), 7);
         // Very long round trips stop at the most.
         assert_eq!(in_flight_for(Some(2000.0)), MAX_IN_FLIGHT);
+    }
+
+    #[test]
+    fn a_slow_viewer_does_not_lengthen_the_queue() {
+        // Office line ~35 ms; a viewer that needs 60 ms per picture. Each
+        // picture on the way adds that to the round trip, as in real life.
+        let t0 = Instant::now();
+        let mut rate = RateControl::new(4_000_000, 500_000, 11_000_000, t0);
+        let mut now = t0;
+        let mut queue = in_flight_for(None);
+        for _ in 0..600 {
+            now += Duration::from_millis(500);
+            let rtt = 35.0 + queue as f32 * 60.0;
+            rate.update(now, Some(rtt));
+            queue = in_flight_for(rate.line_round_trip());
+        }
+        // Five minutes on, the queue is still short.
+        assert!(queue <= 9, "queue grew to {queue}");
+        // The average-based "usual" round trip would have drifted up.
+        assert!(rate.usual_round_trip().unwrap_or(0.0) > rate.line_round_trip().unwrap_or(0.0));
+    }
+
+    #[test]
+    fn the_line_round_trip_is_the_lowest_seen() {
+        let t0 = Instant::now();
+        let mut rate = RateControl::new(4_000_000, 500_000, 11_000_000, t0);
+        assert_eq!(rate.line_round_trip(), None);
+        let mut now = t0;
+        for rtt in [400.0, 120.0, 35.0, 900.0, 60.0] {
+            now += Duration::from_millis(500);
+            rate.update(now, Some(rtt));
+        }
+        assert_eq!(rate.line_round_trip(), Some(35.0));
     }
 
     #[test]
