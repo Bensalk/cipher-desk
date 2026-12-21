@@ -3,11 +3,34 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 21 Dec 2026 (v1.2.29 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
+_Last updated: 21 Dec 2026 (v1.2.30 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
-- **v1.2.29 TEST DRAFT (21 Dec), waiting for Bensal's laptop test**
+- **v1.2.30 TEST DRAFT (21 Dec), waiting for Bensal's laptop test**
+  (release run 50782332600 on `fc953b6`, draft
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-c710a9aac22192088c9b,
+  10 assets, checksums OK, cert grep 1). **Server PC needs Update** + laptop.
+  Why (his v1.2.29 test, 1080p, 21 Dec 09:48-09:56 UTC): shown went 4 ->
+  15-17/s (he: "improvements ... framerate loss still there", typing lag
+  during YouTube). Laptop unpacked only 15-17/s ("rearranging" 12 -> 19 ms,
+  Dart "getting ready" 30-70 ms): CPU busy copying each picture ~8 times.
+  Host round trip rose to ~1 s with 50-60 skips/5 s and rate fell to
+  500 kbit/s: `in_flight_for(usual)` used `RateControl.usual`, which drifts
+  2% per check toward the (viewer-inflated) average -> window crept to 16 ->
+  ~1 s queue; keys waited behind it.
+  Changes: host `RateControl.lowest` = lowest round trip of the session,
+  `line_round_trip()` drives `in_flight_for` (ceil(ms/33)+2, MIN 3, MAX 16);
+  `usual` kept for the rate logic only (tests
+  `a_slow_viewer_does_not_lengthen_the_queue`,
+  `the_line_round_trip_is_the_lowest_seen`; a 30 s window was tried first and
+  still crept). Viewer: `_pixels` and `ChangedArea` removed; each
+  `UpdateKind.frame` becomes a `_Patch` (bytes as received), `_decode`
+  decodes all pending patches and composes them in order over the shown
+  image (`toImageSync`), a whole-screen patch drops older ones.
+  Next agreed: "sharp when still" (v1.2.31). Possible later: faster
+  YUV->RGBA / fewer Rust copies if the laptop still can't reach ~29/s.
+- **v1.2.29 TEST DRAFT (21 Dec)** (tested 21 Dec, see above)
   (release run 50761396524 on `ec2bfa2`, draft
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-4fc6a508170d4323b70b,
   10 assets, checksums OK, cert grep 1). Viewer only.
