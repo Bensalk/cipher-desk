@@ -3,12 +3,12 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 21 Dec 2026 evening (v1.2.31 tested; v1.2.32 self-adjusting speed IN PROGRESS on `video-step1`; main still = v1.2.17 + label fix)._
+_Last updated: 21 Dec 2026 evening (v1.2.32 TEST DRAFT from branch `video-step1`, waiting for Bensal's test; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
 - **AGREED PLAN (21 Dec evening, Bensal: "go as you recommend"), one version each, in order:**
-  1. **v1.2.32 self-adjusting speed (IN PROGRESS):** host sends only as many
+  1. **v1.2.32 self-adjusting speed (TEST DRAFT, see below):** host sends only as many
      pictures as the viewer can show (viewer pace measured live, no hardware
      lists), so no queue builds -> fewer freezes, quicker typing and window
      closing on any PC. Must work on low-end and high-end PCs alike.
@@ -20,6 +20,28 @@ _Last updated: 21 Dec 2026 evening (v1.2.31 tested; v1.2.32 self-adjusting speed
   5. **Sharp when still** (one top-quality copy after the screen goes still).
   6. **True 2K** (host picture stays on the GPU). 7. Android hardware video.
   Optional later: a test with a fast PC as viewer to show high-end gets full speed.
+- **v1.2.32 TEST DRAFT (21 Dec), waiting for Bensal's test** (commit
+  `2277094` on `video-step1`, release run 50833784776, draft
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-2fcda50dfcb9193c9980,
+  10 assets, 9 checksums OK, cert grep 1; CI, Security, CodeQL all green).
+  **Host-only change: the Server PC needs Update**; viewer update harmless.
+  `rust/host/src/video.rs`: `Link.pace: Pace` records each picture's send
+  time (`send_avc420_frame` returns the frame id) and `Handler::on_frame_ack`
+  turns confirmations into round trips. `Window` (checked every 300 ms):
+  line = lowest round trip confirmed; queue = median - line; queue > 60 ms
+  (`TARGET_QUEUE_MS`) -> size minus max(1, size/4) down to `WINDOW_MIN` 2;
+  queue < 30 ms while the host had to hold pictures back -> +1, capped at
+  `in_flight_for(line)`; stuck at 2 with a queue for 10 s -> line rebased
+  (route got slower). `set_max_frames_in_flight(window.size)` replaces
+  `in_flight_for(lowest)`. RateControl unchanged. Summary line adds "N
+  pictures allowed on the way (line allows M), waiting at the viewer avg X ms".
+  Tests: `a_slow_viewer_gets_only_what_it_can_show` (120 ms line, 65 ms viewer
+  -> 2-4 on the way, waits <= 80 ms, still ~15/s), `a_fast_viewer_gets_the_line_allowance`,
+  `a_viewer_that_speeds_up_gets_more_again`, `a_line_that_got_slower_is_learned`,
+  `no_confirmations_change_nothing`, `confirmations_are_timed_per_picture`.
+  Expected on the laptop: similar pictures/s but steadier, key to screen near
+  the line's round trip, host round trip ~line + <=80 ms instead of 400-800 ms.
+  Next after his test: v1.2.33 faster fetch from the graphics chip.
 - **v1.2.31 test results (21 Dec 14:51-15:07 UTC, viewer over a relayed
   connection, line round trip ~120 ms):** picture sharp (confirmed); still
   frame drops and typing / window-close lag. Host healthy (screen read ~8 ms,
