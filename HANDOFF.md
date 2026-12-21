@@ -3,15 +3,15 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 21 Dec 2026 evening (v1.2.32 TEST DRAFT from branch `video-step1`, waiting for Bensal's test; main still = v1.2.17 + label fix)._
+_Last updated: 22 Dec 2026 (v1.2.33 TEST DRAFT from branch `video-step1`, waiting for Bensal's test; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
 - **AGREED PLAN (21 Dec evening, Bensal: "go as you recommend"), one version each, in order:**
-  1. **v1.2.32 self-adjusting speed (TEST DRAFT, see below):** host sends only as many
-     pictures as the viewer can show (viewer pace measured live, no hardware
-     lists), so no queue builds -> fewer freezes, quicker typing and window
-     closing on any PC. Must work on low-end and high-end PCs alike.
+  1. **Self-adjusting speed.** v1.2.32 (fewer pictures on the way) FAILED in
+     his test; v1.2.33 (picture size follows what the line carries, with a
+     trial that restores quality when it does not help) is the TEST DRAFT.
+     Must work on low-end and high-end PCs alike.
   2. **v1.2.33 faster fetch from the graphics chip** (reusable D3D11 staging
      texture / copy only the changed area).
   3. **Automatic picture mode** (app picks GPU video vs processor per PC;
@@ -20,7 +20,45 @@ _Last updated: 21 Dec 2026 evening (v1.2.32 TEST DRAFT from branch `video-step1`
   5. **Sharp when still** (one top-quality copy after the screen goes still).
   6. **True 2K** (host picture stays on the GPU). 7. Android hardware video.
   Optional later: a test with a fast PC as viewer to show high-end gets full speed.
-- **v1.2.32 TEST DRAFT (21 Dec), waiting for Bensal's test** (commit
+- **v1.2.33 TEST DRAFT (22 Dec), waiting for Bensal's test** (commit
+  `b20fc48` on `video-step1`, release run 50871060588 (Android job re-run once:
+  corrupt NDK download on the runner), draft
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-52b891c8ec64d33f6505,
+  10 assets, 9 checksums OK, cert grep 1; CI, Security, CodeQL green).
+  **Host-only: Server PC needs Update** (installs over v1.2.32, no rollback needed).
+  Why (his v1.2.32 test 21 Dec 18:10-18:18 UTC, Jio viewer, office on the
+  slower line, relayed): more frame drops, typing lag, softer/smeared text in
+  the business app. Logs: laptop idle (unpack ~13 ms, GPU 2-5%); only ~2-3
+  Mbit/s got through while the host aimed for 11.4 Mbit/s and RateControl
+  never stepped down ("0 changes": `line_full` uses sent/aim, and v1.2.32's
+  window itself limited what was sent); window sat at 2 -> 50-150 skips/5 s ->
+  3-7 pictures/s; heavy skipping = big change per picture = soft text.
+  One drop at 18:12:57-18:13:11 UTC (both sides "connection reset" -> something
+  in between; auto-reconnect ~11 s). Speed tests after: Jio 224/38 Mbit/s;
+  office faster line 120 down / 148 up, 23 ms. So neither line was the limit:
+  the shared Tailscale relay most likely was (unproven). Both office lines are
+  relayed (tailscale ping via DERP bom ~100-120 ms on the faster line too).
+  Changes (`rust/host/src/video.rs`): `Window` removed; pictures on the way =
+  `in_flight_for(line)` again (as v1.2.31). `Pace` keeps bytes per picture and
+  sums `delivered`; `LineWatch` (every 500 ms) gives `LineState { queue_ms
+  (median - lowest round trip), delivered_bps }` -> `RateControl::note_line`.
+  `RateControl::update_from_line`: queue > 150 ms (`CONGESTED_QUEUE_MS`) ->
+  trial: rate = min(rate*0.7, 0.85*delivered) (`DELIVERED_SHARE`); after 2 s
+  (`TRIAL_TIME`) if queue still > 150 and > 70% of before -> old rate back,
+  no trial for 30 s doubling to 5 min (`TRIAL_HOLD*`); else kept. Calm ->
+  +15% per 3 s as before. Falls back to the old round-trip logic without
+  confirmations. Summary line ends "pictures waited on the way avg X ms, Y
+  kbit/s got through". Tests: `a_full_line_gets_pictures_that_fit`,
+  `a_busy_viewer_keeps_its_picture_quality`, `a_calm_line_lets_the_quality_climb_again`,
+  `the_watch_finds_the_waiting_and_what_got_through`.
+  Test plan: Jio fine for the weak-line case; note WHICH office line is active;
+  stable-line test later at the office / home broadband. If "got through"
+  stays ~2-3 Mbit/s on both office lines -> relay is the limit -> options
+  (his decision): router UPnP / UDP 41641 port-forward on BOTH lines, or own
+  relay (own DERP / NetBird self-hosted relay on a free cloud server).
+  He asked how long everything takes: told ~1 week for plan items 1-5, 2-3
+  weeks for all, one test a day.
+- **v1.2.32 TEST DRAFT (21 Dec), tested 21 Dec: WORSE (see v1.2.33)** (commit
   `2277094` on `video-step1`, release run 50833784776, draft
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-2fcda50dfcb9193c9980,
   10 assets, 9 checksums OK, cert grep 1; CI, Security, CodeQL all green).
