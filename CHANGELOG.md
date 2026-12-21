@@ -2,6 +2,12 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.32 (21 Dec 2026) — test build
+
+### Improved (sharing computer)
+- **Smooth on any viewer, fast or slow.** The sharing computer now times how long each viewer takes to confirm every video picture. When pictures start waiting at the viewer, it keeps fewer of them on the way; when the viewer keeps up, it allows more again. A slower computer gets as many pictures as it can show without a queue building up, so typing, clicks and closing windows show up quickly and the picture no longer freezes and then jumps to catch up. A fast computer still gets the full frame rate. Nothing is guessed from the hardware: it follows what each viewer actually manages, and adjusts as that changes.
+- **The sharing computer's log shows how many pictures are on the way** and how long they waited at the viewer.
+
 ## v1.2.31 (21 Dec 2026) — test build
 
 ### Improved (viewer)

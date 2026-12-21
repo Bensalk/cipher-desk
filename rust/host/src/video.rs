@@ -45,6 +45,45 @@ struct Link {
     surface: Option<(u16, u16, u16)>,
     /// Which capture thread may send: only the newest.
     generation: u64,
+    /// When each picture went out and how long the viewer took to confirm
+    /// it (see [`Window`]).
+    pace: Pace,
+}
+
+/// Pictures on their way and the round trips of the confirmed ones.
+#[derive(Default)]
+struct Pace {
+    /// Picture number and when it went out, oldest first.
+    sent: std::collections::VecDeque<(u32, Instant)>,
+    /// Round trips (ms) confirmed since the capture thread last looked.
+    round_trips: Vec<f32>,
+}
+
+/// Pictures remembered while waiting for their confirmation.
+const PACE_SENT_KEPT: usize = 128;
+/// Round trips kept until the capture thread looks.
+const PACE_SAMPLES_KEPT: usize = 512;
+
+impl Pace {
+    fn sent(&mut self, frame_id: u32, at: Instant) {
+        if self.sent.len() >= PACE_SENT_KEPT {
+            self.sent.pop_front();
+        }
+        self.sent.push_back((frame_id, at));
+    }
+
+    /// The viewer confirmed `frame_id` (pictures are confirmed in order).
+    fn confirmed(&mut self, frame_id: u32, at: Instant) {
+        let Some(i) = self.sent.iter().position(|&(id, _)| id == frame_id) else {
+            return;
+        };
+        let sent_at = self.sent[i].1;
+        self.sent.drain(..=i);
+        if self.round_trips.len() < PACE_SAMPLES_KEPT {
+            self.round_trips
+                .push(at.saturating_duration_since(sent_at).as_secs_f32() * 1000.0);
+        }
+    }
 }
 
 /// Shared handle the capture thread uses; cheap to clone.
@@ -86,6 +125,7 @@ impl GfxServerFactory for VideoFactory {
             l.server = Some(Arc::clone(&handle));
             l.ready = false;
             l.surface = None;
+            l.pace = Pace::default();
         }
         Some((GfxDvcBridge::new(Arc::clone(&handle)), handle))
     }
@@ -137,6 +177,12 @@ impl GraphicsPipelineHandler for Handler {
     fn on_close(&mut self) {
         if let Ok(mut l) = self.link.0.lock() {
             l.ready = false;
+        }
+    }
+
+    fn on_frame_ack(&mut self, frame_id: u32, _queue_depth: u32, _total_frames_decoded: u32) {
+        if let Ok(mut l) = self.link.0.lock() {
+            l.pace.confirmed(frame_id, Instant::now());
         }
     }
 }
@@ -259,6 +305,113 @@ fn in_flight_for(line_ms: Option<f32>) -> u32 {
     };
     let pictures = (ms / PICTURE_EVERY_MS).ceil() as u32 + 2;
     pictures.clamp(MIN_IN_FLIGHT, MAX_IN_FLIGHT)
+}
+
+/// The fewest pictures the host keeps on the way to the viewer.
+const WINDOW_MIN: u32 = 2;
+/// How often [`Window`] looks at the confirmations.
+const WINDOW_CHECK_EVERY: Duration = Duration::from_millis(300);
+/// How long pictures may wait at the viewer (beyond the line's own round
+/// trip) before the host keeps fewer of them on the way (ms). About one
+/// picture's worth on a busy viewer: it always has the next one ready, but
+/// typing never waits behind a queue.
+const TARGET_QUEUE_MS: f32 = 60.0;
+/// When even the fewest pictures still wait this long, the line itself got
+/// slower (another route): the host takes the newer round trip as the line's.
+const LINE_SLOWER_AFTER: Duration = Duration::from_secs(10);
+
+/// How many pictures may be on the way, following the viewer's own pace.
+///
+/// The line allows [`in_flight_for`] pictures, but a viewer slower than the
+/// frame rate cannot take that many: the rest wait at the viewer, and every
+/// picture and key press waits behind them. The host times each picture
+/// until the viewer confirms it; when pictures wait longer than
+/// [`TARGET_QUEUE_MS`] beyond the line's own round trip it keeps fewer on the
+/// way, and when the viewer keeps up while the host had to hold pictures
+/// back it allows one more. Nothing is guessed from the hardware, so a fast
+/// viewer gets the line's full allowance and a slow one gets what it can show.
+#[derive(Debug, Default)]
+pub(crate) struct Window {
+    size: Option<u32>,
+    /// The line's own round trip (ms): the lowest confirmed.
+    line: Option<f32>,
+    last_check: Option<Instant>,
+    /// The host held a picture back since the last check.
+    full: bool,
+    /// Since when the window has been at its fewest with pictures still
+    /// waiting, and the lowest round trip seen since then.
+    stuck: Option<(Instant, f32)>,
+}
+
+impl Window {
+    /// True when it is time to look at the confirmations again.
+    pub(crate) fn due(&self, now: Instant) -> bool {
+        self.last_check
+            .is_none_or(|t| now.duration_since(t) >= WINDOW_CHECK_EVERY)
+    }
+
+    /// The host had to hold a picture back (the window was full).
+    pub(crate) fn note_full(&mut self) {
+        self.full = true;
+    }
+
+    /// Pictures allowed on the way now. `line_hint` is the line's round trip
+    /// from elsewhere, used until confirmations arrive.
+    pub(crate) fn size(&self, line_hint: Option<f32>) -> u32 {
+        let max = in_flight_for(self.line.or(line_hint));
+        self.size.map_or(max, |s| s.clamp(WINDOW_MIN, max))
+    }
+
+    /// Looks at the round trips (ms) confirmed since the last check. Returns
+    /// how long pictures waited at the viewer (ms), when any were confirmed.
+    pub(crate) fn update(
+        &mut self,
+        now: Instant,
+        round_trips: &[f32],
+        line_hint: Option<f32>,
+    ) -> Option<f32> {
+        self.last_check = Some(now);
+        let full = std::mem::take(&mut self.full);
+        let mut samples: Vec<f32> = round_trips
+            .iter()
+            .copied()
+            .filter(|ms| ms.is_finite() && *ms >= 0.0)
+            .collect();
+        if samples.is_empty() {
+            return None;
+        }
+        samples.sort_by(f32::total_cmp);
+        let lowest = samples[0];
+        let middle = samples[samples.len() / 2];
+        if self.line.is_none_or(|l| lowest < l) {
+            self.line = Some(lowest);
+        }
+        let line = self.line.unwrap_or(lowest);
+        let max = in_flight_for(Some(line));
+        let mut size = self
+            .size
+            .unwrap_or_else(|| in_flight_for(line_hint.or(Some(line))));
+        let queue = (middle - line).max(0.0);
+        if queue > TARGET_QUEUE_MS {
+            size = size.saturating_sub((size / 4).max(1)).max(WINDOW_MIN);
+            if size == WINDOW_MIN {
+                let (since, low) = self.stuck.get_or_insert((now, lowest));
+                *low = low.min(lowest);
+                if now.duration_since(*since) >= LINE_SLOWER_AFTER {
+                    // The fewest pictures still wait: the line got slower.
+                    self.line = Some(*low);
+                    self.stuck = None;
+                }
+            }
+        } else {
+            self.stuck = None;
+            if full && queue < TARGET_QUEUE_MS / 2.0 {
+                size += 1;
+            }
+        }
+        self.size = Some(size.clamp(WINDOW_MIN, max.max(WINDOW_MIN)));
+        Some(queue)
+    }
 }
 
 /// How often [`RateControl`] looks at the round trip.
@@ -466,6 +619,13 @@ struct Stats {
     kbps: u32,
     /// Rate changes in this period.
     rate_steps: u32,
+    /// Pictures allowed on the way at the end, and what the line alone
+    /// would allow.
+    window: u32,
+    window_max: u32,
+    /// Time pictures waited at the viewer (ms), summed per check.
+    queue_sum: f32,
+    queue_checks: u32,
 }
 
 impl Stats {
@@ -478,7 +638,7 @@ impl Stats {
             let secs = since.elapsed().as_secs_f64();
             let whole = u64::from(width) * u64::from(height);
             tracing::info!(
-                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%",
+                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%, {} pictures allowed on the way (line allows {}), waiting at the viewer avg {} ms",
                 f64::from(self.pictures) / secs,
                 f64::from(self.sent) / secs,
                 self.grab.as_millis() / u128::from(self.grabs.max(1)),
@@ -492,11 +652,20 @@ impl Stats {
                 self.rate_steps,
                 self.waits,
                 self.area * 100 / (whole.max(1) * u64::from(self.sent.max(1))),
+                self.window,
+                self.window_max,
+                if self.queue_checks == 0 {
+                    "?".to_owned()
+                } else {
+                    format!("{:.0}", self.queue_sum / self.queue_checks as f32)
+                },
             );
         }
         *self = Self {
             since: Some(Instant::now()),
             kbps: self.kbps,
+            window: self.window,
+            window_max: self.window_max,
             ..Self::default()
         };
     }
@@ -529,6 +698,8 @@ pub(crate) struct VideoSender {
     stats: Stats,
     /// Bits per second for the line (made with the first encoder).
     rate: Option<RateControl>,
+    /// Pictures allowed on the way, following the viewer's pace.
+    window: Window,
     started: Instant,
 }
 
@@ -556,6 +727,7 @@ impl VideoSender {
             last_whole: Instant::now(),
             stats: Stats::default(),
             rate: None,
+            window: Window::default(),
             started: Instant::now(),
         }
     }
@@ -645,8 +817,25 @@ impl VideoSender {
                 return Sent::NotVideo(frame);
             }
             let line = self.rate.as_ref().and_then(RateControl::line_round_trip);
-            gfx.set_max_frames_in_flight(in_flight_for(line));
+            let now = Instant::now();
+            if self.window.due(now) {
+                let round_trips = self
+                    .link
+                    .0
+                    .lock()
+                    .map(|mut l| std::mem::take(&mut l.pace.round_trips))
+                    .unwrap_or_default();
+                if let Some(q) = self.window.update(now, &round_trips, line) {
+                    self.stats.queue_sum += q;
+                    self.stats.queue_checks += 1;
+                }
+            }
+            let allowed = self.window.size(line);
+            self.stats.window = allowed;
+            self.stats.window_max = in_flight_for(self.window.line.or(line));
+            gfx.set_max_frames_in_flight(allowed);
             if gfx.should_backpressure() {
+                self.window.note_full();
                 // Give the confirmation a moment (without holding the
                 // pipeline: the network side needs it to take the reply).
                 drop(gfx);
@@ -800,13 +989,14 @@ impl VideoSender {
             };
             let region =
                 Avc420Region::new(area.left, area.top, area.right, area.bottom, QP, QUALITY);
-            if gfx
-                .send_avc420_frame(surface, &encoded.h264, &[region], ms)
-                .is_none()
-            {
+            let Some(frame_id) = gfx.send_avc420_frame(surface, &encoded.h264, &[region], ms)
+            else {
                 drop(gfx);
                 self.give_up(&server, &events, "picture refused");
                 return Sent::NotVideo(frame);
+            };
+            if let Ok(mut l) = self.link.0.lock() {
+                l.pace.sent(frame_id, Instant::now());
             }
             if let Some(q) = gfx.qoe_snapshot() {
                 if q.total_rtt_samples > 0 {
@@ -933,6 +1123,103 @@ mod tests {
         assert_eq!(in_flight_for(Some(160.0)), 7);
         // Very long round trips stop at the most.
         assert_eq!(in_flight_for(Some(2000.0)), MAX_IN_FLIGHT);
+    }
+
+    /// Round trip of each picture with `size` pictures on the way: the line's
+    /// own time plus the viewer's time for one picture, or, when the viewer
+    /// is the slower part, the time it takes to work through all of them.
+    fn modelled_round_trip(line_ms: f32, viewer_ms: f32, size: u32) -> f32 {
+        (line_ms + viewer_ms).max(size as f32 * viewer_ms)
+    }
+
+    /// Runs the window for `secs` seconds against a modelled viewer that
+    /// always has pictures waiting (video playing), and returns the window
+    /// size and the last waiting time at the viewer.
+    fn run_window(window: &mut Window, line_ms: f32, viewer_ms: f32, secs: u32) -> (u32, f32) {
+        let mut now = Instant::now();
+        let mut waited = 0.0;
+        for _ in 0..(secs * 1000 / 300) {
+            now += WINDOW_CHECK_EVERY;
+            let size = window.size(None);
+            let rtt = modelled_round_trip(line_ms, viewer_ms, size);
+            // The host always has the next picture ready: the window is full.
+            window.note_full();
+            if let Some(q) = window.update(now, &[rtt, rtt, rtt], None) {
+                waited = q;
+            }
+        }
+        (window.size(None), waited)
+    }
+
+    #[test]
+    fn a_slow_viewer_gets_only_what_it_can_show() {
+        // Relayed line ~120 ms; an old laptop needing 65 ms per picture.
+        let mut window = Window::default();
+        // Before any confirmation the line's allowance applies.
+        assert_eq!(window.size(Some(120.0)), in_flight_for(Some(120.0)));
+        let (size, waited) = run_window(&mut window, 120.0, 65.0, 30);
+        assert!((WINDOW_MIN..=4).contains(&size), "window {size}");
+        assert!(waited <= 80.0, "pictures waited {waited} ms");
+        // The viewer still gets pictures as fast as it can show them.
+        let pictures_per_second = size as f32 * 1000.0 / modelled_round_trip(120.0, 65.0, size);
+        assert!(pictures_per_second >= 1000.0 / 65.0 * 0.9);
+    }
+
+    #[test]
+    fn a_fast_viewer_gets_the_line_allowance() {
+        let mut window = Window::default();
+        let (size, waited) = run_window(&mut window, 120.0, 5.0, 30);
+        assert_eq!(size, in_flight_for(Some(125.0)));
+        assert!(waited < 1.0);
+    }
+
+    #[test]
+    fn a_viewer_that_speeds_up_gets_more_again() {
+        let mut window = Window::default();
+        let (slow, _) = run_window(&mut window, 35.0, 80.0, 20);
+        assert!(slow <= 3, "window {slow}");
+        let (size, _) = run_window(&mut window, 35.0, 10.0, 20);
+        assert_eq!(size, in_flight_for(Some(45.0)));
+    }
+
+    #[test]
+    fn a_line_that_got_slower_is_learned() {
+        // A fast viewer; the route changes from ~120 ms to ~350 ms.
+        let mut window = Window::default();
+        run_window(&mut window, 120.0, 5.0, 10);
+        let (size, _) = run_window(&mut window, 350.0, 5.0, 40);
+        assert_eq!(window.line, Some(355.0));
+        assert_eq!(size, in_flight_for(Some(355.0)));
+    }
+
+    #[test]
+    fn no_confirmations_change_nothing() {
+        let mut window = Window::default();
+        let now = Instant::now();
+        assert_eq!(window.update(now, &[], Some(120.0)), None);
+        assert_eq!(window.size(Some(120.0)), in_flight_for(Some(120.0)));
+        assert_eq!(window.update(now, &[f32::NAN, -1.0], None), None);
+    }
+
+    #[test]
+    fn confirmations_are_timed_per_picture() {
+        let mut pace = Pace::default();
+        let t0 = Instant::now();
+        pace.sent(7, t0);
+        pace.sent(8, t0 + Duration::from_millis(30));
+        pace.sent(9, t0 + Duration::from_millis(60));
+        // An unknown picture (an earlier connection) is ignored.
+        pace.confirmed(3, t0 + Duration::from_millis(70));
+        assert!(pace.round_trips.is_empty());
+        pace.confirmed(8, t0 + Duration::from_millis(150));
+        assert_eq!(pace.round_trips.len(), 1);
+        assert!((pace.round_trips[0] - 120.0).abs() < 0.5);
+        // Picture 7 was passed over and is forgotten with it.
+        assert_eq!(pace.sent.len(), 1);
+        for id in 100..(100 + PACE_SENT_KEPT as u32 + 10) {
+            pace.sent(id, t0);
+        }
+        assert_eq!(pace.sent.len(), PACE_SENT_KEPT);
     }
 
     #[test]
