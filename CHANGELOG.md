@@ -2,6 +2,15 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.33 (22 Dec 2026) — test build
+
+### Fixed (sharing computer)
+- **Video froze and text blurred on a slow internet line.** v1.2.32 kept fewer pictures on the way whenever they waited, assuming a slow viewer. On a slow line that only made the sharing computer skip most pictures, while each picture stayed too big for the line. The number of pictures on the way is back to what it was before.
+
+### Improved (sharing computer)
+- **Picture size follows what the line really carries.** The sharing computer now measures how much of the video actually reaches the viewer each second, and how long pictures wait on the way. When they wait too long, it makes the pictures a little smaller, to just under what got through, then checks two seconds later. If the waiting went down, the line was full and the smaller size stays. If not, the delay came from elsewhere (for example a busy viewer), so the full quality comes straight back and the next try waits longer. A good line keeps full quality; a weak line gets a slightly softer but moving picture instead of freezes.
+- **The sharing computer's log shows how long pictures waited on the way** and how much got through each second.
+
 ## v1.2.32 (21 Dec 2026) — test build
 
 ### Improved (sharing computer)
