@@ -3,11 +3,27 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 20 Dec 2026 (v1.2.28 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
+_Last updated: 21 Dec 2026 (v1.2.29 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
-- **v1.2.28 TEST DRAFT (20 Dec), measuring build, waiting for Bensal's test**
+- **v1.2.29 TEST DRAFT (21 Dec), waiting for Bensal's laptop test**
+  (release run 50761396524 on `ec2bfa2`, draft
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-4fc6a508170d4323b70b,
+  10 assets, checksums OK, cert grep 1). Viewer only.
+  Cause PROVEN by v1.2.28's screen lines (21 Dec, host 1080p, YouTube): host
+  sent 28-29/s, laptop unpacked 25-29/s, but Flutter "arrived" only ~4/s
+  (arrived == shown; raster 3 ms). Bridge `frame_ready` paints only when
+  `poll` reports caught_up (30 ms with nothing arriving) or the oldest change
+  is 150 ms old; video never goes quiet -> one paint per ~200 ms. Same at
+  800x600 (host 30/s). Key to screen 100-200 ms.
+  Fix: `VideoSeen.pictures_done` counted in `VideoHandler::on_frame_complete`;
+  `Session::poll` ends the round (caught_up = true) as soon as a video
+  picture finished; bridge `FRAME_INTERVAL` 33 -> 15 ms.
+  At 2K the HOST made only 11-13/s (screen read 25-68 ms, encode 50-94 ms,
+  colours 12-31 ms with YouTube) -> step 2 (picture stays on the GPU).
+  Agreed next (his OK): v1.2.30 = "sharp when still" (host + viewer).
+- **v1.2.28 TEST DRAFT (20 Dec), measuring build** (tested 21 Dec, see above)
   (release run 50619622326 on `0b41d84`, draft
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-fb388cf3f8ae3f515041,
   10 assets, checksums OK, cert grep 1). Viewer only. Adds
