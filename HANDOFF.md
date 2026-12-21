@@ -3,11 +3,45 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 21 Dec 2026 (v1.2.30 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
+_Last updated: 21 Dec 2026 (v1.2.31 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
-- **v1.2.30 TEST DRAFT (21 Dec), waiting for Bensal's laptop test**
+- **v1.2.31 TEST DRAFT (21 Dec), waiting for Bensal's laptop test**
+  (release run 50810357485 on `860055a`, draft
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-8027a53a1c05f175d428,
+  10 assets, 9 checksums OK, cert grep 1). Viewer change (laptop); Server PC
+  Update harmless. Why (his v1.2.30 test, 1080p YouTube, 21 Dec 11:47-11:55
+  UTC): host fine (screen read ~8 ms, encode ~23 ms, could do ~30/s, rate
+  steady 11.4 Mbit/s = v1.2.30 queue fix worked) but skipped 30-70 pictures/5 s
+  waiting; rtt 130-230 ms. Laptop: unpacked/shown = arrived 15-18/s, viewer
+  "decoding and drawing" 40-55 ms per picture, MF "rearranging" 12-24 ms ->
+  laptop is the limit; keys wait behind 2-3 queued pictures (~150-200 ms).
+  Measured here: nv12_to_yuv420 itself ~1 ms for 1080p, so "rearranging" is
+  mostly Lock on the DXGI sample (ConvertToContiguousBuffer, Windows copies
+  out of GPU memory and waits). ironrdp-egfx `region_to_rgba` (scalar) ~11-13 ms
+  per 1080p here.
+  Changes: **ironrdp-egfx 0.5.1 vendored** in `rust/third_party/ironrdp-egfx`
+  (only `src/decode.rs`; `[patch.crates-io]` in root and `rust/fuzz`
+  Cargo.toml; README-CIPHER-DESK.md; NOTICE; `scripts/check-vendored-ironrdp.sh`
+  now `check_copy` for both crates with pinned .crate SHA-256s).
+  `region_to_rgba`/`to_rgba`: pixel pairs + bands on up to 4 cores (>=256x256),
+  identical colours (test `fast_colour_conversion_matches_the_specified_transform`
+  in rust/media). Bench here: 1080p 13 -> 7 ms one core, ~6 ms two cores; 1440p
+  25 -> 13 / 12 ms. mf.rs log splits "fetching from the graphics chip"
+  (`Parts.fetch`) from "rearranging".
+  Option A (decoder returns RGBA via GPU video processor) was declined for now:
+  ironrdp's pipeline picks YUV vs RGBA by `supports_yuv420()` alone, so RGBA
+  would drop AVC444 (other hosts) to 4:2:0 quality.
+  **Next (agreed):** v1.2.32 = faster fetch from the GPU (own reusable D3D11
+  staging texture / copy only changed area) based on the new fetch numbers,
+  then "sharp when still", then pointer shape sent separately (he showed the
+  resize arrow never appears in Cipher Desk). He also asked about stutter in
+  CPU-only (Best) mode: asked him for a 1-minute Best-mode log after this test.
+  Overlapping desktop icons: his v1.2.30 screenshot still showed two labels
+  overlapping top-left (ROUNDOFF + one below); asked him to check the Server
+  PC's own screen (if clean there -> `_Patch` drawing fault). Not yet answered.
+- **v1.2.30 TEST DRAFT (21 Dec)** (tested 21 Dec, see above)
   (release run 50782332600 on `fc953b6`, draft
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-c710a9aac22192088c9b,
   10 assets, checksums OK, cert grep 1). **Server PC needs Update** + laptop.
