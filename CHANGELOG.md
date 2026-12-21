@@ -2,6 +2,12 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.31 (21 Dec 2026) — test build
+
+### Improved (viewer)
+- **Faster colour conversion for video.** Each video picture is turned from video colours into screen colours two pixels at a time, and big pictures are split between the processor's cores. The colours are exactly the same as before. This takes about half the time on one core and less with more cores, so slower computers keep up with more of the video, and big screens (2K, 4K) gain the most.
+- **Report Problem shows where video pictures wait.** The video timing line now shows separately how long fetching each picture out of the graphics chip takes, and how long rearranging it takes.
+
 ## v1.2.30 (21 Dec 2026) — test build
 
 ### Fixed (sharing computer)

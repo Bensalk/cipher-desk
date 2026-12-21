@@ -1,0 +1,30 @@
+# ironrdp-egfx (Cipher Desk copy)
+
+A copy of [ironrdp-egfx 0.5.1](https://crates.io/crates/ironrdp-egfx) from
+[Devolutions IronRDP](https://github.com/Devolutions/IronRDP) (MIT OR Apache-2.0,
+see `LICENSE-MIT` and `LICENSE-APACHE`). It is the graphics pipeline ("Video"
+picture level) on both sides: the viewer paints video pictures with it, and the
+Host's engine (`rust/third_party/ironrdp-server`) sends them with it.
+
+Why a copy: the viewer converts every video picture from YUV to RGBA colours
+on the processor, and upstream converts one pixel at a time. On slower
+computers, and on large screens, that limited how many pictures a second the
+viewer could show. The root `Cargo.toml` (and `rust/fuzz/Cargo.toml`) point
+`ironrdp-egfx` here with `[patch.crates-io]`.
+
+Changes from 0.5.1:
+
+- `src/decode.rs`: `Yuv420Frame::region_to_rgba` converts pixel pair by pixel
+  pair (each pair's chroma is read and weighed once for its two pixels), and
+  regions of 256 x 256 pixels or more are split into bands of rows converted
+  on up to 4 processor cores at once. `Yuv420Frame::to_rgba` converts the
+  whole picture the same way. The colours are exactly those of upstream's
+  transform (MS-RDPEGFX 3.3.8.3.1, `avc444::yuv_to_rgba`), pixel for pixel;
+  `rust/media`'s test `fast_colour_conversion_matches_the_specified_transform`
+  checks this.
+
+`scripts/check-vendored-ironrdp.sh` (run in CI on every push/PR) downloads the
+real 0.5.1 release from crates.io and fails if any file in `src/` differs
+from it other than the one listed above. Changing which files are expected to
+differ, or re-basing onto a newer upstream release, means updating both this
+list and this copy's `check_copy` line in the script together.

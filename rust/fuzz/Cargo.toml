@@ -60,3 +60,7 @@ name = "safe_file_name"
 path = "fuzz_targets/safe_file_name.rs"
 test = false
 doc = false
+
+# The same copy of ironrdp-egfx the app builds with.
+[patch.crates-io]
+ironrdp-egfx = { path = "../third_party/ironrdp-egfx" }

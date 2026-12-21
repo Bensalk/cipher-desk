@@ -14,6 +14,10 @@ ironrdp-egfx = "0.5"
 tracing.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+# Rectangles for the colour conversion test.
+ironrdp-pdu.workspace = true
+
 [features]
 # Test builds only (the Host's tests turn it on): test machines have no
 # graphics chip, so the processor's H.264 encoder and decoder may stand in.

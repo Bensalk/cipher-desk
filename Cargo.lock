@@ -548,7 +548,7 @@ dependencies = [
 
 [[package]]
 name = "cipher-desk-host-service"
-version = "1.2.30"
+version = "1.2.31"
 dependencies = [
  "anyhow",
  "rdpv-core",
@@ -1864,8 +1864,6 @@ dependencies = [
 [[package]]
 name = "ironrdp-egfx"
 version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e37c1bdd5558a43bd9dfe989b548dba66f15c533251ffbaf0e6ade44b238fd2a"
 dependencies = [
  "bit_field",
  "bitflags 2.13.2",
@@ -3017,7 +3015,7 @@ dependencies = [
 
 [[package]]
 name = "rdpv-core"
-version = "1.2.30"
+version = "1.2.31"
 dependencies = [
  "bytes",
  "ironrdp-blocking",
@@ -3053,7 +3051,7 @@ dependencies = [
 
 [[package]]
 name = "rdpv-host"
-version = "1.2.30"
+version = "1.2.31"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3080,9 +3078,10 @@ dependencies = [
 
 [[package]]
 name = "rdpv-media"
-version = "1.2.30"
+version = "1.2.31"
 dependencies = [
  "ironrdp-egfx",
+ "ironrdp-pdu",
  "thiserror 2.0.21",
  "tracing",
  "windows",
@@ -3209,7 +3208,7 @@ dependencies = [
 
 [[package]]
 name = "rust_lib_cipher_desk"
-version = "1.2.30"
+version = "1.2.31"
 dependencies = [
  "flutter_rust_bridge",
  "rdpv-core",

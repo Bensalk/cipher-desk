@@ -180,6 +180,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+    use ironrdp_pdu::geometry::ExclusiveRectangle;
 
     fn picture(w: u16, h: u16) -> Vec<u8> {
         let mut bgra = Vec::new();
@@ -343,5 +344,74 @@ mod tests {
         assert!(f.luma_row(3).unwrap().iter().all(|&v| v == 200));
         assert!(f.u_row(2).unwrap().iter().all(|&v| v == 90));
         assert!(f.v_row(2).unwrap().iter().all(|&v| v == 160));
+    }
+
+    /// The viewer's colour conversion (our copy of ironrdp-egfx, converting
+    /// in blocks and on several cores) gives exactly the pixels of the
+    /// transform MS-RDPEGFX specifies, one pixel at a time.
+    #[test]
+    fn fast_colour_conversion_matches_the_specified_transform() {
+        fn channel(v: i32) -> u8 {
+            u8::try_from(v.clamp(0, 255)).unwrap()
+        }
+        fn reference(f: &Yuv420Frame, r: &ExclusiveRectangle) -> Vec<u8> {
+            let right = usize::from(r.right.min(f.width()));
+            let bottom = usize::from(r.bottom.min(f.height()));
+            let mut out = Vec::new();
+            for row in usize::from(r.top)..bottom {
+                let (y, u, v) = (
+                    f.luma_row(row).unwrap(),
+                    f.u_row(row / 2).unwrap(),
+                    f.v_row(row / 2).unwrap(),
+                );
+                for col in usize::from(r.left)..right {
+                    let l = 256 * i32::from(y[col]);
+                    let cu = i32::from(u[col / 2]) - 128;
+                    let cv = i32::from(v[col / 2]) - 128;
+                    out.extend_from_slice(&[
+                        channel((l + 403 * cv) >> 8),
+                        channel((l - 48 * cu - 120 * cv) >> 8),
+                        channel((l + 475 * cu) >> 8),
+                        0xFF,
+                    ]);
+                }
+            }
+            out
+        }
+        let mut seed = 7u32;
+        let mut next = move || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            u8::try_from(seed >> 24).unwrap()
+        };
+        for (w, h) in [(1u16, 1u16), (3, 5), (17, 9), (640, 480), (1921, 1081)] {
+            let (wu, hu) = (usize::from(w), usize::from(h));
+            let (cw, ch) = (wu.div_ceil(2), hu.div_ceil(2));
+            let y: Vec<u8> = (0..wu * hu).map(|_| next()).collect();
+            let u: Vec<u8> = (0..cw * ch).map(|_| next()).collect();
+            let v: Vec<u8> = (0..cw * ch).map(|_| next()).collect();
+            let f = Yuv420Frame::new(w, h, y, wu, u, v, cw).unwrap();
+            let whole = ExclusiveRectangle {
+                left: 0,
+                top: 0,
+                right: w,
+                bottom: h,
+            };
+            let odd = ExclusiveRectangle {
+                left: (w / 3) | 1,
+                top: h / 4,
+                right: w - w / 5,
+                bottom: h,
+            };
+            let past = ExclusiveRectangle {
+                left: w / 2,
+                top: h / 2,
+                right: w + 40,
+                bottom: h + 40,
+            };
+            for r in [&whole, &odd, &past] {
+                assert_eq!(f.region_to_rgba(r), reference(&f, r), "{w}x{h} {r:?}");
+            }
+            assert_eq!(f.to_rgba().data(), reference(&f, &whole).as_slice());
+        }
     }
 }

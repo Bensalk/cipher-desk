@@ -827,6 +827,7 @@ impl DecodeStats {
         self.pictures += 1;
         self.parts.input += parts.input;
         self.parts.out += parts.out;
+        self.parts.fetch += parts.fetch;
         self.parts.convert += parts.convert;
         self.total += took;
         self.max = self.max.max(took);
@@ -845,12 +846,13 @@ impl DecodeStats {
         if since.elapsed() >= Duration::from_secs(5) {
             let secs = since.elapsed().as_secs_f64();
             tracing::info!(
-                "video viewer: {:.1} pictures/s unpacked, unpack avg {} ms (max {} ms; giving avg {} ms, taking out avg {} ms, rearranging avg {} ms), held back {} of {} ({} came by looking again), waiting for them avg {} ms",
+                "video viewer: {:.1} pictures/s unpacked, unpack avg {} ms (max {} ms; giving avg {} ms, taking out avg {} ms, fetching from the graphics chip avg {} ms, rearranging avg {} ms), held back {} of {} ({} came by looking again), waiting for them avg {} ms",
                 f64::from(self.pictures) / secs,
                 self.total.as_millis() / u128::from(self.pictures.max(1)),
                 self.max.as_millis(),
                 self.parts.input.as_millis() / u128::from(self.pictures.max(1)),
                 self.parts.out.as_millis() / u128::from(self.pictures.max(1)),
+                self.parts.fetch.as_millis() / u128::from(self.pictures.max(1)),
                 self.parts.convert.as_millis() / u128::from(self.pictures.max(1)),
                 self.held,
                 self.pictures,
@@ -889,6 +891,9 @@ struct Parts {
     /// Taking the finished picture out of the decoder (from the graphics
     /// chip's memory into the processor's).
     out: Duration,
+    /// Getting it readable for the processor: Windows copies it out of the
+    /// graphics chip's memory (waiting for the graphics chip to finish it).
+    fetch: Duration,
     /// Rearranging it for drawing.
     convert: Duration,
 }
@@ -1038,11 +1043,22 @@ impl OpenDecoder {
             match pulled {
                 Pulled::Data(sample) => {
                     // Read straight from the decoder's buffer (no copy first).
+                    // Getting the buffer readable (Windows copies it out of the
+                    // graphics chip's memory and waits for it) is timed apart
+                    // from rearranging it.
                     let started = Instant::now();
-                    if let Some(f) = with_sample_bytes(&sample, |bytes| self.to_frame(bytes))? {
+                    let mut rearranging = Duration::ZERO;
+                    let frame = with_sample_bytes(&sample, |bytes| {
+                        let t = Instant::now();
+                        let f = self.to_frame(bytes);
+                        rearranging = t.elapsed();
+                        f
+                    })?;
+                    if let Some(f) = frame {
                         picture = Some(f);
                     }
-                    self.parts.convert += started.elapsed();
+                    self.parts.convert += rearranging;
+                    self.parts.fetch += started.elapsed().saturating_sub(rearranging);
                 }
                 Pulled::Changed => {}
                 Pulled::NeedInput => return Ok(picture),

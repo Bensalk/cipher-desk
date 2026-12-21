@@ -8,7 +8,8 @@ Why a copy: Cipher Desk needs changes inside the host engine that upstream does
 not have (see the list below: ask-to-connect refusal, two-step cookie check,
 silent-connection limit, input blocked before approval, RemoteFX quality, one-piece
 picture updates, lossless Best quality). The rest of Cipher Desk uses the published
-IronRDP 0.13 crates; only this crate is a copy.
+IronRDP 0.13 crates, except `ironrdp-egfx` (also a copy, see its own
+`README-CIPHER-DESK.md`).
 
 Changes from 0.13.0:
 
@@ -83,5 +84,5 @@ real 0.13.0 release from crates.io and fails if any file in `src/` differs
 from it other than the five listed above — so an unreviewed change to this
 copy, or a file quietly added or removed, gets caught instead of sitting here
 unnoticed. Changing which files are expected to differ, or re-basing onto a
-newer upstream release, means updating both this list and the script's own
-`EXPECTED_CHANGED` / `UPSTREAM_VERSION` / `EXPECTED_SHA256` together.
+newer upstream release, means updating both this list and this copy's `check_copy` line in the
+script (version, SHA-256 and changed files) together.
