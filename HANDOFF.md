@@ -12,7 +12,7 @@ _Last updated: 22 Dec 2026 (v1.2.33 TEST DRAFT from branch `video-step1`, waitin
      his test; v1.2.33 (picture size follows what the line carries, with a
      trial that restores quality when it does not help) is the TEST DRAFT.
      Must work on low-end and high-end PCs alike.
-  2. **v1.2.33 faster fetch from the graphics chip** (reusable D3D11 staging
+  2. **Faster fetch from the graphics chip** (next after v1.2.33; reusable D3D11 staging
      texture / copy only the changed area).
   3. **Automatic picture mode** (app picks GPU video vs processor per PC;
      manual override GPU video / Best kept).
