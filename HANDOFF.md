@@ -3,9 +3,37 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 21 Dec 2026 (v1.2.31 TEST DRAFT from branch `video-step1`; main still = v1.2.17 + label fix)._
+_Last updated: 21 Dec 2026 evening (v1.2.31 tested; v1.2.32 self-adjusting speed IN PROGRESS on `video-step1`; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
+
+- **AGREED PLAN (21 Dec evening, Bensal: "go as you recommend"), one version each, in order:**
+  1. **v1.2.32 self-adjusting speed (IN PROGRESS):** host sends only as many
+     pictures as the viewer can show (viewer pace measured live, no hardware
+     lists), so no queue builds -> fewer freezes, quicker typing and window
+     closing on any PC. Must work on low-end and high-end PCs alike.
+  2. **v1.2.33 faster fetch from the graphics chip** (reusable D3D11 staging
+     texture / copy only the changed area).
+  3. **Automatic picture mode** (app picks GPU video vs processor per PC;
+     manual override GPU video / Best kept).
+  4. **Mouse pointer shape sent separately** (resize arrows never show).
+  5. **Sharp when still** (one top-quality copy after the screen goes still).
+  6. **True 2K** (host picture stays on the GPU). 7. Android hardware video.
+  Optional later: a test with a fast PC as viewer to show high-end gets full speed.
+- **v1.2.31 test results (21 Dec 14:51-15:07 UTC, viewer over a relayed
+  connection, line round trip ~120 ms):** picture sharp (confirmed); still
+  frame drops and typing / window-close lag. Host healthy (screen read ~8 ms,
+  encode ~22 ms, up to 900 KB/s) but skipped 50-100 pictures/15 s waiting for
+  the viewer; host round trip 400-800 ms = pictures queue at the viewer.
+  Cause: `in_flight_for(lowest 120 ms)` = ceil(120/33)+2 = 6 pictures in
+  flight while the viewer needs ~60-70 ms each -> ~400 ms queue.
+  Viewer (2015 laptop, CPU ~88%) shows 12-16/s; MF unpack ~23 ms = fetching
+  from the graphics chip ~17 ms (9-10 ms when quiet) + rearranging 3-5 ms
+  (v1.2.31 colour fix worked). Key to screen 5-70 ms quiet, 90-140 ms avg with
+  spikes 300-430 ms during video. Big freeze 14:56-14:57 UTC (up to 6.5 s)
+  happened while Task Manager was open on the viewer; smaller real freezes
+  0.7-1.7 s at ~14:58, 15:00, 15:01 UTC. Resize arrow still not shown
+  (expected, plan item 4). Private network notes: Project memory only.
 
 - **v1.2.31 TEST DRAFT (21 Dec), waiting for Bensal's laptop test**
   (release run 50810357485 on `860055a`, draft
