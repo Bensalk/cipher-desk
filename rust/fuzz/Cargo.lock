@@ -2568,7 +2568,7 @@ dependencies = [
 
 [[package]]
 name = "rdpv-core"
-version = "1.2.28"
+version = "1.2.29"
 dependencies = [
  "bytes",
  "ironrdp-blocking",
@@ -2611,7 +2611,7 @@ dependencies = [
 
 [[package]]
 name = "rdpv-media"
-version = "1.2.28"
+version = "1.2.29"
 dependencies = [
  "ironrdp-egfx",
  "thiserror 2.0.21",

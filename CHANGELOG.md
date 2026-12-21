@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.29 (21 Dec 2026) — test build
+
+### Fixed (viewer)
+- **Video was shown at only about 4 pictures a second.** The viewer waited for a quiet moment in the incoming pictures before showing one, and video never goes quiet, so most pictures were never shown even though they arrived and were unpacked in time. Each finished video picture is now shown right away. Video plays smoothly and typing shows up faster.
+
 ## v1.2.28 (20 Dec 2026) — test build
 
 ### Improved (viewer)

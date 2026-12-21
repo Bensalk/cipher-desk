@@ -370,6 +370,8 @@ pub enum VideoStatus {
 struct VideoSeen {
     /// Video surfaces the host has on this viewer now.
     surfaces: u32,
+    /// Video pictures finished so far (the host's "end of frame").
+    pictures_done: u64,
 }
 
 struct VideoWatch {
@@ -400,9 +402,23 @@ impl GraphicsPipelineHandler for VideoHandler {
         }
         tracing::info!("video: the host removed its video surface");
     }
+
+    fn on_frame_complete(&mut self, _frame_id: u32) {
+        if let Ok(mut s) = self.0.lock() {
+            s.pictures_done += 1;
+        }
+    }
 }
 
 impl Session {
+    /// Video pictures finished so far (0 without video).
+    fn video_pictures_done(&self) -> u64 {
+        self.video
+            .as_ref()
+            .and_then(|w| w.seen.lock().ok().map(|s| s.pictures_done))
+            .unwrap_or(0)
+    }
+
     /// Current desktop size.
     pub fn size(&self) -> (u16, u16) {
         (self.image.width(), self.image.height())
@@ -515,6 +531,7 @@ impl Session {
         }
         let started = std::time::Instant::now();
         let mut caught_up = false;
+        let pictures_before = self.video_pictures_done();
         while started.elapsed() < POLL_BUDGET {
             let (action, payload) = match self.framed.read_pdu() {
                 Ok(pdu) => pdu,
@@ -568,6 +585,13 @@ impl Session {
             // screen on a slow graphics chip) no longer slows a copy down.
             if let Err(err) = self.service_clipboard(&mut events) {
                 self.end(&mut events, Some(err));
+                caught_up = true;
+                break;
+            }
+            // A whole video picture is ready: show it now. Video keeps
+            // arriving, so waiting for a quiet moment (or the budget) would
+            // hand only every fourth or fifth picture to the screen.
+            if self.video_pictures_done() != pictures_before {
                 caught_up = true;
                 break;
             }

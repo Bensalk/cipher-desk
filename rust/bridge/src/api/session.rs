@@ -1196,8 +1196,10 @@ fn describe_size(bytes: u64) -> String {
     }
 }
 
-/// Shortest time between two screen updates sent to the UI (about 30 per second).
-const FRAME_INTERVAL: Duration = Duration::from_millis(33);
+/// Shortest time between two screen updates sent to the UI (up to about 60
+/// per second). Video at 30 pictures a second arrives every ~33 ms with some
+/// jitter; a 33 ms gap here would drop a picture whenever one came early.
+const FRAME_INTERVAL: Duration = Duration::from_millis(15);
 
 /// Longest a change is held back while the host is still sending more. Long
 /// enough for a big update (a window opening in lossless quality) to arrive
