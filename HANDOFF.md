@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 22 Dec 2026 midday (v1.2.34 TEST DRAFT from branch `video-step1`, waiting for Bensal's test; main still = v1.2.17 + label fix)._
+_Last updated: 22 Dec 2026 afternoon (v1.2.35 TEST DRAFT building from branch `video-step1`, viewer-only; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
@@ -20,7 +20,29 @@ _Last updated: 22 Dec 2026 midday (v1.2.34 TEST DRAFT from branch `video-step1`,
   5. **Sharp when still** (one top-quality copy after the screen goes still).
   6. **True 2K** (host picture stays on the GPU). 7. Android hardware video.
   Optional later: a test with a fast PC as viewer to show high-end gets full speed.
-- **v1.2.34 TEST DRAFT (22 Dec), waiting for Bensal's test** (commit
+- **Order agreed 22 Dec afternoon (Bensal: "go with your recommendation"):**
+  faster fetch (v1.2.35) -> sharp when still -> "real size" 1:1 view in the
+  normal window -> Automatic picture mode -> pointer shapes -> host resolution
+  matches the viewer screen. Direct connection (router or own relay) is his
+  call. Names: he agreed to clearer quality names (e.g. "Best (sharp)" /
+  "Video (GPU)"), to do together with Automatic mode.
+- **v1.2.35 TEST DRAFT (22 Dec), viewer-only (laptop updates, host doesn't).**
+  Commit `95a3c72`. The decoder's picture is read with `IMF2DBuffer2::Lock2DSize`
+  in the graphics chip's own row layout (spare rows handled via the buffer
+  length; unknown layouts fall back to the old `Lock`), skipping the extra
+  full-picture copy `IMFMediaBuffer::Lock` makes on a 2D/DXGI buffer. Log line
+  "video viewer: ..." now ends with "read in place X of Y". Compare
+  "fetching from the graphics chip avg" against v1.2.34 (14-18 ms during video).
+- **Picture sharpness findings (22 Dec, his screenshots, measured):**
+  v1.2.34 Best is as sharp as v1.2.17 (edge measure 25.8 vs 25.4), so no
+  regression. Normal window shrinks a 2560-wide host to ~2334 px (soft text);
+  full screen is 1:1 and sharp. The business app (an older program) is
+  stretched by Windows at 125% (soft); 100% is sharp. DPI override on its
+  shortcut: "System (Enhanced)" = drawing glitches, "Application" = broken
+  layout; undone. Daily setup he chose: host 1920x1080 at 100%, Best, full
+  screen. Best never uses GPU video (log: no graphics pipeline request); GPU
+  activity he sees in Best is screen capture (host) and drawing (viewer).
+- **v1.2.34 TEST DRAFT (22 Dec), tested 22 Dec: rate fix confirmed (aim back to 11.4/20.3 Mbit/s)** (commit
   `e45a3ca`, release run 50982268416, draft
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-e31da006f2995c4c4514,
   10 assets, 9 checksums OK, cert grep 1; CI, Security, CodeQL green).
