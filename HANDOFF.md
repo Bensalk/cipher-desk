@@ -48,6 +48,15 @@ _Last updated: 22 Dec 2026 night (v1.2.39 test draft built, waiting for Bensal's
   1-3 s delay, while `RateControl` climbed back to the full 11404 kbit/s
   (its usual round trip follows the slow one). Proposed next, NOT approved:
   keep the rate down while pictures still wait on the way.
+  **Bensal's direction (23 Dec 01:05 IST), in the plan, NOT approved to
+  build:** adaptive 30/60 pictures/s, chosen by measured speed of Server PC,
+  line and viewer (not model names); on a bad line drop to 30 first, then
+  quality, keeping sharpness; must benefit faster hardware. 60 was never
+  built (`CAPTURE_INTERVAL` 33 ms, `FRAME_RATE` 30, `PICTURE_EVERY_MS` 33).
+  Stages: (1) measurement-only build: Cipher Desk and total CPU use plus time
+  per step (incl. colour conversion) on BOTH PCs, GPU via Task Manager after
+  the test; (2) adjustable rate with auto 30/60, incl. the jam fix; (3) move
+  to the graphics chip only the steps (1) shows slow. Waiting for his "go".
   **Corrected findings (four tests on 22 Dec, viewer + host logs):**
   - Removing the helper was a mistake. 5 s windows (>= 8 pictures/s) where the
     viewer loop itself was the limit (network wait <= 10 ms): v1.2.36 42 of
