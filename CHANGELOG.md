@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.38 (22 Dec 2026) — test build
+
+### Fixed (viewer)
+- **No more dropped pictures or short freezes on the screen while video plays.** The viewer is back to handing each picture to the screen itself, as in v1.2.36. In v1.2.37 the hand-over on a helper thread let pictures pile up, and some were skipped.
+
 ## v1.2.37 (22 Dec 2026) — test build
 
 ### Improved (viewer)

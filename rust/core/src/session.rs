@@ -230,7 +230,7 @@ impl LoopStats {
             #[allow(clippy::cast_precision_loss)]
             let rate = self.pictures as f64 / elapsed.as_secs_f64();
             tracing::info!(
-                "viewer loop: {:.1} video pictures/s; per picture: waiting for the network avg {} ms, working through what arrived avg {} ms ({} messages, longest {} ms), copying for the screen avg {} ms ({} times, {} KB each)",
+                "viewer loop: {:.1} video pictures/s; per picture: waiting for the network avg {} ms, working through what arrived avg {} ms ({} messages, longest {} ms), handing to the screen avg {} ms ({} times, {} KB each)",
                 rate,
                 self.waiting.as_millis() / per,
                 self.working.as_millis() / per,
