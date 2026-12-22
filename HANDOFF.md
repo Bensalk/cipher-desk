@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 22 Dec 2026 (v1.2.33 TEST DRAFT from branch `video-step1`, waiting for Bensal's test; main still = v1.2.17 + label fix)._
+_Last updated: 22 Dec 2026 midday (v1.2.34 TEST DRAFT from branch `video-step1`, waiting for Bensal's test; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
@@ -20,7 +20,29 @@ _Last updated: 22 Dec 2026 (v1.2.33 TEST DRAFT from branch `video-step1`, waitin
   5. **Sharp when still** (one top-quality copy after the screen goes still).
   6. **True 2K** (host picture stays on the GPU). 7. Android hardware video.
   Optional later: a test with a fast PC as viewer to show high-end gets full speed.
-- **v1.2.33 TEST DRAFT (22 Dec), waiting for Bensal's test** (commit
+- **v1.2.34 TEST DRAFT (22 Dec), waiting for Bensal's test** (commit
+  `e45a3ca`, release run 50982268416, draft
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-e31da006f2995c4c4514,
+  10 assets, 9 checksums OK, cert grep 1; CI, Security, CodeQL green).
+  Host-only. Bensal's rule (22 Dec): "fix only the issues identified in the
+  logs, no assumptions or speculative changes".
+  Why (his v1.2.33 test 22 Dec 05:13-05:22 UTC, office KINGS line, laptop
+  DIRECT 2 ms, laptop on a 2K monitor, host 1080p shown 1:1): picture blurry,
+  frame drops at 1080p 30/60 fps (60 worse), typing lag during video. Log:
+  `update_from_line` cut the rate to 500-700 kbit/s (minimum) repeatedly: on a
+  still screen the one whole-screen refresh every 2 s looked like >150 ms
+  "waiting", and delivered_bps over 0.5 s was ~0 -> cut to the floor.
+  Change: trial logic, its constants/fields/tests and `note_line` removed;
+  RateControl and in-flight are byte-for-byte v1.2.31 (checked with git diff
+  against 860055a: only the summary format and keeping the frame id differ).
+  `Pace`/`LineWatch` stay as log-only measurements.
+  Still open, proven by the same log: during video the laptop shows 16-20/s
+  with fetching from the graphics chip ~14-18 ms/picture; host round trip
+  ~130 ms on a 2 ms line, 20-40 skips/5 s -> pictures queue at the laptop;
+  typing without video 14-56 ms. Proposed next (needs his go): faster fetch
+  from the graphics chip. v1.2.32/33 lesson: host-side line guessing misfired;
+  any future weak-line logic must first be replayed against his real logs here.
+- **v1.2.33 TEST DRAFT (22 Dec), tested 22 Dec: blurry (see v1.2.34)** (commit
   `b20fc48` on `video-step1`, release run 50871060588 (Android job re-run once:
   corrupt NDK download on the runner), draft
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-52b891c8ec64d33f6505,
