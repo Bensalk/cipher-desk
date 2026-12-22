@@ -148,6 +148,25 @@ fn convert_rows(
 /// interleaved chroma rows) into the separate planes the graphics pipeline
 /// converts to RGB.
 pub fn nv12_to_yuv420(data: &[u8], width: u16, height: u16, stride: usize) -> Option<Yuv420Frame> {
+    nv12_to_yuv420_at(
+        data,
+        width,
+        height,
+        stride,
+        stride.checked_mul(usize::from(height))?,
+    )
+}
+
+/// As [`nv12_to_yuv420`], with the colour rows starting at byte
+/// `chroma_at` (graphics chips often keep a few spare rows after the
+/// brightness rows, e.g. 1088 rows for a 1080-row picture).
+pub fn nv12_to_yuv420_at(
+    data: &[u8],
+    width: u16,
+    height: u16,
+    stride: usize,
+    chroma_at: usize,
+) -> Option<Yuv420Frame> {
     let (w, h) = (usize::from(width), usize::from(height));
     if w == 0 || h == 0 || stride < w {
         return None;
@@ -155,7 +174,10 @@ pub fn nv12_to_yuv420(data: &[u8], width: u16, height: u16, stride: usize) -> Op
     let cw = w.div_ceil(2);
     let ch = h.div_ceil(2);
     let luma_len = stride.checked_mul(h)?;
-    let chroma = data.get(luma_len..)?;
+    if chroma_at < luma_len {
+        return None;
+    }
+    let chroma = data.get(chroma_at..)?;
     if chroma.len() < stride.checked_mul(ch.saturating_sub(1))? + cw * 2 {
         return None;
     }
@@ -327,6 +349,22 @@ mod tests {
         assert!(bgra_to_nv12(&[], 0, 0, &mut out).is_none());
         assert!(nv12_to_yuv420(&[0; 10], 16, 16, 16).is_none());
         assert!(nv12_to_yuv420(&[0; 384], 16, 16, 8).is_none());
+    }
+
+    #[test]
+    fn nv12_with_spare_rows_reads_colour_after_them() {
+        // 4x2 picture, stride 4, stored with 4 brightness rows (2 spare).
+        let mut data = vec![10u8; 4 * 4];
+        data.extend_from_slice(&[1, 2, 3, 4]); // one colour row: U V U V
+        data.extend_from_slice(&[0; 4]); // spare colour row
+        let f = nv12_to_yuv420_at(&data, 4, 2, 4, 16).unwrap();
+        assert_eq!(f.u_row(0).unwrap(), &[1, 3]);
+        assert_eq!(f.v_row(0).unwrap(), &[2, 4]);
+        // Reading right after the picture's rows would hit the spare
+        // brightness rows (10) instead.
+        let g = nv12_to_yuv420(&data, 4, 2, 4).unwrap();
+        assert_eq!(g.u_row(0).unwrap(), &[10, 10]);
+        assert!(nv12_to_yuv420_at(&data, 4, 2, 4, 4).is_none());
     }
 
     #[test]

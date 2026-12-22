@@ -27,21 +27,21 @@ use windows::Win32::Media::MediaFoundation::{
     eAVEncH264VProfile_Main, CLSID_MSH264DecoderMFT, CODECAPI_AVEncCommonMeanBitRate,
     CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
     CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVEncVideoMaxQP,
-    CODECAPI_AVLowLatencyMode, ICodecAPI, IMFActivate, IMFDXGIDeviceManager,
+    CODECAPI_AVLowLatencyMode, ICodecAPI, IMF2DBuffer2, IMFActivate, IMFDXGIDeviceManager,
     IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform, METransformHaveOutput,
-    METransformNeedInput, MFCreateDXGIDeviceManager, MFCreateMediaType, MFCreateMemoryBuffer,
-    MFCreateSample, MFMediaType_Video, MFStartup, MFTEnumEx, MFT_FRIENDLY_NAME_Attribute,
-    MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFSTARTUP_LITE,
-    MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
-    MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_COMMAND_FLUSH,
-    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
-    MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES,
-    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NO_WAIT,
-    MF_E_NOTACCEPTING, MF_E_NO_EVENTS_AVAILABLE, MF_E_TRANSFORM_NEED_MORE_INPUT,
-    MF_E_TRANSFORM_STREAM_CHANGE, MF_E_TRANSFORM_TYPE_NOT_SET, MF_LOW_LATENCY, MF_MT_AVG_BITRATE,
-    MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
-    MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
-    MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
+    METransformNeedInput, MF2DBuffer_LockFlags_Read, MFCreateDXGIDeviceManager, MFCreateMediaType,
+    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFStartup, MFTEnumEx,
+    MFT_FRIENDLY_NAME_Attribute, MFVideoFormat_H264, MFVideoFormat_NV12,
+    MFVideoInterlace_Progressive, MFSTARTUP_LITE, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG,
+    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
+    MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
+    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
+    MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
+    MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NO_WAIT, MF_E_NOTACCEPTING, MF_E_NO_EVENTS_AVAILABLE,
+    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_E_TRANSFORM_TYPE_NOT_SET,
+    MF_LOW_LATENCY, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+    MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO,
+    MF_MT_SUBTYPE, MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
@@ -278,6 +278,72 @@ fn with_sample_bytes<T>(
         buffer.Unlock()?;
         Ok(out)
     }
+}
+
+/// A decoded picture's buffer read in place, the way the graphics chip
+/// laid it out: `bytes` from the first row, `pitch` bytes per row.
+struct Planes<'a> {
+    bytes: &'a [u8],
+    pitch: usize,
+}
+
+/// Runs `read` on a single-buffer sample's picture in its own layout
+/// (rows `pitch` apart, spare rows included). Returns `None` when the
+/// buffer can't be read that way (the caller then uses
+/// [`with_sample_bytes`]). Reading in place skips the second full-picture
+/// copy Windows makes when it hands out a graphics chip picture as one
+/// plain block.
+fn with_sample_planes<T>(
+    sample: &IMFSample,
+    read: impl FnOnce(Planes<'_>) -> T,
+) -> windows::core::Result<Option<T>> {
+    // SAFETY: plain queries on the sample.
+    let buffer = unsafe {
+        if sample.GetBufferCount()? != 1 {
+            return Ok(None);
+        }
+        sample.GetBufferByIndex(0)?
+    };
+    let Ok(two_d) = buffer.cast::<IMF2DBuffer2>() else {
+        return Ok(None);
+    };
+    let mut scan0: *mut u8 = std::ptr::null_mut();
+    let mut pitch = 0i32;
+    let mut start: *mut u8 = std::ptr::null_mut();
+    let mut len = 0u32;
+    // SAFETY: locks the buffer for reading; Windows fills in where its first
+    // row is, the row pitch, and the whole buffer's start and length. The
+    // slice below stays inside that buffer and is dropped before the unlock.
+    unsafe {
+        two_d.Lock2DSize(
+            MF2DBuffer_LockFlags_Read,
+            &mut scan0,
+            &mut pitch,
+            &mut start,
+            &mut len,
+        )?;
+    }
+    let out = if pitch > 0 && !scan0.is_null() && !start.is_null() && scan0 >= start {
+        // Top-down rows: everything from the first row to the buffer's end.
+        let skip = scan0 as usize - start as usize;
+        let total = len as usize;
+        if skip < total {
+            // SAFETY: `scan0..start + len` lies inside the locked buffer.
+            let bytes = unsafe { std::slice::from_raw_parts(scan0, total - skip) };
+            Some(read(Planes {
+                bytes,
+                pitch: pitch as usize,
+            }))
+        } else {
+            None
+        }
+    } else {
+        // Bottom-up or odd buffers: leave them to the plain way.
+        None
+    };
+    // SAFETY: matches the lock above.
+    unsafe { two_d.Unlock2D() }?;
+    Ok(out)
 }
 
 /// One Media Foundation transform (encoder or decoder) and how to read from it.
@@ -819,6 +885,8 @@ struct DecodeStats {
     held_wait: Duration,
     /// Sum of where the time went.
     parts: Parts,
+    /// Pictures read in the graphics chip's own row layout.
+    in_place: u32,
 }
 
 impl DecodeStats {
@@ -829,6 +897,7 @@ impl DecodeStats {
         self.parts.out += parts.out;
         self.parts.fetch += parts.fetch;
         self.parts.convert += parts.convert;
+        self.in_place += u32::from(parts.in_place);
         self.total += took;
         self.max = self.max.max(took);
         match wait {
@@ -846,7 +915,7 @@ impl DecodeStats {
         if since.elapsed() >= Duration::from_secs(5) {
             let secs = since.elapsed().as_secs_f64();
             tracing::info!(
-                "video viewer: {:.1} pictures/s unpacked, unpack avg {} ms (max {} ms; giving avg {} ms, taking out avg {} ms, fetching from the graphics chip avg {} ms, rearranging avg {} ms), held back {} of {} ({} came by looking again), waiting for them avg {} ms",
+                "video viewer: {:.1} pictures/s unpacked, unpack avg {} ms (max {} ms; giving avg {} ms, taking out avg {} ms, fetching from the graphics chip avg {} ms, rearranging avg {} ms), held back {} of {} ({} came by looking again), waiting for them avg {} ms, read in place {} of {}",
                 f64::from(self.pictures) / secs,
                 self.total.as_millis() / u128::from(self.pictures.max(1)),
                 self.max.as_millis(),
@@ -858,6 +927,8 @@ impl DecodeStats {
                 self.pictures,
                 self.came_later,
                 self.held_wait.as_millis() / u128::from(self.held.max(1)),
+                self.in_place,
+                self.pictures,
             );
             *self = Self {
                 since: Some(Instant::now()),
@@ -896,6 +967,8 @@ struct Parts {
     fetch: Duration,
     /// Rearranging it for drawing.
     convert: Duration,
+    /// Read in the graphics chip's own row layout (one copy less).
+    in_place: bool,
 }
 
 /// Picks the decoder's NV12 output and returns its size and row stride.
@@ -1045,15 +1118,28 @@ impl OpenDecoder {
                     // Read straight from the decoder's buffer (no copy first).
                     // Getting the buffer readable (Windows copies it out of the
                     // graphics chip's memory and waits for it) is timed apart
-                    // from rearranging it.
+                    // from rearranging it. In its own row layout if Windows
+                    // allows (one copy), else as one plain block (two copies).
                     let started = Instant::now();
                     let mut rearranging = Duration::ZERO;
-                    let frame = with_sample_bytes(&sample, |bytes| {
+                    let in_place = with_sample_planes(&sample, |planes| {
                         let t = Instant::now();
-                        let f = self.to_frame(bytes);
+                        let f = self.planes_to_frame(&planes);
                         rearranging = t.elapsed();
                         f
                     })?;
+                    let frame = match in_place {
+                        Some(Some(f)) => {
+                            self.parts.in_place = true;
+                            Some(f)
+                        }
+                        _ => with_sample_bytes(&sample, |bytes| {
+                            let t = Instant::now();
+                            let f = self.to_frame(bytes);
+                            rearranging = t.elapsed();
+                            f
+                        })?,
+                    };
                     if let Some(f) = frame {
                         picture = Some(f);
                     }
@@ -1064,6 +1150,39 @@ impl OpenDecoder {
                 Pulled::NeedInput => return Ok(picture),
             }
         }
+    }
+
+    /// A decoded picture read in its own row layout, as separate planes.
+    /// The colour rows follow the brightness rows, which may include spare
+    /// rows (a 1080-row picture is often stored as 1088): the buffer's
+    /// length tells how many.
+    fn planes_to_frame(&self, planes: &Planes<'_>) -> Option<Yuv420Frame> {
+        let (w, h) = (
+            u16::try_from(self.width).ok()?,
+            u16::try_from(self.height).ok()?,
+        );
+        let pitch = planes.pitch;
+        let rows = planes.bytes.len() / pitch.max(1);
+        // NV12 holds 1.5 rows of bytes per brightness row.
+        let stored = rows * 2 / 3;
+        // A few spare rows at most (graphics chips round up to 16 or 64);
+        // anything else is an unknown layout: leave it to the plain way.
+        if stored < usize::from(h) || stored > usize::from(h) + 64 || rows % 3 != 0 {
+            return None;
+        }
+        let luma_rows = stored;
+        let frame =
+            crate::yuv::nv12_to_yuv420_at(planes.bytes, w, h, pitch, pitch.checked_mul(luma_rows)?);
+        if frame.is_none() {
+            tracing::debug!(
+                w,
+                h,
+                pitch,
+                bytes = planes.bytes.len(),
+                "video decoder picture has an unexpected layout"
+            );
+        }
+        frame
     }
 
     /// An NV12 output buffer as separate planes.

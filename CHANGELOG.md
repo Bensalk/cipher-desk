@@ -2,6 +2,12 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.35 (22 Dec 2026) — test build
+
+### Improved (viewer, GPU video)
+- **Less work per video picture.** Each decoded picture is now read straight from the graphics chip in its own layout, instead of Windows first copying the whole picture into a second plain block. This removes one full-picture copy per frame, which matters most on older laptops during video.
+- **The viewer's log shows how many pictures were read this way** ("read in place"), next to the existing timing, so the before and after can be compared.
+
 ## v1.2.34 (22 Dec 2026) — test build
 
 ### Fixed (sharing computer)
