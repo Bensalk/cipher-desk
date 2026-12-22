@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 22 Dec 2026 afternoon (v1.2.37 TEST DRAFT from branch `video-step1`, viewer-only, waiting for Bensal's test; main still = v1.2.17 + label fix)._
+_Last updated: 22 Dec 2026 night (v1.2.38 TEST DRAFT from branch `video-step1`, viewer-only, waiting for Bensal's test; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
@@ -26,7 +26,29 @@ _Last updated: 22 Dec 2026 afternoon (v1.2.37 TEST DRAFT from branch `video-step
   matches the viewer screen. Direct connection (router or own relay) is his
   call. Names: he agreed to clearer quality names (e.g. "Best (sharp)" /
   "Video (GPU)"), to do together with Automatic mode.
-- **v1.2.37 TEST DRAFT (22 Dec), viewer-only.** Release run 51064493437, draft
+- **v1.2.38 TEST DRAFT (22 Dec), viewer-only.** Release run 51085929773, draft
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-37fe96b01dceafbde275
+  (10 assets, 9 OK, cert 1; CI run 51079453896 all 7 jobs, Security, CodeQL
+  green). ONE change: v1.2.37's helper thread is removed (rust/bridge/src/api/session.rs
+  and the "viewer loop" log wording in rust/core/src/session.rs are back to
+  the v1.2.36 files). Why: v1.2.37 test (22 Dec 13:43-13:52 UTC, same line as
+  the v1.2.36 test) vs v1.2.36: pictures/s during video 12.4 vs 12.5 (no
+  gain); 5 s windows where pictures arrived but were not shown 7 vs 0;
+  screen stalls >200 ms 12 vs 2, longest 1.8 s vs 0.23 s. Keys during video
+  looked faster (18-80 ms vs 60-380 ms, ~40 keys only) - may go back.
+  Success check for v1.2.38: zero windows with shown < arrived and no
+  "getting a picture ready" max over ~250 ms in the screen lines.
+  Findings to keep: at the test site the limit is the line, not the laptop
+  loop (v1.2.37 left the loop idle about half the time yet pictures/s did not
+  rise; loaded line delay 262-471 ms matches host round trip 300-700 ms and
+  the skipped pictures). So the graphics-chip step (colour conversion and
+  drawing on the GPU) is NOT yet backed by the logs for pictures/s; it needs
+  a test where the line is not the limit (office direct connection, or
+  Palakkad) with a Task Manager screenshot during video. Bensal's rule:
+  no change without log evidence; each step must not add CPU load on the
+  laptop. Server PC `worker.log` may be deleted before a test (the host
+  recreates it within seconds); the viewer log is fresh per connection.
+- **v1.2.37 (22 Dec), viewer-only, TESTED, SUPERSEDED by v1.2.38 (dropped screen pictures).** Release run 51064493437, draft
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-539c879d7c51e011e922
   (10 assets, 9 OK, cert 1; CI, Security, CodeQL green). `drive()` in
   rust/bridge/src/api/session.rs now runs `drive_loop()` with a scoped helper
