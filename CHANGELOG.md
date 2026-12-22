@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.36 (22 Dec 2026) — test build
+
+### Improved (viewer)
+- **The log shows where the viewer's time goes during video.** A summary line every 5 seconds splits each picture's time into waiting for the network, working through what arrived (unpacking and colour conversion), and handing the picture to the screen. Nothing else changes: this build only measures, so the next fix can target the slowest part.
+
 ## v1.2.35 (22 Dec 2026) — test build
 
 ### Improved (viewer, GPU video)

@@ -194,6 +194,55 @@ pub struct Session {
     slow_notes: (Option<std::time::Instant>, u32),
     /// "Video" level only: what video is doing (see [`Session::video_status`]).
     video: Option<VideoWatch>,
+    /// Where this device's time goes per video picture (timing summary).
+    loop_stats: LoopStats,
+}
+
+/// Where the viewer's time goes while video plays, for a summary line in
+/// the log every 5 seconds: waiting for data from the network, working
+/// through what arrived (unpacking and colour conversion included), and
+/// handing the changed area to the screen. Times and counts only.
+#[derive(Default)]
+struct LoopStats {
+    since: Option<std::time::Instant>,
+    pictures: u64,
+    waiting: std::time::Duration,
+    working: std::time::Duration,
+    work_max: std::time::Duration,
+    messages: u32,
+    handoff: std::time::Duration,
+    handoffs: u32,
+    handoff_bytes: u64,
+}
+
+impl LoopStats {
+    /// Writes the summary once 5 seconds have passed with video pictures.
+    fn maybe_log(&mut self) {
+        let Some(since) = self.since else {
+            return;
+        };
+        let elapsed = since.elapsed();
+        if elapsed < std::time::Duration::from_secs(5) {
+            return;
+        }
+        if self.pictures > 0 {
+            let per = u128::from(self.pictures);
+            #[allow(clippy::cast_precision_loss)]
+            let rate = self.pictures as f64 / elapsed.as_secs_f64();
+            tracing::info!(
+                "viewer loop: {:.1} video pictures/s; per picture: waiting for the network avg {} ms, working through what arrived avg {} ms ({} messages, longest {} ms), handing to the screen avg {} ms ({} times, {} KB each)",
+                rate,
+                self.waiting.as_millis() / per,
+                self.working.as_millis() / per,
+                self.messages,
+                self.work_max.as_millis(),
+                self.handoff.as_millis() / per,
+                self.handoffs,
+                self.handoff_bytes / 1024 / u64::from(self.handoffs.max(1)),
+            );
+        }
+        *self = Self::default();
+    }
 }
 
 impl core::fmt::Debug for Session {
@@ -335,6 +384,7 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         ended: false,
         clip,
         slow_notes: (None, 0),
+        loop_stats: LoopStats::default(),
         video,
     })
 }
@@ -533,7 +583,10 @@ impl Session {
         let mut caught_up = false;
         let pictures_before = self.video_pictures_done();
         while started.elapsed() < POLL_BUDGET {
-            let (action, payload) = match self.framed.read_pdu() {
+            let read_start = std::time::Instant::now();
+            let read = self.framed.read_pdu();
+            self.loop_stats.waiting += read_start.elapsed();
+            let (action, payload) = match read {
                 Ok(pdu) => pdu,
                 Err(e) if is_idle_read(&e) => {
                     caught_up = true;
@@ -560,7 +613,11 @@ impl Session {
                 &payload,
                 self.framed.last_read_at(),
             );
-            self.note_slow_decode(decode_start.elapsed(), payload.len());
+            let took = decode_start.elapsed();
+            self.note_slow_decode(took, payload.len());
+            self.loop_stats.working += took;
+            self.loop_stats.work_max = self.loop_stats.work_max.max(took);
+            self.loop_stats.messages += 1;
             let outputs = match processed {
                 Ok(o) => o,
                 Err(e) => {
@@ -601,7 +658,23 @@ impl Session {
                 self.end(&mut events, Some(err));
             }
         }
+        let new_pictures = self.video_pictures_done().saturating_sub(pictures_before);
+        if new_pictures > 0 {
+            self.loop_stats.since.get_or_insert(started);
+            self.loop_stats.pictures += new_pictures;
+        }
+        self.loop_stats.maybe_log();
         (events, caught_up)
+    }
+
+    /// Counts one hand-over of changed pixels to the screen (copying them out
+    /// and passing them on) for the timing summary.
+    pub fn note_handoff(&mut self, took: std::time::Duration, bytes: usize) {
+        if self.loop_stats.since.is_some() {
+            self.loop_stats.handoff += took;
+            self.loop_stats.handoffs += 1;
+            self.loop_stats.handoff_bytes += bytes as u64;
+        }
     }
 
     /// Writes a timing note when one message from the host took 40 ms or more

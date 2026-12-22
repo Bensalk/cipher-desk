@@ -621,6 +621,11 @@ impl Remote {
             Self::Vnc(s) => s.poll(),
         }
     }
+    fn note_handoff(&mut self, took: Duration, bytes: usize) {
+        if let Self::Rdp(s) = self {
+            s.note_handoff(took, bytes);
+        }
+    }
     fn send_input(&mut self, events: Vec<InputEvent>) -> Result<(), ConnectionError> {
         match self {
             Self::Rdp(s) => s.send_input(events),
@@ -1140,12 +1145,15 @@ fn drive(
             dirty_since = None;
             if let Some(r) = dirty.take().and_then(|r| s.clamped(r)) {
                 last_frame = std::time::Instant::now();
-                let update = SessionUpdate::frame(r, s.region_pixels(r));
+                let pixels = s.region_pixels(r);
+                let bytes = pixels.len();
+                let update = SessionUpdate::frame(r, pixels);
                 // The UI went away: end the session.
                 if !send(update) {
                     s.disconnect();
                     return Drive::UiGone;
                 }
+                s.note_handoff(last_frame.elapsed(), bytes);
             }
         }
     }
