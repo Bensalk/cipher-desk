@@ -679,7 +679,7 @@ impl Remote {
 }
 
 /// Sends an update to the UI; `false` means the UI has gone away.
-type Send<'a> = &'a dyn Fn(SessionUpdate) -> bool;
+type Send<'a> = &'a (dyn Fn(SessionUpdate) -> bool + Sync);
 
 fn run(target: &Target, password: SecretString, send: Send<'_>, rx: &Receiver<Command>) {
     let Target {
@@ -958,11 +958,53 @@ fn wait_for_approval(rx: &Receiver<Command>) -> Option<bool> {
     }
 }
 
-fn drive(
+fn drive(s: Remote, send: Send<'_>, rx: &Receiver<Command>, idle_limit: Option<Duration>) -> Drive {
+    // Updates go to the screen from a helper thread, in order, so this loop
+    // never waits while a big picture is handed over: it goes straight back
+    // to reading and confirming the next pictures. One picture is handed
+    // over at a time; changes that arrive meanwhile are gathered and sent
+    // as one picture when the helper is free.
+    let (tx, updates) = std::sync::mpsc::channel::<(SessionUpdate, bool)>();
+    let busy = std::sync::atomic::AtomicBool::new(false);
+    let gone = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let helper = std::thread::Builder::new()
+            .name("rdp-screen".into())
+            .spawn_scoped(scope, || {
+                for (update, is_frame) in updates {
+                    if !send(update) {
+                        gone.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    if is_frame {
+                        busy.store(false, std::sync::atomic::Ordering::Release);
+                    }
+                }
+            });
+        if helper.is_err() {
+            // No helper thread: hand over directly, as before.
+            return drive_loop(s, send, None, rx, idle_limit, &busy);
+        }
+        let queue = |update: SessionUpdate, is_frame: bool| {
+            !gone.load(std::sync::atomic::Ordering::Acquire) && tx.send((update, is_frame)).is_ok()
+        };
+        let forward = |update: SessionUpdate| queue(update, false);
+        let frame = |update: SessionUpdate| queue(update, true);
+        let out = drive_loop(s, &forward, Some(&frame), rx, idle_limit, &busy);
+        drop(tx);
+        out
+    })
+}
+
+/// The session loop of [`drive`]: `send` passes updates on in order,
+/// `frame` (when there is a helper thread) passes on a screen picture and
+/// marks `busy` until the helper has handed it over.
+fn drive_loop(
     mut s: Remote,
     send: Send<'_>,
+    frame: Option<&(dyn Fn(SessionUpdate) -> bool + Sync)>,
     rx: &Receiver<Command>,
     idle_limit: Option<Duration>,
+    busy: &std::sync::atomic::AtomicBool,
 ) -> Drive {
     let (w, h) = s.size();
     send(SessionUpdate::resized(w, h));
@@ -1136,24 +1178,36 @@ fn drive(
             }
         }
         // The rectangle sent to the UI is the one the pixels were copied from.
-        if frame_ready(
-            dirty.is_some(),
-            caught_up,
-            last_frame.elapsed(),
-            dirty_since.map(|t| t.elapsed()),
-        ) {
+        // The helper is still handing over the last picture: keep gathering
+        // changes (they go out together once it is free).
+        let helper_busy = busy.load(std::sync::atomic::Ordering::Acquire);
+        if !helper_busy
+            && frame_ready(
+                dirty.is_some(),
+                caught_up,
+                last_frame.elapsed(),
+                dirty_since.map(|t| t.elapsed()),
+            )
+        {
             dirty_since = None;
             if let Some(r) = dirty.take().and_then(|r| s.clamped(r)) {
                 last_frame = std::time::Instant::now();
                 let pixels = s.region_pixels(r);
                 let bytes = pixels.len();
+                s.note_handoff(last_frame.elapsed(), bytes);
                 let update = SessionUpdate::frame(r, pixels);
+                let delivered = match frame {
+                    Some(f) => {
+                        busy.store(true, std::sync::atomic::Ordering::Release);
+                        f(update)
+                    }
+                    None => send(update),
+                };
                 // The UI went away: end the session.
-                if !send(update) {
+                if !delivered {
                     s.disconnect();
                     return Drive::UiGone;
                 }
-                s.note_handoff(last_frame.elapsed(), bytes);
             }
         }
     }
@@ -1339,9 +1393,11 @@ mod tests {
     fn try_reconnect(results: Vec<ConnectFailure>, before: impl FnOnce(&Sender<Command>)) -> Run {
         let (tx, rx) = mpsc::channel();
         before(&tx);
-        let updates = RefCell::new(Vec::new());
+        let updates = std::sync::Mutex::new(Vec::new());
         let send = |u: SessionUpdate| {
-            updates.borrow_mut().push(u);
+            if let Ok(mut list) = updates.lock() {
+                list.push(u);
+            }
             true
         };
         let attempts = Cell::new(0u32);
@@ -1363,7 +1419,7 @@ mod tests {
         );
         drop(tx);
         Run {
-            updates: updates.into_inner(),
+            updates: updates.into_inner().unwrap_or_default(),
             attempts: attempts.get(),
             stopped: matches!(out, Reconnect::Stopped),
         }
