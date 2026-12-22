@@ -1167,7 +1167,7 @@ impl OpenDecoder {
         let stored = rows * 2 / 3;
         // A few spare rows at most (graphics chips round up to 16 or 64);
         // anything else is an unknown layout: leave it to the plain way.
-        if stored < usize::from(h) || stored > usize::from(h) + 64 || rows % 3 != 0 {
+        if stored < usize::from(h) || stored > usize::from(h) + 64 || !rows.is_multiple_of(3) {
             return None;
         }
         let luma_rows = stored;
