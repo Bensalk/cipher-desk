@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 22 Dec 2026 night (nothing building; next task = pictures-on-the-way rule, NOT approved to build yet; newest drafts v1.2.37 and v1.2.38 from branch `video-step1`; main still = v1.2.17 + label fix)._
+_Last updated: 22 Dec 2026 night (v1.2.39 test draft built, waiting for Bensal's test; branch `video-step1`; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
@@ -26,12 +26,19 @@ _Last updated: 22 Dec 2026 night (nothing building; next task = pictures-on-the-
   matches the viewer screen. Direct connection (router or own relay) is his
   call. Names: he agreed to clearer quality names (e.g. "Best (sharp)" /
   "Video (GPU)"), to do together with Automatic mode.
-- **START HERE (22 Dec night). Nothing is building. Bensal has NOT approved any new build.**
-  Recommended on the viewer: **v1.2.37** (it has the helper thread). The host
-  stays on v1.2.34. Branch `video-step1` HEAD is v1.2.38 = v1.2.36's code, so
-  the next version must first bring back v1.2.37's `drive()` helper
-  (commit `596caf7`, rust/bridge/src/api/session.rs + log wording in
-  rust/core/src/session.rs).
+- **START HERE (22 Dec late night). v1.2.39 TEST DRAFT built, waiting for
+  Bensal's test. No further build is approved.** He did not install v1.2.37.
+  Draft: https://github.com/Bensalk/cipher-desk/releases/tag/untagged-692764bdc3eb9d4f58ac
+  (`video-step1` `edc8092`; release run 51116461980; 10 assets, 9 checksums
+  OK, same signing key; CI, Security, CodeQL green). **Both PCs install it;
+  the Server PC also needs Update.** Changes: (1) v1.2.37's `drive()` helper
+  is back (viewer); (2) `pictures_on_the_way` in rust/host/src/video.rs
+  (host): below 20 confirmed pictures/s (measured over ~2 s) =
+  ceil(rate x line)+2, at least 4, never more than `in_flight_for(line)` (so
+  a line under 33 ms keeps 3); 20/s or more = `in_flight_for(line)`. The
+  20/s step stops a fast viewer sticking at ~26/s. Unit tests cover the
+  numbers below. The delay gain is an estimate until his test. The host log
+  does not print the window size.
   **Corrected findings (four tests on 22 Dec, viewer + host logs):**
   - Removing the helper was a mistake. 5 s windows (>= 8 pictures/s) where the
     viewer loop itself was the limit (network wait <= 10 ms): v1.2.36 42 of
@@ -62,9 +69,6 @@ _Last updated: 22 Dec 2026 night (nothing building; next task = pictures-on-the-
   give ~9/s (slower video), **4 would give ~12/s at ~330 ms** (same speed,
   roughly a third less delay). So never go below 4 on such a line; a fast
   viewer on a fast line must still get enough for 30/s.
-  **Next task (needs his go):** one version = v1.2.37's helper back (viewer)
-  + pictures on the way follow the measured rate, floor 4 (host; Server PC
-  needs Update). Test the rule in unit tests with the numbers above first.
   Fair test: same line, same video, full screen, no Task Manager or
   screenshots while measuring; run the versions one after the other.
   Later candidates, not proven yet: colour conversion/drawing on the graphics
