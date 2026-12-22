@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 22 Dec 2026 afternoon (v1.2.35 TEST DRAFT building from branch `video-step1`, viewer-only; main still = v1.2.17 + label fix)._
+_Last updated: 22 Dec 2026 afternoon (v1.2.35 TEST DRAFT from branch `video-step1`, viewer-only, waiting for Bensal's test; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
@@ -27,6 +27,15 @@ _Last updated: 22 Dec 2026 afternoon (v1.2.35 TEST DRAFT building from branch `v
   call. Names: he agreed to clearer quality names (e.g. "Best (sharp)" /
   "Video (GPU)"), to do together with Automatic mode.
 - **v1.2.35 TEST DRAFT (22 Dec), viewer-only (laptop updates, host doesn't).**
+  Release run 51009057570, draft
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-4a62c434c9d6449b7abb
+  (10 assets, 9 checksums OK, cert grep 1; CI, Security, CodeQL green).
+  **NEXT after his v1.2.35 test (agreed 22 Dec, "OK"): hybrid mode** —
+  moving areas as graphics chip video, still areas sent sharp (full colour,
+  processor), a moved area resent sharp once it stops; one mode that is
+  smooth like Video and sharp like Best (replaces "sharp when still" and
+  "Automatic mode"), about 2-3 versions. Later: full-colour video (two
+  AVC420 layers, AVC444).
   Commit `95a3c72`. The decoder's picture is read with `IMF2DBuffer2::Lock2DSize`
   in the graphics chip's own row layout (spare rows handled via the buffer
   length; unknown layouts fall back to the old `Lock`), skipping the extra
