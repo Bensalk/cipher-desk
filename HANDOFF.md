@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 22 Dec 2026 afternoon (v1.2.36 measurement TEST DRAFT from branch `video-step1`, viewer-only, waiting for Bensal's test; main still = v1.2.17 + label fix)._
+_Last updated: 22 Dec 2026 afternoon (v1.2.37 TEST DRAFT from branch `video-step1`, viewer-only, waiting for Bensal's test; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
@@ -26,7 +26,27 @@ _Last updated: 22 Dec 2026 afternoon (v1.2.36 measurement TEST DRAFT from branch
   matches the viewer screen. Direct connection (router or own relay) is his
   call. Names: he agreed to clearer quality names (e.g. "Best (sharp)" /
   "Video (GPU)"), to do together with Automatic mode.
-- **v1.2.36 TEST DRAFT (22 Dec), viewer-only, MEASUREMENT ONLY** (commit
+- **v1.2.37 TEST DRAFT (22 Dec), viewer-only.** Release run 51064493437, draft
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-539c879d7c51e011e922
+  (10 assets, 9 OK, cert 1; CI, Security, CodeQL green). `drive()` in
+  rust/bridge/src/api/session.rs now runs `drive_loop()` with a scoped helper
+  thread ("rdp-screen") that forwards all SessionUpdates in order; frames
+  are gated by an AtomicBool `busy` (one picture in flight, changes keep
+  accumulating in `dirty`). `Send` type is now `dyn Fn + Sync`. Log's
+  "viewer loop" line: "copying for the screen" = region copy only.
+  Why (v1.2.36 test 22 Dec 12:22-12:33 UTC, residence, phone line, Tailscale
+  relay bom ~100 ms, laptop on 2K monitor, host 1080p): per picture during
+  video: network wait 0-20 ms, working 33-48 ms (unpack ~12, so ~25 ms colour
+  conversion + paint), handing to the screen 20-45 ms (4-8 MB each, mostly
+  the FRB send since region copy is a plain memcpy) -> 10-16 pictures/s;
+  host skipped 40-70 pictures/5 s, pictures waited 300-500 ms. Typing after
+  video: laptop idle (network wait 100-230 ms), host encode ~15 ms, round
+  trip 130-190 ms (relay over phone line); spikes 0.3-0.8 s match the phone
+  line's loaded latency. Laptop Task Manager: CPU 80-100% (i7-6500U 2C/4T),
+  Intel HD 520 16%. Next after v1.2.37: keep the picture on the graphics
+  chip (decode -> GPU texture -> draw, no copy back, colour conversion on
+  the GPU), 2-3 versions; then hybrid mode; then up to 60 fps (auto).
+- **v1.2.36 TEST DRAFT (22 Dec), viewer-only, MEASUREMENT ONLY, tested (see v1.2.37)** (commit
   on `video-step1` after `95a3c72`, release run 51023655169, draft
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-b7fcc1fa008bab62fec5,
   10 assets, 9 OK, cert 1; CI green after a re-run of the Android job: HTTP
