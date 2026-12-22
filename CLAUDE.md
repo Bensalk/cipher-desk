@@ -91,4 +91,7 @@ Security-focused, open-source Remote Desktop (RDP) viewer by Bensal for Windows,
 - Bensal installs from GitHub (MSI/ZIP on Windows). He tests with two Windows PCs: a viewer PC and a host PC. Write all test steps for these two Windows PCs. He does not use an IDE. A broken build means no app.
 - Keep explanations short and non-technical.
 - Start every reply with a `Model:` line (Sonnet for routine/support, Opus for hard coding, design decisions, demanding work) and a one-line reason; Bensal can't judge difficulty himself.
+- **Ask before every change or build** and wait for his "go". Fix only what the logs prove; show the log evidence with the proposed fix. Let him finish his test before starting anything.
+- One test of each version proves little: line and PC load change between tests. Compare versions one after the other on the same line with the same video, and check the first full picture's "network write" time in the host log (about 1 s is normal) before judging a version.
+- Opening Task Manager or taking screenshots on the viewer causes stalls of its own; ask for them outside the measured minute.
 - About screen: "Created by Bensal" is the last item, small and not highlighted.

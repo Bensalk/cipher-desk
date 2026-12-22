@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 22 Dec 2026 night (v1.2.38 TEST DRAFT from branch `video-step1`, viewer-only, waiting for Bensal's test; main still = v1.2.17 + label fix)._
+_Last updated: 22 Dec 2026 night (nothing building; next task = pictures-on-the-way rule, NOT approved to build yet; newest drafts v1.2.37 and v1.2.38 from branch `video-step1`; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
@@ -26,7 +26,51 @@ _Last updated: 22 Dec 2026 night (v1.2.38 TEST DRAFT from branch `video-step1`, 
   matches the viewer screen. Direct connection (router or own relay) is his
   call. Names: he agreed to clearer quality names (e.g. "Best (sharp)" /
   "Video (GPU)"), to do together with Automatic mode.
-- **v1.2.38 TEST DRAFT (22 Dec), viewer-only.** Release run 51085929773, draft
+- **START HERE (22 Dec night). Nothing is building. Bensal has NOT approved any new build.**
+  Recommended on the viewer: **v1.2.37** (it has the helper thread). The host
+  stays on v1.2.34. Branch `video-step1` HEAD is v1.2.38 = v1.2.36's code, so
+  the next version must first bring back v1.2.37's `drive()` helper
+  (commit `596caf7`, rust/bridge/src/api/session.rs + log wording in
+  rust/core/src/session.rs).
+  **Corrected findings (four tests on 22 Dec, viewer + host logs):**
+  - Removing the helper was a mistake. 5 s windows (>= 8 pictures/s) where the
+    viewer loop itself was the limit (network wait <= 10 ms): v1.2.36 42 of
+    91, v1.2.38 18 of 87 and 18 of 71, **v1.2.37 only 2 of 81**. Handing over:
+    3 ms with it, 19-28 ms without.
+  - The dropped pictures / long stalls are NOT the helper: v1.2.38 without it
+    had 9 and 7 such windows and 12 + 12 stalls (v1.2.37: 7 and 12). Many fall
+    where Task Manager was opened or a screenshot taken (small old CPU).
+  - The first v1.2.38 test ran on a broken line (first full picture 12.8 s
+    instead of 0.8-1.7 s); restarting phone and laptop fixed it. Its result
+    says nothing about v1.2.38.
+  - **Main cause of delay: the host always keeps ~6.5 pictures on the way**
+    (`in_flight_for` in rust/host/src/video.rs = ceil(line/33 ms)+2, i.e. it
+    assumes 30 pictures/s), but the viewer gets ~12/s. While the window is
+    full, delay = pictures on the way / rate: ~540 ms at 11-14/s, ~960 ms at
+    5-8/s, 2-3 s below 3/s (392 windows).
+  - Lowering the rate barely shrinks pictures: at an aim of ~0.7 Mbit/s the
+    host still sent ~2.3 Mbit/s (~79 KB per full-screen picture), probably
+    the MaxQP quality limit in rust/media/src/mf.rs (not proven).
+  - "key to screen" in the viewer log is unreliable during video: it stops at
+    the first picture after a key, whatever it shows (17 ms on a 108 ms line).
+  **Check of "fewer on the way" against saved logs (done, not a proof):**
+  assuming speed stays the same, ceil(rate x line)+2 = ~4 pictures would take
+  the median delay from 436-764 ms to ~305-405 ms, +1 = 3 pictures to
+  ~233-337 ms. BUT v1.2.32 (2 pictures) shows speed does NOT stay the same: it
+  fell to 5.4/s with a 334 ms round trip, so each picture has ~330 ms of its
+  own on a relayed line, not just the line's ~110 ms. On that basis 3 would
+  give ~9/s (slower video), **4 would give ~12/s at ~330 ms** (same speed,
+  roughly a third less delay). So never go below 4 on such a line; a fast
+  viewer on a fast line must still get enough for 30/s.
+  **Next task (needs his go):** one version = v1.2.37's helper back (viewer)
+  + pictures on the way follow the measured rate, floor 4 (host; Server PC
+  needs Update). Test the rule in unit tests with the numbers above first.
+  Fair test: same line, same video, full screen, no Task Manager or
+  screenshots while measuring; run the versions one after the other.
+  Later candidates, not proven yet: colour conversion/drawing on the graphics
+  chip (the viewer CPU swings 40-100% while both chips stay at 5-13%),
+  smaller pictures on a weak line.
+- **v1.2.38 TEST DRAFT (22 Dec), viewer-only, TESTED. Its reasoning below was WRONG, see START HERE.** Release run 51085929773, draft
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-37fe96b01dceafbde275
   (10 assets, 9 OK, cert 1; CI run 51079453896 all 7 jobs, Security, CodeQL
   green). ONE change: v1.2.37's helper thread is removed (rust/bridge/src/api/session.rs
@@ -48,7 +92,7 @@ _Last updated: 22 Dec 2026 night (v1.2.38 TEST DRAFT from branch `video-step1`, 
   no change without log evidence; each step must not add CPU load on the
   laptop. Server PC `worker.log` may be deleted before a test (the host
   recreates it within seconds); the viewer log is fresh per connection.
-- **v1.2.37 (22 Dec), viewer-only, TESTED, SUPERSEDED by v1.2.38 (dropped screen pictures).** Release run 51064493437, draft
+- **v1.2.37 (22 Dec), viewer-only, TESTED, RECOMMENDED for the viewer (see START HERE).** Release run 51064493437, draft
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-539c879d7c51e011e922
   (10 assets, 9 OK, cert 1; CI, Security, CodeQL green). `drive()` in
   rust/bridge/src/api/session.rs now runs `drive_loop()` with a scoped helper
