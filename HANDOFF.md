@@ -62,6 +62,10 @@ _Last updated: 22 Dec 2026 night (v1.2.39 test draft built, waiting for Bensal's
   plus compare/send times on the host and colour-conversion time on the
   viewer, added to the two video timing lines; no behaviour change). Draft
   release only; he tests tomorrow on both PCs (Server PC needs Update).
+  **v1.2.40 draft built and verified (23 Dec):**
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-3fa340f8a8235bf3ef1b
+  (CI 51152906167, Security, CodeQL green; release run 51159828654; 10
+  assets, 9 checksums OK, same signing key). Waiting for his test.
   **Also agreed or discussed, keep:**
   - Remove the extra measurement lines before a final release (cost to RAM
     and CPU should be negligible).
