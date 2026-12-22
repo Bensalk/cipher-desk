@@ -3,7 +3,7 @@
 Read this with `CLAUDE.md` at the start of a new chat. Update it at the end of
 every working session (newest state first; drop what is no longer true).
 
-_Last updated: 22 Dec 2026 afternoon (v1.2.35 TEST DRAFT from branch `video-step1`, viewer-only, waiting for Bensal's test; main still = v1.2.17 + label fix)._
+_Last updated: 22 Dec 2026 afternoon (v1.2.36 measurement TEST DRAFT from branch `video-step1`, viewer-only, waiting for Bensal's test; main still = v1.2.17 + label fix)._
 
 ## Current branch and build
 
@@ -26,7 +26,25 @@ _Last updated: 22 Dec 2026 afternoon (v1.2.35 TEST DRAFT from branch `video-step
   matches the viewer screen. Direct connection (router or own relay) is his
   call. Names: he agreed to clearer quality names (e.g. "Best (sharp)" /
   "Video (GPU)"), to do together with Automatic mode.
-- **v1.2.35 TEST DRAFT (22 Dec), viewer-only (laptop updates, host doesn't).**
+- **v1.2.36 TEST DRAFT (22 Dec), viewer-only, MEASUREMENT ONLY** (commit
+  on `video-step1` after `95a3c72`, release run 51023655169, draft
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-b7fcc1fa008bab62fec5,
+  10 assets, 9 OK, cert 1; CI green after a re-run of the Android job: HTTP
+  429 from Maven Central). New log line "viewer loop: ... per picture:
+  waiting for the network / working through what arrived / handing to the
+  screen". Why: v1.2.35 test (22 Dec 08:57-09:04 UTC, office LAN via
+  Tailscale, laptop on the 2K monitor, host 1080p) showed fetch down to 5-8 ms
+  (12-13 ms in heavy parts), but still 15-18 pictures/s; host skipped 30-50
+  pictures/5 s waiting for acks, pictures waited 120-170 ms. The Dart
+  "getting a picture ready" (18-20 ms) runs beside the Rust loop that acks,
+  so it is NOT the cause; the Rust loop's split was unknown -> measure first.
+  Typing: during video key-to-screen 20-30 ms but Bensal felt delay (queue);
+  after video 80-130 ms (two ~0.5 s), host round trip ~20 ms then, cause
+  unknown. Bensal 22 Dec: real use is office apps (HotSoft, accounts), not
+  video, but 60 fps and smoothness are still wanted (auto-adjusting up to 60).
+  Plan: v1.2.37 fixes the slowest part the v1.2.36 log shows -> hybrid mode
+  -> up to 60 fps (auto).
+- **v1.2.35 TEST DRAFT (22 Dec), viewer-only, tested: fetch faster (see v1.2.36) (laptop updates, host doesn't).**
   Release run 51009057570, draft
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-4a62c434c9d6449b7abb
   (10 assets, 9 checksums OK, cert grep 1; CI, Security, CodeQL green).
