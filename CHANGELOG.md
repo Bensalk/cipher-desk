@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.34 (22 Dec 2026) — test build
+
+### Fixed (sharing computer)
+- **Blurry picture on a good connection.** The picture-size change in v1.2.33 could mistake a large screen refresh, or a quiet moment with little to send, for a full line, and then lowered the picture quality to its minimum even on a fast connection. That change is removed: picture quality is set exactly as in v1.2.31 again. The measurements it added stay in the sharing computer's log (how long pictures waited on the way, how much got through), but nothing is decided from them.
+
 ## v1.2.33 (22 Dec 2026) — test build
 
 ### Fixed (sharing computer)

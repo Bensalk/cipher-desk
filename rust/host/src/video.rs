@@ -316,8 +316,8 @@ const WATCH_EVERY: Duration = Duration::from_millis(500);
 
 /// What the viewer's confirmations say about the way to it: how long
 /// pictures wait on the way (beyond the line's own round trip) and how much
-/// really gets through. [`RateControl`] uses both to keep the pictures to a
-/// size the line carries.
+/// really gets through. Only measured for the timing summary: nothing is
+/// decided from it.
 #[derive(Debug, Default)]
 pub(crate) struct LineWatch {
     /// The line's own round trip (ms): the lowest confirmed.
@@ -387,17 +387,6 @@ const VERY_SLOW_MS: f32 = 1000.0;
 /// usual one times this, plus the margin.
 const SLOW_FACTOR: f32 = 2.0;
 const SLOW_MARGIN_MS: f32 = 60.0;
-/// Pictures waiting on the way longer than this (ms) mean something is
-/// full: the line, or the viewer (see [`RateControl`]'s trial).
-const CONGESTED_QUEUE_MS: f32 = 150.0;
-/// A smaller picture size gets this long to show it helped.
-const TRIAL_TIME: Duration = Duration::from_secs(2);
-/// After a smaller size did not help, the next try waits this long
-/// (doubling each time, up to [`TRIAL_HOLD_MAX`]).
-const TRIAL_HOLD: Duration = Duration::from_secs(30);
-const TRIAL_HOLD_MAX: Duration = Duration::from_secs(300);
-/// The new rate is this share of what got through.
-const DELIVERED_SHARE: f64 = 0.85;
 
 /// Keeps the video's bits per second to what the line carries. When the round
 /// trip grows well past its usual value while the line is in full use
@@ -420,14 +409,6 @@ pub(crate) struct RateControl {
     calm_since: Instant,
     /// Bytes sent since the last check.
     sent: u64,
-    /// The latest look at the confirmations ([`LineWatch`]).
-    line: Option<LineState>,
-    /// A smaller size being tried: the rate before it, the waiting then
-    /// (ms) and when it started.
-    trial: Option<(u32, f32, Instant)>,
-    /// No new trial before this (the last one did not help).
-    no_trial_until: Option<Instant>,
-    trial_hold: Duration,
     /// Steps taken (for the timing summary).
     pub(crate) steps: u32,
 }
@@ -445,10 +426,6 @@ impl RateControl {
             last_down: None,
             calm_since: now,
             sent: 0,
-            line: None,
-            trial: None,
-            no_trial_until: None,
-            trial_hold: TRIAL_HOLD,
             steps: 0,
         }
     }
@@ -489,11 +466,6 @@ impl RateControl {
         self.sent = self.sent.saturating_add(bytes as u64);
     }
 
-    /// The latest look at the confirmations.
-    pub(crate) fn note_line(&mut self, line: LineState) {
-        self.line = Some(line);
-    }
-
     /// A picture was skipped because the viewer was behind.
     pub(crate) fn note_skipped(&mut self) {
         self.skipped += 1;
@@ -519,11 +491,6 @@ impl RateControl {
             .map_or(0.0, |d| sent as f64 * 8.0 / d.as_secs_f64());
         if let Some(rtt) = round_trip {
             self.note_round_trip(rtt);
-        }
-        if let Some(line) = self.line {
-            if let Some(step) = self.update_from_line(now, line) {
-                return step;
-            }
         }
         let slow = match (round_trip, self.usual) {
             (Some(rtt), Some(usual)) => {
@@ -576,62 +543,6 @@ impl RateControl {
             return Some(self.bitrate);
         }
         None
-    }
-}
-
-impl RateControl {
-    /// The rate decision when the viewer's confirmations are known: returns
-    /// `Some(answer)` when it decided, `None` to fall back to the round trip.
-    ///
-    /// Pictures waiting on the way can have two causes. A full line is helped
-    /// by smaller pictures; a busy viewer is not (they only blur). So a
-    /// smaller size is a trial: when the waiting did not go down within
-    /// [`TRIAL_TIME`], the old rate comes back and the next trial waits
-    /// longer.
-    fn update_from_line(&mut self, now: Instant, line: LineState) -> Option<Option<u32>> {
-        let queue = line.queue_ms?;
-        if let Some((before, queue_then, started)) = self.trial {
-            if now.duration_since(started) < TRIAL_TIME {
-                return Some(None);
-            }
-            self.trial = None;
-            if queue > CONGESTED_QUEUE_MS && queue > queue_then * 0.7 {
-                // Smaller pictures did not help: not the line.
-                self.no_trial_until = Some(now + self.trial_hold);
-                self.trial_hold = (self.trial_hold * 2).min(TRIAL_HOLD_MAX);
-                self.calm_since = now;
-                if self.bitrate == before {
-                    return Some(None);
-                }
-                self.bitrate = before;
-                self.steps += 1;
-                return Some(Some(self.bitrate));
-            }
-            // It helped: the line was full.
-            self.trial_hold = TRIAL_HOLD;
-        }
-        if queue <= CONGESTED_QUEUE_MS {
-            return None;
-        }
-        self.calm_since = now;
-        let may_try = self.no_trial_until.is_none_or(|t| now >= t)
-            && self
-                .last_down
-                .is_none_or(|t| now.duration_since(t) >= RATE_DOWN_GAP)
-            && self.bitrate > self.min;
-        if !may_try {
-            return Some(None);
-        }
-        let fits = (line.delivered_bps * DELIVERED_SHARE).min(f64::from(u32::MAX)) as u32;
-        let new = (self.bitrate / 10 * 7).min(fits.max(1)).max(self.min);
-        if new >= self.bitrate {
-            return Some(None);
-        }
-        self.trial = Some((self.bitrate, queue, now));
-        self.last_down = Some(now);
-        self.bitrate = new;
-        self.steps += 1;
-        Some(Some(self.bitrate))
     }
 }
 
@@ -886,9 +797,6 @@ impl VideoSender {
                     }
                     self.stats.delivered_sum += state.delivered_bps;
                     self.stats.delivered_checks += 1;
-                    if let Some(rate) = self.rate.as_mut() {
-                        rate.note_line(state);
-                    }
                 }
             }
             gfx.set_max_frames_in_flight(in_flight_for(line));
@@ -1180,73 +1088,6 @@ mod tests {
         assert_eq!(in_flight_for(Some(160.0)), 7);
         // Very long round trips stop at the most.
         assert_eq!(in_flight_for(Some(2000.0)), MAX_IN_FLIGHT);
-    }
-
-    fn line(queue_ms: f32, delivered_kbps: f64) -> LineState {
-        LineState {
-            queue_ms: Some(queue_ms),
-            delivered_bps: delivered_kbps * 1000.0,
-        }
-    }
-
-    #[test]
-    fn a_full_line_gets_pictures_that_fit() {
-        // Aiming for 11.4 Mbit/s on a line that carries ~2.5 Mbit/s: pictures
-        // wait ~400 ms. The rate drops to what got through.
-        let t0 = Instant::now();
-        let mut rate = RateControl::new(11_400_000, 500_000, 24_000_000, t0);
-        let _ = rate.update(t0, Some(150.0));
-        rate.note_line(line(400.0, 2500.0));
-        let new = rate.update(t0 + Duration::from_secs(1), Some(500.0));
-        assert_eq!(new, Some(2_125_000));
-        // The waiting went down: the smaller size stays.
-        rate.note_line(line(40.0, 2000.0));
-        let _ = rate.update(t0 + Duration::from_millis(3100), Some(160.0));
-        assert_eq!(rate.bitrate(), 2_125_000);
-    }
-
-    #[test]
-    fn a_busy_viewer_keeps_its_picture_quality() {
-        // Pictures wait because the viewer is slow; smaller pictures do not
-        // shorten the wait, so the old quality comes back and the next try
-        // waits longer.
-        let t0 = Instant::now();
-        let mut rate = RateControl::new(11_400_000, 500_000, 24_000_000, t0);
-        let _ = rate.update(t0, Some(150.0));
-        rate.note_line(line(300.0, 7000.0));
-        let cut = rate.update(t0 + Duration::from_secs(1), Some(450.0));
-        assert_eq!(cut, Some(5_950_000));
-        // During the trial nothing else changes.
-        rate.note_line(line(300.0, 6000.0));
-        assert_eq!(
-            rate.update(t0 + Duration::from_millis(2000), Some(450.0)),
-            None
-        );
-        // Still waiting as long: back to the old rate.
-        rate.note_line(line(290.0, 6000.0));
-        let back = rate.update(t0 + Duration::from_millis(3100), Some(450.0));
-        assert_eq!(back, Some(11_400_000));
-        // No new trial for a while, even though pictures still wait.
-        for i in 0..50 {
-            rate.note_line(line(300.0, 7000.0));
-            let at = t0 + Duration::from_millis(3600 + i * 500);
-            assert_eq!(rate.update(at, Some(450.0)), None, "step at {i}");
-        }
-        assert_eq!(rate.bitrate(), 11_400_000);
-    }
-
-    #[test]
-    fn a_calm_line_lets_the_quality_climb_again() {
-        let t0 = Instant::now();
-        let mut rate = RateControl::new(2_000_000, 500_000, 24_000_000, t0);
-        let _ = rate.update(t0, Some(150.0));
-        let mut now = t0;
-        for _ in 0..20 {
-            now += Duration::from_millis(500);
-            rate.note_line(line(10.0, 1800.0));
-            let _ = rate.update(now, Some(155.0));
-        }
-        assert!(rate.bitrate() > 2_000_000);
     }
 
     #[test]
