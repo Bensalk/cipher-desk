@@ -8,11 +8,11 @@ _Last updated: 22 Dec 2026 midday (v1.2.34 TEST DRAFT from branch `video-step1`,
 ## Current branch and build
 
 - **AGREED PLAN (21 Dec evening, Bensal: "go as you recommend"), one version each, in order:**
-  1. **Self-adjusting speed.** v1.2.32 (fewer pictures on the way) FAILED in
-     his test; v1.2.33 (picture size follows what the line carries, with a
-     trial that restores quality when it does not help) is the TEST DRAFT.
+  1. **Self-adjusting speed.** v1.2.32 (fewer pictures on the way) and
+     v1.2.33 (picture size trial) both FAILED in his tests; v1.2.34 removes
+     both (back to v1.2.31 behaviour). Redo only after replaying his logs.
      Must work on low-end and high-end PCs alike.
-  2. **Faster fetch from the graphics chip** (next after v1.2.33; reusable D3D11 staging
+  2. **Faster fetch from the graphics chip** (proposed next, needs his go; reusable D3D11 staging
      texture / copy only the changed area).
   3. **Automatic picture mode** (app picks GPU video vs processor per PC;
      manual override GPU video / Best kept).
