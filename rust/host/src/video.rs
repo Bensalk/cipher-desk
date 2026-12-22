@@ -311,6 +311,73 @@ fn in_flight_for(line_ms: Option<f32>) -> u32 {
     pictures.clamp(MIN_IN_FLIGHT, MAX_IN_FLIGHT)
 }
 
+/// Fewest pictures on the way on a long line (one whose round trip allows
+/// this many): below it each picture's own time on the way costs video speed.
+const SLOW_LINE_MIN: u32 = 4;
+/// From this many confirmed pictures a second the viewer and the line are
+/// fast, and get everything the line's round trip allows.
+const FAST_PICTURES_PER_SECOND: f32 = 20.0;
+/// The speed is measured over about this long.
+const SPEED_OVER: Duration = Duration::from_secs(2);
+/// No speed is given for a shorter stretch than this.
+const SPEED_AFTER: Duration = Duration::from_secs(1);
+
+/// Pictures the viewer confirms per second, lately.
+#[derive(Debug, Default)]
+pub(crate) struct PictureRate {
+    last_look: Option<Instant>,
+    /// Each look: the time since the one before and the pictures confirmed.
+    looks: std::collections::VecDeque<(Duration, usize)>,
+    /// The viewer has confirmed at least one picture.
+    any: bool,
+}
+
+impl PictureRate {
+    /// `confirmed` pictures were confirmed since the last look.
+    fn note(&mut self, now: Instant, confirmed: usize) {
+        self.any |= confirmed > 0;
+        let Some(last) = self.last_look.replace(now) else {
+            return;
+        };
+        self.looks
+            .push_back((now.saturating_duration_since(last), confirmed));
+        let mut total: Duration = self.looks.iter().map(|&(d, _)| d).sum();
+        while let Some(&(oldest, _)) = self.looks.front() {
+            if total.saturating_sub(oldest) < SPEED_OVER {
+                break;
+            }
+            total -= oldest;
+            self.looks.pop_front();
+        }
+    }
+
+    /// Pictures a second, once the viewer confirms and enough time passed.
+    fn per_second(&self) -> Option<f32> {
+        let total: Duration = self.looks.iter().map(|&(d, _)| d).sum();
+        if !self.any || total < SPEED_AFTER {
+            return None;
+        }
+        let pictures: usize = self.looks.iter().map(|&(_, n)| n).sum();
+        Some(pictures as f32 / total.as_secs_f32())
+    }
+}
+
+/// Pictures allowed on the way: as many as the viewer's measured speed fills
+/// the line's round trip with, plus two. A window sized for 30 pictures a
+/// second ([`in_flight_for`]) on a slower viewer or line is only a queue, and
+/// every picture and key waits behind it. Never more than that window, and
+/// that window as long as the speed is unknown or high.
+fn pictures_on_the_way(line_ms: Option<f32>, per_second: Option<f32>) -> u32 {
+    let most = in_flight_for(line_ms);
+    match (line_ms, per_second) {
+        (Some(ms), Some(speed)) if speed < FAST_PICTURES_PER_SECOND => {
+            let filling = (speed * ms / 1000.0).ceil() as u32 + 2;
+            filling.clamp(SLOW_LINE_MIN.min(most), most)
+        }
+        _ => most,
+    }
+}
+
 /// How often [`LineWatch`] looks at the confirmations.
 const WATCH_EVERY: Duration = Duration::from_millis(500);
 
@@ -660,6 +727,8 @@ pub(crate) struct VideoSender {
     rate: Option<RateControl>,
     /// What the confirmations say about the way to the viewer.
     watch: LineWatch,
+    /// How fast the viewer confirms, for [`pictures_on_the_way`].
+    speed: PictureRate,
     started: Instant,
 }
 
@@ -688,6 +757,7 @@ impl VideoSender {
             stats: Stats::default(),
             rate: None,
             watch: LineWatch::default(),
+            speed: PictureRate::default(),
             started: Instant::now(),
         }
     }
@@ -790,6 +860,7 @@ impl VideoSender {
                         )
                     })
                     .unwrap_or_default();
+                self.speed.note(now, round_trips.len());
                 if let Some(state) = self.watch.update(now, &round_trips, delivered) {
                     if let Some(q) = state.queue_ms {
                         self.stats.queue_sum += q;
@@ -799,7 +870,7 @@ impl VideoSender {
                     self.stats.delivered_checks += 1;
                 }
             }
-            gfx.set_max_frames_in_flight(in_flight_for(line));
+            gfx.set_max_frames_in_flight(pictures_on_the_way(line, self.speed.per_second()));
             if gfx.should_backpressure() {
                 // Give the confirmation a moment (without holding the
                 // pipeline: the network side needs it to take the reply).
@@ -1088,6 +1159,90 @@ mod tests {
         assert_eq!(in_flight_for(Some(160.0)), 7);
         // Very long round trips stop at the most.
         assert_eq!(in_flight_for(Some(2000.0)), MAX_IN_FLIGHT);
+    }
+
+    /// A viewer and line that can carry `most_per_second`, where one picture
+    /// takes `own_ms` from sending to confirmation when nothing waits.
+    /// Runs the rule for 20 s; gives the window and pictures a second.
+    fn run_the_rule(line_ms: f32, own_ms: f32, most_per_second: f32) -> (u32, f32) {
+        let mut speed = PictureRate::default();
+        let start = Instant::now();
+        let mut window = pictures_on_the_way(Some(line_ms), None);
+        let mut rate = 0.0;
+        let mut owed = 0.0;
+        for i in 0..40u32 {
+            rate = (window as f32 * 1000.0 / own_ms).min(most_per_second);
+            owed += rate * WATCH_EVERY.as_secs_f32();
+            let confirmed = owed as usize;
+            owed -= confirmed as f32;
+            speed.note(start + WATCH_EVERY * i, confirmed);
+            window = pictures_on_the_way(Some(line_ms), speed.per_second());
+        }
+        (window, rate)
+    }
+
+    #[test]
+    fn a_slow_relayed_line_gets_four_pictures_on_the_way() {
+        // The logs of 22 Dec: about 12 pictures/s on a 110 to 150 ms line,
+        // where 6 or 7 were on the way (~540 ms behind).
+        for line in [110.0, 130.0, 150.0] {
+            assert!(in_flight_for(Some(line)) >= 6);
+            assert_eq!(pictures_on_the_way(Some(line), Some(12.0)), 4);
+        }
+        // Four on the way, ~330 ms each: still ~12 pictures/s.
+        let (window, rate) = run_the_rule(110.0, 330.0, 12.0);
+        assert_eq!(window, 4);
+        assert!(rate >= 11.9, "{rate}");
+    }
+
+    #[test]
+    fn a_long_line_never_gets_fewer_than_four() {
+        // 2 on the way gave 5.4 pictures/s (v1.2.32).
+        for speed in [0.0, 0.5, 3.0, 5.4, 8.0] {
+            assert_eq!(pictures_on_the_way(Some(110.0), Some(speed)), 4);
+        }
+    }
+
+    #[test]
+    fn a_fast_viewer_and_line_reach_full_speed() {
+        for line in [2.0, 20.0, 60.0, 110.0, 200.0, 300.0] {
+            // From a fast viewer to one that needs 90 ms beyond the line.
+            for beyond in [10.0, 30.0, 60.0, 90.0] {
+                let own = line + beyond;
+                let most = in_flight_for(Some(line)) as f32 * 1000.0 / own;
+                let (_, rate) = run_the_rule(line, own, 30.0);
+                // Full speed wherever the line's own window could give it.
+                assert!(rate >= most.min(30.0) - 0.1, "{line} {beyond}: {rate}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_window_is_never_larger_than_the_line_allows() {
+        for line in [2.0, 20.0, 110.0, 400.0, 2000.0] {
+            for speed in [0.0, 12.0, 19.9, 30.0, 60.0] {
+                let n = pictures_on_the_way(Some(line), Some(speed));
+                assert!(n >= MIN_IN_FLIGHT && n <= in_flight_for(Some(line)));
+            }
+            assert_eq!(
+                pictures_on_the_way(Some(line), None),
+                in_flight_for(Some(line))
+            );
+        }
+    }
+
+    #[test]
+    fn the_speed_is_the_last_seconds_confirmations() {
+        let mut speed = PictureRate::default();
+        let start = Instant::now();
+        for i in 0..8u32 {
+            speed.note(start + WATCH_EVERY * i, 0);
+        }
+        assert_eq!(speed.per_second(), None, "nothing confirmed yet");
+        for i in 8..20u32 {
+            speed.note(start + WATCH_EVERY * i, 6);
+        }
+        assert_eq!(speed.per_second(), Some(12.0));
     }
 
     #[test]

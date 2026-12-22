@@ -2,6 +2,14 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.39 (22 Dec 2026) — test build
+
+### Improved (viewer)
+- **Smoother video and quicker typing while something moves.** Pictures are handed to the screen on the side again (as in v1.2.37), so the viewer goes straight back to reading and confirming the next ones.
+
+### Improved (host: needs Update on the sharing PC)
+- **Less delay on slower lines and computers.** The number of pictures on their way now follows how fast the viewer really takes them, so fewer of them wait in a queue. Fast computers on fast lines get as many as before.
+
 ## v1.2.38 (22 Dec 2026) — test build
 
 ### Fixed (viewer)
