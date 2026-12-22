@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.40 (23 Dec 2026) — test build
+
+### Added (viewer and host: needs Update on the sharing PC)
+- **More detail in the video timing lines of the log:** how busy the processor is (Cipher Desk and the whole computer) and how long more of the steps take. Nothing else changes.
+
 ## v1.2.39 (22 Dec 2026) — test build
 
 ### Improved (viewer)

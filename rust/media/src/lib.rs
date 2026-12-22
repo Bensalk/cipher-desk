@@ -11,6 +11,7 @@
 //! On other systems nothing is available and both sides keep using the
 //! picture levels they always had.
 
+pub mod cpu;
 pub mod yuv;
 
 #[cfg(windows)]

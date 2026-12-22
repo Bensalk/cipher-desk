@@ -649,10 +649,19 @@ struct Stats {
     /// Bits per second that got through, summed per look.
     delivered_sum: f64,
     delivered_checks: u32,
+    /// Finding what changed since the last picture.
+    compare: Duration,
+    compares: u32,
+    /// Handing the encoded picture to the network side.
+    send: Duration,
+    cpu: rdpv_media::cpu::CpuMeter,
 }
 
 impl Stats {
     fn note(&mut self, width: u16, height: u16) {
+        if self.since.is_none() {
+            self.cpu.take();
+        }
         let since = *self.since.get_or_insert_with(Instant::now);
         if since.elapsed() < SUMMARY_EVERY {
             return;
@@ -661,7 +670,7 @@ impl Stats {
             let secs = since.elapsed().as_secs_f64();
             let whole = u64::from(width) * u64::from(height);
             tracing::info!(
-                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%, pictures waited on the way avg {} ms, {} kbit/s got through",
+                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%, pictures waited on the way avg {} ms, {} kbit/s got through, comparing avg {} ms, sending avg {} ms, processor: {}",
                 f64::from(self.pictures) / secs,
                 f64::from(self.sent) / secs,
                 self.grab.as_millis() / u128::from(self.grabs.max(1)),
@@ -688,11 +697,15 @@ impl Stats {
                         self.delivered_sum / f64::from(self.delivered_checks) / 1000.0
                     )
                 },
+                self.compare.as_millis() / u128::from(self.compares.max(1)),
+                self.send.as_millis() / u128::from(self.sent.max(1)),
+                self.cpu.take(),
             );
         }
         *self = Self {
             since: Some(Instant::now()),
             kbps: self.kbps,
+            cpu: std::mem::take(&mut self.cpu),
             ..Self::default()
         };
     }
@@ -827,12 +840,15 @@ impl VideoSender {
         let needs_surface = self.surface.map(|(_, w, h)| (w, h)) != Some((width, height));
         let whole_due = needs_surface || self.last_whole.elapsed() >= WHOLE_REPAINT_EVERY;
         // What changed since the last picture given to the encoder.
+        let comparing = Instant::now();
         let change = match &self.last {
             Some(last) if (last.width, last.height) == (width, height) => {
                 changed_area(&last.bgra, &frame.bgra, width, height)
             }
             _ => Some(Area::whole(width, height)),
         };
+        self.stats.compare += comparing.elapsed();
+        self.stats.compares += 1;
         if change.is_none() && self.outstanding == 0 && !whole_due {
             // Nothing changed and nothing is owed to the viewer.
             return Sent::Video;
@@ -1019,6 +1035,7 @@ impl VideoSender {
                 .unwrap_or_else(|| Area::whole(width, height))
         };
         let ms = u32::try_from(self.started.elapsed().as_millis() % 0x8000_0000).unwrap_or(0);
+        let sending = Instant::now();
         let messages = {
             let Ok(mut gfx) = server.lock() else {
                 return Sent::NotVideo(frame);
@@ -1045,6 +1062,7 @@ impl VideoSender {
             if whole_due {
                 self.last_whole = Instant::now();
             }
+            self.stats.send += sending.elapsed();
             self.stats.sent += 1;
             self.stats.bytes += encoded.h264.len() as u64;
             if let Some(rate) = self.rate.as_mut() {

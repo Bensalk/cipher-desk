@@ -873,6 +873,7 @@ const LOOK_AGAIN_FOR: Duration = Duration::from_millis(4);
 /// Counts for the viewer's video timing summary (one line every 5 seconds).
 #[derive(Default)]
 struct DecodeStats {
+    cpu: crate::cpu::CpuMeter,
     since: Option<Instant>,
     pictures: u32,
     total: Duration,
@@ -891,6 +892,10 @@ struct DecodeStats {
 
 impl DecodeStats {
     fn note(&mut self, took: Duration, wait: HeldBack, parts: Parts) {
+        if self.since.is_none() {
+            self.cpu.take();
+            ironrdp_egfx::decode::take_conversion_time();
+        }
         let since = *self.since.get_or_insert_with(Instant::now);
         self.pictures += 1;
         self.parts.input += parts.input;
@@ -914,8 +919,9 @@ impl DecodeStats {
         }
         if since.elapsed() >= Duration::from_secs(5) {
             let secs = since.elapsed().as_secs_f64();
+            let processor = self.cpu.take();
             tracing::info!(
-                "video viewer: {:.1} pictures/s unpacked, unpack avg {} ms (max {} ms; giving avg {} ms, taking out avg {} ms, fetching from the graphics chip avg {} ms, rearranging avg {} ms), held back {} of {} ({} came by looking again), waiting for them avg {} ms, read in place {} of {}",
+                "video viewer: {:.1} pictures/s unpacked, unpack avg {} ms (max {} ms; giving avg {} ms, taking out avg {} ms, fetching from the graphics chip avg {} ms, rearranging avg {} ms), held back {} of {} ({} came by looking again), waiting for them avg {} ms, read in place {} of {}, turning into screen colours avg {} ms, processor: {}",
                 f64::from(self.pictures) / secs,
                 self.total.as_millis() / u128::from(self.pictures.max(1)),
                 self.max.as_millis(),
@@ -929,9 +935,13 @@ impl DecodeStats {
                 self.held_wait.as_millis() / u128::from(self.held.max(1)),
                 self.in_place,
                 self.pictures,
+                ironrdp_egfx::decode::take_conversion_time().as_millis()
+                    / u128::from(self.pictures.max(1)),
+                processor,
             );
             *self = Self {
                 since: Some(Instant::now()),
+                cpu: std::mem::take(&mut self.cpu),
                 ..Self::default()
             };
         }

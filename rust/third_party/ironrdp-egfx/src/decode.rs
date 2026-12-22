@@ -110,6 +110,15 @@ pub struct Yuv420Frame {
     height: u16,
 }
 
+/// Time spent in [`Yuv420Frame::region_to_rgba`] since it was last taken.
+static CONVERSION_NANOS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Takes the time spent converting pictures to RGBA colours since the last
+/// call (for the viewer's timing log).
+pub fn take_conversion_time() -> core::time::Duration {
+    core::time::Duration::from_nanos(CONVERSION_NANOS.swap(0, core::sync::atomic::Ordering::Relaxed))
+}
+
 impl Yuv420Frame {
     /// Wraps decoded planes with `luma_stride`-byte luma rows and `chroma_stride`-byte chroma rows.
     ///
@@ -260,6 +269,7 @@ impl Yuv420Frame {
         if !(left < right && top < bottom) {
             return Vec::new();
         }
+        let started = std::time::Instant::now();
         let line = (right - left) * 4;
         let rows = bottom - top;
         let mut rgba = vec![0u8; line * rows];
@@ -298,6 +308,8 @@ impl Yuv420Frame {
             })
         };
         rgba.truncate(done * line);
+        let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        CONVERSION_NANOS.fetch_add(nanos, core::sync::atomic::Ordering::Relaxed);
         rgba
     }
 

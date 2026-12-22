@@ -22,6 +22,8 @@ Changes from 0.5.1:
   transform (MS-RDPEGFX 3.3.8.3.1, `avc444::yuv_to_rgba`), pixel for pixel;
   `rust/media`'s test `fast_colour_conversion_matches_the_specified_transform`
   checks this.
+- `src/decode.rs`: the time spent in `region_to_rgba` is counted and read
+  with `take_conversion_time`, for the viewer's timing log.
 
 `scripts/check-vendored-ironrdp.sh` (run in CI on every push/PR) downloads the
 real 0.5.1 release from crates.io and fails if any file in `src/` differs
