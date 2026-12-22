@@ -57,6 +57,25 @@ _Last updated: 22 Dec 2026 night (v1.2.39 test draft built, waiting for Bensal's
   per step (incl. colour conversion) on BOTH PCs, GPU via Task Manager after
   the test; (2) adjustable rate with auto 30/60, incl. the jam fix; (3) move
   to the graphics chip only the steps (1) shows slow. Waiting for his "go".
+  **23 Dec 01:11 IST: Bensal said "go" for stage 1 = v1.2.40, measurement
+  only** (`video-step1` `eb40a34`: processor use of Cipher Desk and whole PC,
+  plus compare/send times on the host and colour-conversion time on the
+  viewer, added to the two video timing lines; no behaviour change). Draft
+  release only; he tests tomorrow on both PCs (Server PC needs Update).
+  **Also agreed or discussed, keep:**
+  - Remove the extra measurement lines before a final release (cost to RAM
+    and CPU should be negligible).
+  - Office work now runs smoothly and sharpness is good; keep both. 30/s is
+    enough for his old laptop (i7-6500U; Intel HD 520 does the decoding);
+    his stronger PC should get 60.
+  - Suggested checks, not yet done: same video from the stronger PC on the
+    same line; same video through another remote-access app on the same
+    laptop and line (much smoother there = room to improve here).
+  - Server PC encode takes ~30 ms/picture (colours ~6 ms of it): near the
+    33 ms budget for 30/s, too slow as built for 60/s.
+  - 60 applies only to a Cipher Desk Host, not Windows' own Remote Desktop.
+  - Test with 30 fps videos until 60 is built. Server PC desktop 1920x1080
+    at 60 Hz (signal 3840x2160). Ask for screenshots only when needed.
   **Corrected findings (four tests on 22 Dec, viewer + host logs):**
   - Removing the helper was a mistake. 5 s windows (>= 8 pictures/s) where the
     viewer loop itself was the limit (network wait <= 10 ms): v1.2.36 42 of
