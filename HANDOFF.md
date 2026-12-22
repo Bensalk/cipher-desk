@@ -39,6 +39,15 @@ _Last updated: 22 Dec 2026 night (v1.2.39 test draft built, waiting for Bensal's
   20/s step stops a fast viewer sticking at ~26/s. Unit tests cover the
   numbers below. The delay gain is an estimate until his test. The host log
   does not print the window size.
+  **v1.2.39 test (22 Dec 18:55-19:03 UTC = 23 Dec 00:25 IST):** both
+  changes work. About 4 pictures on the way (rate x round trip, host log);
+  no laptop-loop or screen-handover limit seen. Video: median 9.6
+  pictures/s, host round trip 388 ms (312 ms in windows >= 7/s); no
+  same-line "before" run, so the gain is not proven. Jam 19:01:48-19:03:00:
+  whole-screen video, pictures ~100-290 KB, ~3 Mbit/s got through, 1-4/s,
+  1-3 s delay, while `RateControl` climbed back to the full 11404 kbit/s
+  (its usual round trip follows the slow one). Proposed next, NOT approved:
+  keep the rate down while pictures still wait on the way.
   **Corrected findings (four tests on 22 Dec, viewer + host logs):**
   - Removing the helper was a mistake. 5 s windows (>= 8 pictures/s) where the
     viewer loop itself was the limit (network wait <= 10 ms): v1.2.36 42 of
