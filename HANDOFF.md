@@ -73,6 +73,20 @@ _Last updated: 22 Dec 2026 night (v1.2.39 test draft built, waiting for Bensal's
   cause not known. Freeze at 05:54 did not recur (probably Task Manager).
   Proposed, NOT approved: viewer converts colours and draws on the Intel
   chip, before 60 fps.
+  **v1.2.41 TESTED 23 Dec 13:41-13:53 IST (Video mode, one log pair).**
+  Full screen (08:14:50-08:19:00 UTC): shown 16.2/s (v1.2.40: 13), = all it
+  unpacks (16.1, was 19-21.5): the hand-over drop is gone, but the viewer
+  loop is now full: ~50 ms work (was 40) + 8 ms copy (was 3-4) per picture,
+  network wait 2 ms; host skips ~21 per 5 s waiting for it. Half screen:
+  20.8/s shown. Laptop PC 90%. Of the 50 ms: unpack 12, colours 13, ~25 not
+  timed; code shows 3 more whole-picture copies there (into the egfx
+  surface, out of it, into the session image), ~8 ms each fits (inferred).
+  Softer picture NOT explained: aim 11404 kbit/s all test, 0 changes, 47
+  KB/picture, same max_qp 29 as v1.2.40; only the first ~35 s after
+  connecting are lower (starts 2592 kbit/s). Host encode 33 ms + read 18.
+  Typing on a quiet screen still 100-480 ms at times, cause unknown.
+  Proposed, NOT approved: v1.2.42 = drop the spare copies for video pictures
+  (viewer only) + time each step; then v1.2.43 = colours on the graphics chip.
   **AGREED ORDER (Bensal, 23 Dec 14:15 IST: "60 fps too. go as you recommend
   me"):** (1) read his v1.2.41 logs (not received yet); (2) fix the frame
   drops the logs prove, incl. the jam fix and, if proven, colour conversion
