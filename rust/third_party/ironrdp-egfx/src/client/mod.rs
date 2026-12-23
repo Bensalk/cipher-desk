@@ -60,6 +60,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use ironrdp_core::{Decode as _, MonotonicInstant, ReadCursor, impl_as_any};
 use ironrdp_dvc::{DvcClientProcessor, DvcMessage, DvcProcessor};
@@ -83,7 +84,7 @@ use crate::cache::{
     CACHE_BYTES, CACHE_SLOTS, MAX_CACHE_IMPORT_ENTRIES, MAX_CACHE_IMPORT_ENTRY_BYTES, PersistentCacheStore,
     SMALL_CACHE_BYTES, SMALL_CACHE_SLOTS,
 };
-use crate::compositor::{Compositor, OutputUpdate};
+use crate::compositor::{Compositor, OutputUpdate, covers};
 use crate::decode::{
     DecodeStatus, DecodedFrame, DecodedPicture, DecoderError, DecoderFactory, DecoderResult, H264Decoder, Yuv420Frame,
 };
@@ -516,7 +517,28 @@ pub struct GraphicsPipelineClient {
     /// A held command is being applied, so an AVC420 picture it submits is held ahead of the others.
     releasing: bool,
     decode_timeouts: DecodeTimeouts,
+
+    /// See [`Self::with_late_painting`].
+    late_painting: bool,
+    /// The newest picture not yet painted into its surface.
+    late: Option<LatePicture>,
+    /// Output area the late pictures of completed frames changed, until it is taken.
+    late_damage: Option<ExclusiveRectangle>,
 }
+
+/// An AVC420 picture kept as decoded instead of being painted into its surface.
+struct LatePicture {
+    surface_id: u16,
+    picture: Arc<Yuv420Frame>,
+    /// The areas of the surface (and of the output: see `Compositor::fills_output_plainly`) that
+    /// show this picture. INVARIANT: not empty, each one inside the surface and the picture.
+    regions: Vec<ExclusiveRectangle>,
+    /// The frame it came in is complete.
+    committed: bool,
+}
+
+/// A picture with more changed areas than this is painted right away.
+const MAX_LATE_REGIONS: usize = 16;
 
 impl GraphicsPipelineClient {
     /// Create a new `GraphicsPipelineClient`
@@ -557,6 +579,130 @@ impl GraphicsPipelineClient {
             held: HeldQueue::default(),
             releasing: false,
             decode_timeouts: DecodeTimeouts::default(),
+            late_painting: false,
+            late: None,
+            late_damage: None,
+        }
+    }
+
+    /// Keep the newest AVC420 picture as decoded (YUV 4:2:0) instead of converting and painting it
+    /// at once, so a consumer that shows only the newest picture converts each one at most once.
+    ///
+    /// The consumer shows [`Self::late_picture`] over the output it composed from
+    /// [`Self::drain_output`], and learns what changed from [`Self::take_late_damage`]. Whenever
+    /// something else needs the surface's pixels (any other surface command, or a newer picture
+    /// that doesn't cover the kept one) the kept picture is painted first, as without this option.
+    /// [`GraphicsPipelineHandler::on_bitmap_updated`] is not called for a picture replaced before
+    /// that. Only applies to decoders returning YUV 4:2:0 planes, on surfaces that are mapped
+    /// unscaled to the output's origin.
+    #[must_use]
+    pub fn with_late_painting(mut self) -> Self {
+        self.late_painting = true;
+        self
+    }
+
+    /// The picture to show over the drained output, and the output areas that show it.
+    #[must_use]
+    pub fn late_picture(&self) -> Option<(&Arc<Yuv420Frame>, &[ExclusiveRectangle])> {
+        self.late.as_ref().map(|late| (&late.picture, late.regions.as_slice()))
+    }
+
+    /// Takes the output area changed by late pictures in the frames completed since the last call.
+    #[must_use]
+    pub fn take_late_damage(&mut self) -> Option<ExclusiveRectangle> {
+        self.late_damage.take()
+    }
+
+    /// Paints the kept picture into its surface now; its pixels then come with
+    /// [`Self::drain_output`] (at the end of the frame, if that is still open).
+    pub fn paint_late(&mut self) {
+        let Some(late) = self.late.take() else {
+            return;
+        };
+        for region in &late.regions {
+            let update = BitmapUpdate {
+                surface_id: late.surface_id,
+                destination_rectangle: region.clone(),
+                codec_id: Codec1Type::Avc420,
+                data: late.picture.region_to_rgba(region),
+                width: region.right - region.left,
+                height: region.bottom - region.top,
+            };
+            self.compositor
+                .apply_bitmap(update.surface_id, &update.destination_rectangle, &update.data);
+            self.handler.on_bitmap_updated(&update);
+        }
+        if late.committed {
+            // Its frame is complete, and nothing of a newer one is painted yet: every command that
+            // paints calls this first.
+            self.compositor.end_frame();
+        }
+    }
+
+    /// Keeps `picture` for [`Self::late_picture`], or gives it back when it has to be painted now.
+    fn keep_late(
+        &mut self,
+        surface_id: u16,
+        dest_rect: &ExclusiveRectangle,
+        region_rectangles: &[ExclusiveRectangle],
+        picture: Yuv420Frame,
+    ) -> Option<Yuv420Frame> {
+        let bounds = self
+            .surfaces
+            .get(&surface_id)
+            .map(|s| (s.width.min(picture.width()), s.height.min(picture.height())));
+        let Some((width, height)) = bounds else {
+            return Some(picture);
+        };
+        let big_enough = picture.width() >= dest_rect.right.saturating_sub(dest_rect.left)
+            && picture.height() >= dest_rect.bottom.saturating_sub(dest_rect.top);
+        if !self.late_painting
+            || !big_enough
+            || !(1..=MAX_LATE_REGIONS).contains(&region_rectangles.len())
+            || !self.compositor.fills_output_plainly(surface_id)
+        {
+            return Some(picture);
+        }
+        let regions: Vec<_> = region_rectangles
+            .iter()
+            .map(|r| ExclusiveRectangle {
+                left: r.left,
+                top: r.top,
+                right: r.right.min(width),
+                bottom: r.bottom.min(height),
+            })
+            .collect();
+        // An area that clips away is reported (and skipped) by the usual path.
+        if regions.iter().any(|r| r.left >= r.right || r.top >= r.bottom) {
+            return Some(picture);
+        }
+        let replaces = self.late.as_ref().is_none_or(|old| {
+            old.surface_id == surface_id && old.regions.iter().all(|o| regions.iter().any(|new| covers(new, o)))
+        });
+        if !replaces {
+            self.paint_late();
+        }
+        self.late = Some(LatePicture {
+            surface_id,
+            picture: Arc::new(picture),
+            regions,
+            committed: false,
+        });
+        None
+    }
+
+    /// The open frame is complete: the late picture it brought is now part of the output.
+    fn commit_late(&mut self) {
+        let Some(late) = self.late.as_mut().filter(|late| !late.committed) else {
+            return;
+        };
+        late.committed = true;
+        for r in &late.regions {
+            let damage = self.late_damage.get_or_insert_with(|| r.clone());
+            damage.left = damage.left.min(r.left);
+            damage.top = damage.top.min(r.top);
+            damage.right = damage.right.max(r.right);
+            damage.bottom = damage.bottom.max(r.bottom);
         }
     }
 
@@ -982,6 +1128,15 @@ impl GraphicsPipelineClient {
     }
 
     fn apply_pdu(&mut self, pdu: GfxPdu) -> PduResult<Vec<DvcMessage>> {
+        // Everything but the next video picture works on (or ends) painted surfaces.
+        let leaves_surfaces_alone = match &pdu {
+            GfxPdu::StartFrame(_) | GfxPdu::EndFrame(_) => true,
+            GfxPdu::WireToSurface1(wire) => wire.codec_id == Codec1Type::Avc420,
+            _ => false,
+        };
+        if !leaves_surfaces_alone {
+            self.paint_late();
+        }
         match pdu {
             GfxPdu::CapabilitiesConfirm(confirm) => {
                 self.handle_capabilities_confirm(confirm.0)?;
@@ -1584,6 +1739,9 @@ impl GraphicsPipelineClient {
                 .decode_yuv420_into(stream.data, &mut picture)
                 .map_err(|e| pdu_other_err!("H.264 decode", source: e))?;
             if !behind_held_commands {
+                let Some(picture) = self.keep_late(surface_id, dest_rect, &stream.rectangles, picture) else {
+                    return Ok(());
+                };
                 // Paint straight from the scratch picture, then keep its planes for the next decode.
                 let frame = DecodedPicture::Yuv420(picture);
                 let result = self.paint_avc420(surface_id, dest_rect, &stream.rectangles, &frame);
@@ -1638,6 +1796,8 @@ impl GraphicsPipelineClient {
         region_rectangles: &[ExclusiveRectangle],
         frame: &DecodedPicture,
     ) -> PduResult<()> {
+        self.paint_late();
+
         // MS-RDPEGFX 2.2.1.4.1: RDPGFX_RECT16 right/bottom are exclusive (one-past-end),
         // so dimensions are right-left / bottom-top despite the parsed type's name.
         let dest_width = dest_rect.right - dest_rect.left;
@@ -2521,6 +2681,7 @@ impl GraphicsPipelineClient {
 
         // Commit the frame's compositor deltas so `drain_output` can surface them.
         self.compositor.end_frame();
+        self.commit_late();
 
         self.handler.on_frame_complete(frame_id);
 
@@ -2585,6 +2746,7 @@ impl DvcProcessor for GraphicsPipelineClient {
     }
 
     fn close(&mut self, _channel_id: u32) {
+        self.paint_late();
         self.save_persistent_cache();
         self.restart_channel_state();
         self.state = ClientState::Closed;

@@ -400,6 +400,22 @@ impl Compositor {
         );
     }
 
+    /// Whether `id` is shown on the output pixel for pixel: mapped to the output's origin, unscaled,
+    /// all of it inside the output, and without an alpha channel of its own.
+    pub(crate) fn fills_output_plainly(&self, id: u16) -> bool {
+        self.surfaces.get(&id).is_some_and(|surface| {
+            !surface.has_alpha
+                && surface.window.is_none()
+                && surface.width <= self.output_width
+                && surface.height <= self.output_height
+                && surface.mapping.is_some_and(|mapping| {
+                    mapping.origin == (0, 0)
+                        && mapping.target_width == u32::from(surface.width)
+                        && mapping.target_height == u32::from(surface.height)
+                })
+        })
+    }
+
     /// Whether surface `id` has pixels: it was created and not refused.
     pub(crate) fn has_surface(&self, id: u16) -> bool {
         self.surfaces.contains_key(&id)
@@ -1000,7 +1016,7 @@ impl Compositor {
 }
 
 /// Whether `outer` fully contains `inner`, both in the exclusive convention.
-fn covers(outer: &ExclusiveRectangle, inner: &ExclusiveRectangle) -> bool {
+pub(crate) fn covers(outer: &ExclusiveRectangle, inner: &ExclusiveRectangle) -> bool {
     outer.left <= inner.left && outer.top <= inner.top && outer.right >= inner.right && outer.bottom >= inner.bottom
 }
 

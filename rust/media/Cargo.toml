@@ -17,6 +17,9 @@ thiserror.workspace = true
 [dev-dependencies]
 # Rectangles for the colour conversion test.
 ironrdp-pdu.workspace = true
+# A small video host for the late painting test.
+ironrdp-core.workspace = true
+ironrdp-dvc = "0.10"
 
 [features]
 # Test builds only (the Host's tests turn it on): test machines have no

@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.42 (23 Dec 2026) — test build
+
+### Improved (viewer)
+- **Less work per video picture.** At the Video level, a picture is kept as it was unpacked and turned into screen colours only once, when the screen is ready for it, instead of being copied several times on the way. Colours and sharpness are unchanged. The log also records how long this step takes.
+
 ## v1.2.41 (23 Dec 2026) — test build
 
 ### Improved (viewer)

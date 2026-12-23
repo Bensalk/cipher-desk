@@ -18,8 +18,8 @@ use rdpv_core::pins::PinStore;
 use rdpv_core::policy::{ClipboardDirection, SecurityDefaults};
 use rdpv_core::secret::SecretString;
 use rdpv_core::session::{
-    connect, ConnectFailure, ConnectParams, InputEvent, PointerButton, Region, Session,
-    SessionEvent,
+    connect, ConnectFailure, ConnectParams, InputEvent, PointerButton, Region, ScreenPixels,
+    Session, SessionEvent,
 };
 use rdpv_core::status::ConnectionError;
 use rdpv_core::vnc::{connect_vnc, VncParams, VncSession};
@@ -664,10 +664,10 @@ impl Remote {
             Self::Vnc(s) => s.clamped(r),
         }
     }
-    fn region_pixels(&self, r: Region) -> Vec<u8> {
+    fn screen_pixels(&self, r: Region) -> ScreenPixels {
         match self {
-            Self::Rdp(s) => s.region_pixels(r),
-            Self::Vnc(s) => s.region_pixels(r),
+            Self::Rdp(s) => s.screen_pixels(r),
+            Self::Vnc(s) => ScreenPixels::Ready(s.region_pixels(r)),
         }
     }
     fn disconnect(self) {
@@ -963,8 +963,9 @@ fn drive(s: Remote, send: Send<'_>, rx: &Receiver<Command>, idle_limit: Option<D
     // never waits while a big picture is handed over: it goes straight back
     // to reading and confirming the next pictures. One picture is handed
     // over at a time; changes that arrive meanwhile are gathered and sent
-    // as one picture when the helper is free.
-    let (tx, updates) = std::sync::mpsc::channel::<(SessionUpdate, bool)>();
+    // as one picture when the helper is free. The helper also turns video
+    // pictures into screen colours, so only pictures that are shown are.
+    let (tx, updates) = std::sync::mpsc::channel::<Handover>();
     let busy = std::sync::atomic::AtomicBool::new(false);
     let gone = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|scope| {
@@ -972,14 +973,21 @@ fn drive(s: Remote, send: Send<'_>, rx: &Receiver<Command>, idle_limit: Option<D
             .name("rdp-screen".into())
             .spawn_scoped(scope, || {
                 let mut timing = HandoverTiming::new();
-                for (update, is_frame) in updates {
+                for handover in updates {
                     let started = std::time::Instant::now();
-                    let bytes = update.rgba.len();
+                    let (update, picture) = match handover {
+                        Handover::Update(update) => (update, None),
+                        Handover::Picture(r, pixels) => {
+                            let update = SessionUpdate::frame(r, pixels.into_rgba());
+                            let picture = (started.elapsed(), update.rgba.len());
+                            (update, Some(picture))
+                        }
+                    };
                     if !send(update) {
                         gone.store(true, std::sync::atomic::Ordering::Release);
                     }
-                    if is_frame {
-                        timing.add(started.elapsed(), bytes);
+                    if let Some((colours, bytes)) = picture {
+                        timing.add(started.elapsed(), colours, bytes);
                         busy.store(false, std::sync::atomic::Ordering::Release);
                     }
                 }
@@ -988,15 +996,22 @@ fn drive(s: Remote, send: Send<'_>, rx: &Receiver<Command>, idle_limit: Option<D
             // No helper thread: hand over directly, as before.
             return drive_loop(s, send, None, rx, idle_limit, &busy);
         }
-        let queue = |update: SessionUpdate, is_frame: bool| {
-            !gone.load(std::sync::atomic::Ordering::Acquire) && tx.send((update, is_frame)).is_ok()
+        let queue = |handover: Handover| {
+            !gone.load(std::sync::atomic::Ordering::Acquire) && tx.send(handover).is_ok()
         };
-        let forward = |update: SessionUpdate| queue(update, false);
-        let frame = |update: SessionUpdate| queue(update, true);
+        let forward = |update: SessionUpdate| queue(Handover::Update(update));
+        let frame = |r: Region, pixels: ScreenPixels| queue(Handover::Picture(r, pixels));
         let out = drive_loop(s, &forward, Some(&frame), rx, idle_limit, &busy);
         drop(tx);
         out
     })
+}
+
+/// What the session loop passes to the helper thread of [`drive`].
+enum Handover {
+    Update(SessionUpdate),
+    /// Changed pixels of this area of the screen.
+    Picture(Region, ScreenPixels),
 }
 
 /// Timing of the screen pictures the helper thread hands to the app, logged
@@ -1006,6 +1021,7 @@ struct HandoverTiming {
     count: u32,
     total: Duration,
     longest: Duration,
+    colours: Duration,
     bytes: usize,
 }
 
@@ -1018,13 +1034,17 @@ impl HandoverTiming {
             count: 0,
             total: Duration::ZERO,
             longest: Duration::ZERO,
+            colours: Duration::ZERO,
             bytes: 0,
         }
     }
 
-    fn add(&mut self, took: Duration, bytes: usize) {
+    /// `took` in all, `colours` of it for turning a video picture into
+    /// screen colours.
+    fn add(&mut self, took: Duration, colours: Duration, bytes: usize) {
         self.count += 1;
         self.total += took;
+        self.colours += colours;
         self.longest = self.longest.max(took);
         self.bytes += bytes;
         let elapsed = self.since.elapsed();
@@ -1037,10 +1057,11 @@ impl HandoverTiming {
     fn line(&self, elapsed: Duration) -> String {
         let count = self.count.max(1);
         format!(
-            "screen hand-over: {:.1} pictures/s handed to the app, avg {} ms each (longest {} ms), {} KB each",
+            "screen hand-over: {:.1} pictures/s handed to the app, avg {} ms each (longest {} ms, screen colours avg {} ms), {} KB each",
             f64::from(self.count) / elapsed.as_secs_f64().max(0.001),
             (self.total / count).as_millis(),
             self.longest.as_millis(),
+            (self.colours / count).as_millis(),
             self.bytes / count as usize / 1000,
         )
     }
@@ -1052,7 +1073,7 @@ impl HandoverTiming {
 fn drive_loop(
     mut s: Remote,
     send: Send<'_>,
-    frame: Option<&(dyn Fn(SessionUpdate) -> bool + Sync)>,
+    frame: Option<&(dyn Fn(Region, ScreenPixels) -> bool + Sync)>,
     rx: &Receiver<Command>,
     idle_limit: Option<Duration>,
     busy: &std::sync::atomic::AtomicBool,
@@ -1243,16 +1264,16 @@ fn drive_loop(
             dirty_since = None;
             if let Some(r) = dirty.take().and_then(|r| s.clamped(r)) {
                 last_frame = std::time::Instant::now();
-                let pixels = s.region_pixels(r);
-                let bytes = pixels.len();
+                let pixels = s.screen_pixels(r);
+                let bytes =
+                    (usize::from(r.right - r.left) + 1) * (usize::from(r.bottom - r.top) + 1) * 4;
                 s.note_handoff(last_frame.elapsed(), bytes);
-                let update = SessionUpdate::frame(r, pixels);
                 let delivered = match frame {
                     Some(f) => {
                         busy.store(true, std::sync::atomic::Ordering::Release);
-                        f(update)
+                        f(r, pixels)
                     }
-                    None => send(update),
+                    None => send(SessionUpdate::frame(r, pixels.into_rgba())),
                 };
                 // The UI went away: end the session.
                 if !delivered {
@@ -1399,12 +1420,20 @@ mod tests {
     #[test]
     fn handover_timing_line_reads_well() {
         let mut t = HandoverTiming::new();
-        t.add(Duration::from_millis(10), 8_100_000);
-        t.add(Duration::from_millis(30), 8_100_000);
+        t.add(
+            Duration::from_millis(10),
+            Duration::from_millis(4),
+            8_100_000,
+        );
+        t.add(
+            Duration::from_millis(30),
+            Duration::from_millis(8),
+            8_100_000,
+        );
         let line = t.line(Duration::from_secs(1));
         assert_eq!(
             line,
-            "screen hand-over: 2.0 pictures/s handed to the app, avg 20 ms each (longest 30 ms), 8100 KB each"
+            "screen hand-over: 2.0 pictures/s handed to the app, avg 20 ms each (longest 30 ms, screen colours avg 6 ms), 8100 KB each"
         );
     }
 

@@ -32,9 +32,11 @@ use ironrdp_connector::{
 use ironrdp_core::WriteBuf;
 use ironrdp_dvc::DrdynvcClient;
 use ironrdp_egfx::client::{GraphicsPipelineClient, GraphicsPipelineHandler};
+use ironrdp_egfx::decode::Yuv420Frame;
 use ironrdp_graphics::image_processing::PixelFormat;
 use ironrdp_input::{Database, MouseButton, MousePosition, Operation, Scancode, WheelRotations};
 use ironrdp_pdu::gcc::{ConnectionType, KeyboardType};
+use ironrdp_pdu::geometry::ExclusiveRectangle;
 use ironrdp_pdu::rdp::capability_sets::MajorPlatformType;
 use ironrdp_pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
 use ironrdp_session::image::DecodedImage;
@@ -295,12 +297,15 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         started: std::time::Instant::now(),
     });
     if let Some(watch) = video.as_ref().filter(|w| w.asked) {
-        connector = connector.with_static_channel(DrdynvcClient::new().with_dynamic_channel(
-            GraphicsPipelineClient::new(
-                Box::new(VideoHandler(std::sync::Arc::clone(&watch.seen))),
-                rdpv_media::decoder(),
+        connector = connector.with_static_channel(
+            DrdynvcClient::new().with_dynamic_channel(
+                GraphicsPipelineClient::new(
+                    Box::new(VideoHandler(std::sync::Arc::clone(&watch.seen))),
+                    rdpv_media::decoder(),
+                )
+                .with_late_painting(),
             ),
-        ));
+        );
         tracing::info!("video: asking the host for video pictures");
     }
     let clip = if clipboard.is_enabled() {
@@ -398,6 +403,47 @@ fn video_wanted(quality: Quality) -> bool {
 /// How long the host has to start video before the viewer says it didn't.
 const VIDEO_START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Pixels of a screen area (see [`Session::screen_pixels`]).
+pub enum ScreenPixels {
+    /// RGBA rows.
+    Ready(Vec<u8>),
+    /// `area` of a video picture, not converted yet.
+    Video {
+        picture: std::sync::Arc<Yuv420Frame>,
+        area: ExclusiveRectangle,
+    },
+}
+
+impl ScreenPixels {
+    /// The pixels as RGBA rows (converts a video picture: some milliseconds
+    /// for a whole screen).
+    pub fn into_rgba(self) -> Vec<u8> {
+        match self {
+            Self::Ready(rgba) => rgba,
+            Self::Video { picture, area } => picture.region_to_rgba(&area),
+        }
+    }
+}
+
+fn exclusive(r: Region) -> ExclusiveRectangle {
+    ExclusiveRectangle {
+        left: r.left,
+        top: r.top,
+        right: r.right.saturating_add(1),
+        bottom: r.bottom.saturating_add(1),
+    }
+}
+
+fn overlap(a: &ExclusiveRectangle, b: &ExclusiveRectangle) -> Option<ExclusiveRectangle> {
+    let both = ExclusiveRectangle {
+        left: a.left.max(b.left),
+        top: a.top.max(b.top),
+        right: a.right.min(b.right),
+        bottom: a.bottom.min(b.bottom),
+    };
+    (both.left < both.right && both.top < both.bottom).then_some(both)
+}
+
 /// What the "Video" level is doing in a session (shown on the viewer).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VideoStatus {
@@ -475,8 +521,14 @@ impl Session {
     }
 
     /// The whole remote screen as RGBA pixels, row by row.
-    pub fn frame(&self) -> &[u8] {
-        self.image.data()
+    pub fn frame(&self) -> Vec<u8> {
+        let (w, h) = self.size();
+        self.region_pixels(Region {
+            left: 0,
+            top: 0,
+            right: w.saturating_sub(1),
+            bottom: h.saturating_sub(1),
+        })
     }
 
     /// What the "Video" level is doing; `None` for the other levels.
@@ -541,9 +593,69 @@ impl Session {
     /// RGBA pixels of `r` (clamped to the desktop, see [`Session::clamped`]),
     /// row by row.
     pub fn region_pixels(&self, r: Region) -> Vec<u8> {
+        self.screen_pixels(r).into_rgba()
+    }
+
+    /// The pixels of `r` like [`Session::region_pixels`]. An area showing one
+    /// video picture comes as that picture, still to be converted: the caller
+    /// can do that on another thread.
+    pub fn screen_pixels(&self, r: Region) -> ScreenPixels {
         let Some(r) = self.clamped(r) else {
-            return Vec::new();
+            return ScreenPixels::Ready(Vec::new());
         };
+        let area = exclusive(r);
+        let gfx = self.stage.get_dvc::<GraphicsPipelineClient>();
+        let Some((picture, shown)) = gfx.as_ref().and_then(|g| g.processor().late_picture()) else {
+            return ScreenPixels::Ready(self.image_pixels(r));
+        };
+        if shown
+            .iter()
+            .any(|s| overlap(s, &area).as_ref() == Some(&area))
+        {
+            return ScreenPixels::Video {
+                picture: std::sync::Arc::clone(picture),
+                area,
+            };
+        }
+        // Partly video: the video parts go over the rest of the screen.
+        let mut out = self.image_pixels(r);
+        let line = usize::from(area.right - area.left) * 4;
+        for part in shown.iter().filter_map(|s| overlap(s, &area)) {
+            let width = usize::from(part.right - part.left) * 4;
+            let start =
+                usize::from(part.top - area.top) * line + usize::from(part.left - area.left) * 4;
+            for (i, row) in picture
+                .region_to_rgba(&part)
+                .chunks_exact(width)
+                .enumerate()
+            {
+                let at = start + i * line;
+                if let Some(to) = out.get_mut(at..at + width) {
+                    to.copy_from_slice(row);
+                }
+            }
+        }
+        ScreenPixels::Ready(out)
+    }
+
+    /// Paints a video picture that is only kept so far into the screen
+    /// picture: something else is about to draw there.
+    fn paint_kept_video(&mut self) {
+        let Some(mut gfx) = self.stage.get_dvc_mut::<GraphicsPipelineClient>() else {
+            return;
+        };
+        let gfx = gfx.processor_mut();
+        if gfx.late_picture().is_none() {
+            return;
+        }
+        gfx.paint_late();
+        if let Err(e) = ironrdp_session::composite_graphics_pipeline(gfx, &mut self.image) {
+            tracing::warn!(error = %e.report(), "could not paint the last video picture");
+        }
+    }
+
+    /// `r` (inside the desktop) copied from the screen picture.
+    fn image_pixels(&self, r: Region) -> Vec<u8> {
         let w = usize::from(self.size().0);
         let (left, right) = (usize::from(r.left), usize::from(r.right));
         let (top, bottom) = (usize::from(r.top), usize::from(r.bottom));
@@ -607,6 +719,10 @@ impl Session {
             };
             let size_before = self.size();
             let decode_start = std::time::Instant::now();
+            // The usual pictures arrive this way: they go over the video.
+            if matches!(action, ironrdp_pdu::Action::FastPath) {
+                self.paint_kept_video();
+            }
             let processed = self.stage.process(
                 &mut self.image,
                 action,
@@ -633,6 +749,18 @@ impl Session {
                 break;
             }
             self.notice_video_resize(size_before, &mut events);
+            if let Some(d) = self
+                .stage
+                .get_dvc_mut::<GraphicsPipelineClient>()
+                .and_then(|mut g| g.processor_mut().take_late_damage())
+            {
+                events.push(SessionEvent::Updated(Region {
+                    left: d.left,
+                    top: d.top,
+                    right: d.right.saturating_sub(1),
+                    bottom: d.bottom.saturating_sub(1),
+                }));
+            }
             if self.ended {
                 caught_up = true;
                 break;
@@ -1188,6 +1316,7 @@ impl Session {
                     ..
                 } => {
                     check_desktop_size(desktop_size.width, desktop_size.height)?;
+                    self.paint_kept_video();
                     self.image = DecodedImage::new(
                         PixelFormat::RgbA32,
                         desktop_size.width,

@@ -24,9 +24,16 @@ Changes from 0.5.1:
   checks this.
 - `src/decode.rs`: the time spent in `region_to_rgba` is counted and read
   with `take_conversion_time`, for the viewer's timing log.
+- `src/client/mod.rs`, `src/compositor.rs`: `with_late_painting`. The viewer
+  keeps the newest video picture as decoded and converts it once, when the
+  screen is ready for it, instead of copying every picture through the
+  surface, the output and the session's picture. Anything else that needs the
+  surface's pixels (another surface command, a newer picture that does not
+  cover the kept one) paints the kept picture first, so the result is the
+  same; `rust/media/tests/late_painting.rs` compares both ways.
 
 `scripts/check-vendored-ironrdp.sh` (run in CI on every push/PR) downloads the
 real 0.5.1 release from crates.io and fails if any file in `src/` differs
-from it other than the one listed above. Changing which files are expected to
+from it other than the ones listed above. Changing which files are expected to
 differ, or re-basing onto a newer upstream release, means updating both this
 list and this copy's `check_copy` line in the script together.
