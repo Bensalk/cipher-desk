@@ -73,6 +73,22 @@ _Last updated: 22 Dec 2026 night (v1.2.39 test draft built, waiting for Bensal's
   cause not known. Freeze at 05:54 did not recur (probably Task Manager).
   Proposed, NOT approved: viewer converts colours and draws on the Intel
   chip, before 60 fps.
+  **v1.2.41 draft built and verified (23 Dec), WAITING FOR HIS TEST.** Laptop
+  (viewer) change only; the Server PC does not need Update. Commit `4fe3bc0`
+  on `video-step1`, release run 51275638648, 10 assets, checksums OK, same
+  signing key; CI, Security, CodeQL green. Draft:
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-09ba7f72c7b3d9cf58f2
+  Why: laptop unpacks ~20/s but hands only ~12.6/s to Flutter ("copying for
+  the screen" ~63 per 5 s); the generated bridge wrote each 8 MB picture one
+  byte at a time (here 9 ms vs 1.4 ms in one go). Share of the ~80 ms
+  hand-over this explains is NOT proven. New log line "screen hand-over: N
+  pictures/s ... avg N ms each". The edit to the generated file is made by
+  `scripts/patch-bridge.py`; CI regenerates, runs it, then compares.
+  First CI run: emulator live-session test lost the app while loading once
+  (VmServiceDisappearedException), passed on the next run; cause not known.
+  Agreed next if frames still drop: colour conversion on the laptop's
+  graphics chip (v1.2.42+). Mind: the egfx compositor keeps an RGBA copy that
+  other servers' copy/cache commands need, so convert there only on demand.
   **v1.2.40 draft built and verified (23 Dec):**
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-3fa340f8a8235bf3ef1b
   (CI 51152906167, Security, CodeQL green; release run 51159828654; 10
