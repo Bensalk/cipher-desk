@@ -62,6 +62,17 @@ _Last updated: 22 Dec 2026 night (v1.2.39 test draft built, waiting for Bensal's
   plus compare/send times on the host and colour-conversion time on the
   viewer, added to the two video timing lines; no behaviour change). Draft
   release only; he tests tomorrow on both PCs (Server PC needs Update).
+  **v1.2.40 TESTED 23 Dec (two viewer+host log pairs, 05:50 and 06:04 UTC,
+  a much faster line than on 22 Dec): the LAPTOP is now the proven limit.**
+  Whole-screen video: host sends 19-22/s, laptop unpacks the same but shows
+  only ~13/s ("screen ... arrived"). About half-screen video (Notepad beside):
+  shows all 22-23/s. Viewer CPU: Cipher Desk ~60%, PC ~80-90%; colours
+  ~11-12 ms, getting ready ~18-22 ms per picture. Host CPU ~10% / ~45%,
+  encode 23-36 ms. Typing: during video key-to-screen 17-35 ms avg (measure
+  unreliable then); in the quiet part after, 56-185 ms avg, max 350 ms,
+  cause not known. Freeze at 05:54 did not recur (probably Task Manager).
+  Proposed, NOT approved: viewer converts colours and draws on the Intel
+  chip, before 60 fps.
   **v1.2.40 draft built and verified (23 Dec):**
   https://github.com/Bensalk/cipher-desk/releases/tag/untagged-3fa340f8a8235bf3ef1b
   (CI 51152906167, Security, CodeQL green; release run 51159828654; 10
