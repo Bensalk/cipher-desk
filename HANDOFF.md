@@ -73,7 +73,24 @@ _Last updated: 22 Dec 2026 night (v1.2.39 test draft built, waiting for Bensal's
   cause not known. Freeze at 05:54 did not recur (probably Task Manager).
   Proposed, NOT approved: viewer converts colours and draws on the Intel
   chip, before 60 fps.
-  **v1.2.42 draft built and verified (23 Dec), WAITING FOR HIS TEST** ("go"
+  **v1.2.42 TESTED 23 Dec 16:37-16:46 IST: laptop no longer the limit.** He:
+  "only a minor drop in frame rate", typing without delay, Best sharper.
+  Video, full screen: 11:12:05-11:13:26 UTC 16.0/s shown of 19.1 unpacked
+  while OTHER programs used ~38% of the laptop (PC 93%, Cipher Desk 55%,
+  hand-over 38 ms); after that load ended (11:13:37-11:14:06) 18.6 of 19.1,
+  hand-over 24 ms, PC 72%. Half screen 22.2 of 22.6, PC 65%, key to screen
+  28 ms avg. Loop work 50 -> 12-15 ms, network wait 36-39 ms; host skips
+  0-2 per 5 s. New limit = Server PC: read 18.5 + encode 34 ms = 52 ms =
+  the 19/s seen (half screen 10.5 + 25), so reading and encoding seem to run
+  one after the other in spite of the read-ahead thread: check this.
+  Best mode, same video (11:08-11:11): ~3 big updates/s, encode ~95 ms,
+  ~1.8-2 MB each, write 160-180 ms. Whole still screen at Best: ~1.3 MB.
+  His screenshot (Video, 1:1 on the 2K screen): text sharp, coloured icon
+  edges soft = 4:2:0 colour sharing (measured), not a fault.
+  Suggested new order, waiting for his "go": v1.2.43 = sharp when still
+  (host sends still areas once at Best quality); then Server PC speed; then
+  laptop colours on the graphics chip; then auto 30/60.
+  **v1.2.42 draft built and verified (23 Dec)** ("go"
   14:58 IST). Laptop (viewer) only; Server PC needs no Update. Commit
   `9ffc2ee` on `video-step1`, release run 51304760143, 10 assets, checksums
   OK, same signing key; CI, Security, CodeQL green. Draft:
