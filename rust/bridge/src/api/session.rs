@@ -971,11 +971,15 @@ fn drive(s: Remote, send: Send<'_>, rx: &Receiver<Command>, idle_limit: Option<D
         let helper = std::thread::Builder::new()
             .name("rdp-screen".into())
             .spawn_scoped(scope, || {
+                let mut timing = HandoverTiming::new();
                 for (update, is_frame) in updates {
+                    let started = std::time::Instant::now();
+                    let bytes = update.rgba.len();
                     if !send(update) {
                         gone.store(true, std::sync::atomic::Ordering::Release);
                     }
                     if is_frame {
+                        timing.add(started.elapsed(), bytes);
                         busy.store(false, std::sync::atomic::Ordering::Release);
                     }
                 }
@@ -993,6 +997,53 @@ fn drive(s: Remote, send: Send<'_>, rx: &Receiver<Command>, idle_limit: Option<D
         drop(tx);
         out
     })
+}
+
+/// Timing of the screen pictures the helper thread hands to the app, logged
+/// about every 5 seconds while pictures are handed over (measurement only).
+struct HandoverTiming {
+    since: std::time::Instant,
+    count: u32,
+    total: Duration,
+    longest: Duration,
+    bytes: usize,
+}
+
+impl HandoverTiming {
+    const EVERY: Duration = Duration::from_secs(5);
+
+    fn new() -> Self {
+        Self {
+            since: std::time::Instant::now(),
+            count: 0,
+            total: Duration::ZERO,
+            longest: Duration::ZERO,
+            bytes: 0,
+        }
+    }
+
+    fn add(&mut self, took: Duration, bytes: usize) {
+        self.count += 1;
+        self.total += took;
+        self.longest = self.longest.max(took);
+        self.bytes += bytes;
+        let elapsed = self.since.elapsed();
+        if elapsed >= Self::EVERY {
+            tracing::info!("{}", self.line(elapsed));
+            *self = Self::new();
+        }
+    }
+
+    fn line(&self, elapsed: Duration) -> String {
+        let count = self.count.max(1);
+        format!(
+            "screen hand-over: {:.1} pictures/s handed to the app, avg {} ms each (longest {} ms), {} KB each",
+            f64::from(self.count) / elapsed.as_secs_f64().max(0.001),
+            (self.total / count).as_millis(),
+            self.longest.as_millis(),
+            self.bytes / count as usize / 1000,
+        )
+    }
 }
 
 /// The session loop of [`drive`]: `send` passes updates on in order,
@@ -1331,6 +1382,31 @@ fn union(a: Option<Region>, b: Region) -> Region {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pictures_are_handed_over_with_the_same_bytes() {
+        use crate::frb_generated::SseEncode;
+        let mut s = flutter_rust_bridge::for_generated::SseSerializer::new();
+        7u8.sse_encode(&mut s);
+        let pixels: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
+        pixels.clone().sse_encode(&mut s);
+        let mut expected = vec![7u8];
+        expected.extend_from_slice(&1000i32.to_ne_bytes());
+        expected.extend_from_slice(&pixels);
+        assert_eq!(s.cursor.into_inner(), expected);
+    }
+
+    #[test]
+    fn handover_timing_line_reads_well() {
+        let mut t = HandoverTiming::new();
+        t.add(Duration::from_millis(10), 8_100_000);
+        t.add(Duration::from_millis(30), 8_100_000);
+        let line = t.line(Duration::from_secs(1));
+        assert_eq!(
+            line,
+            "screen hand-over: 2.0 pictures/s handed to the app, avg 20 ms each (longest 30 ms), 8100 KB each"
+        );
+    }
 
     #[test]
     fn video_status_lines_say_where_video_comes_from() {

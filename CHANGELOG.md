@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.41 (23 Dec 2026) — test build
+
+### Improved (viewer)
+- **Smoother video on slower computers.** Each new screen picture is handed to the app in one go instead of piece by piece, so fewer pictures are skipped. The log also records how long this step takes.
+
 ## v1.2.40 (23 Dec 2026) — test build
 
 ### Added (viewer and host: needs Update on the sharing PC)
