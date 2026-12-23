@@ -73,6 +73,24 @@ _Last updated: 22 Dec 2026 night (v1.2.39 test draft built, waiting for Bensal's
   cause not known. Freeze at 05:54 did not recur (probably Task Manager).
   Proposed, NOT approved: viewer converts colours and draws on the Intel
   chip, before 60 fps.
+  **v1.2.42 draft built and verified (23 Dec), WAITING FOR HIS TEST** ("go"
+  14:58 IST). Laptop (viewer) only; Server PC needs no Update. Commit
+  `9ffc2ee` on `video-step1`, release run 51304760143, 10 assets, checksums
+  OK, same signing key; CI, Security, CodeQL green. Draft:
+  https://github.com/Bensalk/cipher-desk/releases/tag/untagged-0563670a681c5a06ed7e
+  What: vendored egfx `with_late_painting`: the newest AVC420 picture stays
+  as YUV (`late_picture`), any other surface command or a picture not
+  covering it paints it first (`paint_late`); core `screen_pixels` gives the
+  helper thread `ScreenPixels::Video`, which converts there. Gone from the
+  main loop: colours + 4 whole-picture copies. FastPath PDUs paint the kept
+  picture first. Test `rust/media/tests/late_painting.rs` (random commands,
+  same picture as the usual way). Not timed on real hardware yet.
+  Log: "screen hand-over" now has "screen colours avg N ms". Compare: shown/s
+  against unpacked/s, "working through what arrived" (was ~50 ms).
+  Next if good: v1.2.43 = send the YUV planes to Flutter, colours on the
+  graphics chip. Then both chips together (still parts at Best quality),
+  then auto 30/60. Dates told to him: 24-25, 26-28 Dec, 29 Dec-2 Jan
+  (estimates).
   **v1.2.41 TESTED 23 Dec 13:41-13:53 IST (Video mode, one log pair).**
   Full screen (08:14:50-08:19:00 UTC): shown 16.2/s (v1.2.40: 13), = all it
   unpacks (16.1, was 19-21.5): the hand-over drop is gone, but the viewer
@@ -85,8 +103,6 @@ _Last updated: 22 Dec 2026 night (v1.2.39 test draft built, waiting for Bensal's
   KB/picture, same max_qp 29 as v1.2.40; only the first ~35 s after
   connecting are lower (starts 2592 kbit/s). Host encode 33 ms + read 18.
   Typing on a quiet screen still 100-480 ms at times, cause unknown.
-  Proposed, NOT approved: v1.2.42 = drop the spare copies for video pictures
-  (viewer only) + time each step; then v1.2.43 = colours on the graphics chip.
   **AGREED ORDER (Bensal, 23 Dec 14:15 IST: "60 fps too. go as you recommend
   me"):** (1) read his v1.2.41 logs (not received yet); (2) fix the frame
   drops the logs prove, incl. the jam fix and, if proven, colour conversion
