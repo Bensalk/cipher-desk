@@ -163,12 +163,15 @@ jobs:
         run: cargo install flutter_rust_bridge_codegen --version ${{ env.FRB_VERSION }} --locked
       - name: Regenerate bridge code
         run: flutter_rust_bridge_codegen generate --no-add-mod-to-lib
+      - name: Apply our one edit to the generated code
+        shell: bash
+        run: $(command -v python3 || command -v python) ../scripts/patch-bridge.py
       - name: Generated bridge code is up to date
         shell: bash
         run: |
           dart format lib/src/rust
           git diff --exit-code -- ../rust/bridge/src/frb_generated.rs || {
-            echo "::error::rust/bridge/src/frb_generated.rs is out of date — run flutter_rust_bridge_codegen generate";
+            echo "::error::rust/bridge/src/frb_generated.rs is out of date — run flutter_rust_bridge_codegen generate, then scripts/patch-bridge.py";
             exit 1; }
       - run: flutter pub get
       - name: Analyze

@@ -3910,9 +3910,8 @@ impl SseEncode for Vec<u32> {
 
 impl SseEncode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    // Hand-edited (keep when regenerating): the same bytes, written in one go
-    // instead of one at a time, so a screen picture (8 MB at 1080p) is handed
-    // to the app quickly.
+    // Edited by scripts/patch-bridge.py: the same bytes, written in one go
+    // instead of one at a time, so screen pictures are handed over quickly.
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(self.len() as _, serializer);
         serializer.cursor.get_mut().reserve(self.len());
