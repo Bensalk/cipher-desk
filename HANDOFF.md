@@ -73,6 +73,14 @@ _Last updated: 22 Dec 2026 night (v1.2.39 test draft built, waiting for Bensal's
   cause not known. Freeze at 05:54 did not recur (probably Task Manager).
   Proposed, NOT approved: viewer converts colours and draws on the Intel
   chip, before 60 fps.
+  **AGREED ORDER (Bensal, 23 Dec 14:15 IST: "60 fps too. go as you recommend
+  me"):** (1) read his v1.2.41 logs (not received yet); (2) fix the frame
+  drops the logs prove, incl. the jam fix and, if proven, colour conversion
+  on the laptop's graphics chip; (3) "sharp when still" in Video mode;
+  (4) automatic 30/60. Still show him the evidence before each build.
+  His first words on v1.2.41 (23 Dec 13:47, before any logs): frames still
+  drop, picture looks softer (mode and cause not known; the build does not
+  change the picture bytes). 14:14: Best mode's old shutter no longer occurs.
   **v1.2.41 draft built and verified (23 Dec), WAITING FOR HIS TEST.** Laptop
   (viewer) change only; the Server PC does not need Update. Commit `4fe3bc0`
   on `video-step1`, release run 51275638648, 10 assets, checksums OK, same
