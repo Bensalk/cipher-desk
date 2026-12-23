@@ -69,3 +69,6 @@ node_modules/
 
 # SBOM output (scripts/make-sbom.sh writes to a chosen folder)
 *.cdx.json
+
+# ---- Private working notes (kept outside the public repo) ----
+HANDOFF*.md
