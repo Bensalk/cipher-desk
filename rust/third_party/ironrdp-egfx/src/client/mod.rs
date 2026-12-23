@@ -538,7 +538,7 @@ struct LatePicture {
 }
 
 /// A picture with more changed areas than this is painted right away.
-const MAX_LATE_REGIONS: usize = 16;
+const MAX_LATE_REGIONS: usize = 64;
 
 impl GraphicsPipelineClient {
     /// Create a new `GraphicsPipelineClient`
@@ -633,8 +633,8 @@ impl GraphicsPipelineClient {
             self.handler.on_bitmap_updated(&update);
         }
         if late.committed {
-            // Its frame is complete, and nothing of a newer one is painted yet: every command that
-            // paints calls this first.
+            // Its frame is complete. (What a newer one already painted beside it is shown a little
+            // early.)
             self.compositor.end_frame();
         }
     }
@@ -689,6 +689,18 @@ impl GraphicsPipelineClient {
             committed: false,
         });
         None
+    }
+
+    /// Whether the destination of `wire` lies outside every area that shows the kept picture.
+    fn is_beside_late(&self, wire: &crate::pdu::WireToSurface1Pdu) -> bool {
+        let to = &wire.destination_rectangle;
+        self.late.as_ref().is_none_or(|late| {
+            late.surface_id == wire.surface_id
+                && late
+                    .regions
+                    .iter()
+                    .all(|r| r.right <= to.left || to.right <= r.left || r.bottom <= to.top || to.bottom <= r.top)
+        })
     }
 
     /// The open frame is complete: the late picture it brought is now part of the output.
@@ -1131,7 +1143,12 @@ impl GraphicsPipelineClient {
         // Everything but the next video picture works on (or ends) painted surfaces.
         let leaves_surfaces_alone = match &pdu {
             GfxPdu::StartFrame(_) | GfxPdu::EndFrame(_) => true,
-            GfxPdu::WireToSurface1(wire) => wire.codec_id == Codec1Type::Avc420,
+            GfxPdu::WireToSurface1(wire) => match wire.codec_id {
+                Codec1Type::Avc420 => true,
+                // These paint exactly their destination: beside the kept picture they don't touch it.
+                Codec1Type::Planar | Codec1Type::Uncompressed => self.is_beside_late(wire),
+                _ => false,
+            },
             _ => false,
         };
         if !leaves_surfaces_alone {

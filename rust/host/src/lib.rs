@@ -23,6 +23,7 @@ pub mod frames;
 pub mod identity;
 pub mod input;
 mod limiter;
+mod sharp;
 mod timing;
 mod video;
 pub use limiter::is_tailnet_or_local;
@@ -645,8 +646,11 @@ fn capture_pictures<S: FrameSource + Send>(
                 }
                 // "Video" level: the whole picture goes to the encoder.
                 let frame = match video.send(frame, 0) {
-                    video::Sent::Video | video::Sent::Later => {
+                    sent @ (video::Sent::Video | video::Sent::Later) => {
                         was_video = true;
+                        if matches!(sent, video::Sent::Video) {
+                            video.sharpen();
+                        }
                         continue_after(started);
                         continue;
                     }

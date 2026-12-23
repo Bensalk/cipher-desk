@@ -11,10 +11,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ironrdp_egfx::pdu::{
-    Avc420Region, CapabilitiesAdvertisePdu, CapabilitiesV103Flags, CapabilitiesV104Flags,
-    CapabilitiesV107Flags, CapabilitiesV10Flags, CapabilitiesV81Flags, CapabilitySet,
+    CapabilitiesAdvertisePdu, CapabilitiesV103Flags, CapabilitiesV104Flags, CapabilitiesV107Flags,
+    CapabilitiesV10Flags, CapabilitiesV81Flags, CapabilitySet,
 };
 use ironrdp_egfx::server::{GraphicsPipelineHandler, GraphicsPipelineServer};
+use ironrdp_pdu::geometry::ExclusiveRectangle;
 use ironrdp_server::tokio::sync::mpsc::UnboundedSender;
 use ironrdp_server::{
     EgfxServerMessage, GfxDvcBridge, GfxServerFactory, GfxServerHandle, ServerEvent,
@@ -23,6 +24,7 @@ use ironrdp_server::{
 use ironrdp_svc::ChannelFlags;
 
 use crate::frames::Frame;
+use crate::sharp::{self, Batches, Tiles};
 
 /// Quality hint sent with each picture (0-100) and the matching H.264
 /// quantiser hint; viewers only use them for statistics.
@@ -48,6 +50,10 @@ struct Link {
     /// When each picture went out and how long the viewer took to confirm
     /// it (see [`Window`]).
     pace: Pace,
+    /// The exact copies on their way (see [`crate::sharp`]).
+    batches: Batches,
+    /// The line's own round trip (ms), as the capture thread knows it.
+    line_ms: Option<f32>,
 }
 
 /// Pictures on their way, the round trips of the confirmed ones and how
@@ -130,6 +136,8 @@ impl GfxServerFactory for VideoFactory {
             l.ready = false;
             l.surface = None;
             l.pace = Pace::default();
+            l.batches = Batches::default();
+            l.line_ms = None;
         }
         Some((GfxDvcBridge::new(Arc::clone(&handle)), handle))
     }
@@ -186,7 +194,10 @@ impl GraphicsPipelineHandler for Handler {
 
     fn on_frame_ack(&mut self, frame_id: u32, _queue_depth: u32, _total_frames_decoded: u32) {
         if let Ok(mut l) = self.link.0.lock() {
-            l.pace.confirmed(frame_id, Instant::now());
+            let now = Instant::now();
+            l.pace.confirmed(frame_id, now);
+            let line_ms = l.line_ms;
+            l.batches.confirmed(frame_id, now, line_ms);
         }
     }
 }
@@ -203,88 +214,8 @@ pub(crate) enum Sent {
     NotVideo(Frame),
 }
 
-/// A part of the picture: left, top, right, bottom (right and bottom
-/// exclusive), in pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Area {
-    left: u16,
-    top: u16,
-    right: u16,
-    bottom: u16,
-}
-
-impl Area {
-    fn whole(width: u16, height: u16) -> Self {
-        Self {
-            left: 0,
-            top: 0,
-            right: width,
-            bottom: height,
-        }
-    }
-
-    fn union(self, other: Self) -> Self {
-        Self {
-            left: self.left.min(other.left),
-            top: self.top.min(other.top),
-            right: self.right.max(other.right),
-            bottom: self.bottom.max(other.bottom),
-        }
-    }
-
-    fn pixels(self) -> u64 {
-        u64::from(self.right - self.left) * u64::from(self.bottom - self.top)
-    }
-}
-
-/// Size of the blocks a change is rounded out to (H.264 works in 16 x 16).
-const BLOCK: usize = 16;
-
-/// The part of the picture that changed from `old` to `new` (both BGRA,
-/// `width` x `height`), rounded out to whole 16-pixel blocks; `None` when
-/// nothing changed. Pictures of another size count as changed everywhere.
-pub(crate) fn changed_area(old: &[u8], new: &[u8], width: u16, height: u16) -> Option<Area> {
-    let (w, h) = (usize::from(width), usize::from(height));
-    let stride = w * 4;
-    if w == 0 || h == 0 || old.len() != new.len() || new.len() < stride * h {
-        return Some(Area::whole(width, height));
-    }
-    let row = |y: usize| y * stride..(y + 1) * stride;
-    let top = (0..h).find(|&y| old[row(y)] != new[row(y)])?;
-    let bottom = (top..h)
-        .rev()
-        .find(|&y| old[row(y)] != new[row(y)])
-        .unwrap_or(top)
-        + 1;
-    let block_differs = |b: usize| {
-        let (x0, x1) = (b * BLOCK * 4, ((b + 1) * BLOCK).min(w) * 4);
-        (top..bottom)
-            .any(|y| old[y * stride + x0..y * stride + x1] != new[y * stride + x0..y * stride + x1])
-    };
-    let blocks = w.div_ceil(BLOCK);
-    let first = (0..blocks).find(|&b| block_differs(b)).unwrap_or(0);
-    let last = (first..blocks)
-        .rev()
-        .find(|&b| block_differs(b))
-        .unwrap_or(first);
-    let round_down = |v: usize| v / BLOCK * BLOCK;
-    let round_up = |v: usize, max: usize| v.div_ceil(BLOCK).saturating_mul(BLOCK).min(max);
-    let to_u16 = |v: usize| u16::try_from(v).unwrap_or(u16::MAX);
-    Some(Area {
-        left: to_u16(first * BLOCK),
-        top: to_u16(round_down(top)),
-        right: to_u16(((last + 1) * BLOCK).min(w)),
-        bottom: to_u16(round_up(bottom, h)),
-    })
-}
-
-/// How many recent pictures' changes each video picture repaints on the
-/// viewer: a graphics chip gives each picture out a little later, so the
-/// H.264 sent now can be for one of the last few pictures.
-const RECENT_PICTURES: usize = 4;
-
-/// The whole picture is repainted from the video this often, so any part a
-/// change area missed heals by itself.
+/// Everything the viewer has no exact copy of is repainted from the video this
+/// often, so any part the changed squares missed heals by itself.
 const WHOLE_REPAINT_EVERY: Duration = Duration::from_secs(2);
 
 /// Pictures that may be on their way to the viewer before the host waits for
@@ -654,6 +585,12 @@ struct Stats {
     compares: u32,
     /// Handing the encoded picture to the network side.
     send: Duration,
+    /// Exact copies: batches for still parts, their squares and bytes, and
+    /// small changes that went out exact at once.
+    sharp: u32,
+    sharp_tiles: usize,
+    sharp_bytes: usize,
+    direct: u32,
     cpu: rdpv_media::cpu::CpuMeter,
 }
 
@@ -666,11 +603,11 @@ impl Stats {
         if since.elapsed() < SUMMARY_EVERY {
             return;
         }
-        if self.pictures > 0 || self.waits > 0 {
+        if self.pictures > 0 || self.waits > 0 || self.sharp > 0 || self.direct > 0 {
             let secs = since.elapsed().as_secs_f64();
             let whole = u64::from(width) * u64::from(height);
             tracing::info!(
-                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%, pictures waited on the way avg {} ms, {} kbit/s got through, comparing avg {} ms, sending avg {} ms, processor: {}",
+                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%, pictures waited on the way avg {} ms, {} kbit/s got through, comparing avg {} ms, sending avg {} ms, exact copies: {} batches ({} squares, {} KB) and {} small changes, processor: {}",
                 f64::from(self.pictures) / secs,
                 f64::from(self.sent) / secs,
                 self.grab.as_millis() / u128::from(self.grabs.max(1)),
@@ -699,6 +636,10 @@ impl Stats {
                 },
                 self.compare.as_millis() / u128::from(self.compares.max(1)),
                 self.send.as_millis() / u128::from(self.sent.max(1)),
+                self.sharp,
+                self.sharp_tiles,
+                self.sharp_bytes / 1024,
+                self.direct,
                 self.cpu.take(),
             );
         }
@@ -729,8 +670,10 @@ pub(crate) struct VideoSender {
     /// The last picture given to the encoder (to find what changed, and to
     /// give again when the encoder still holds pictures).
     last: Option<Frame>,
-    /// Change areas of the last few pictures given to the encoder.
-    recent: std::collections::VecDeque<Area>,
+    /// What the viewer has of the screen, square by square.
+    tiles: Tiles,
+    /// When a picture last went out as H.264.
+    video_at: Option<Instant>,
     /// Pictures given to the encoder that have not come out yet.
     outstanding: u32,
     /// When the whole picture was last repainted on the viewer.
@@ -764,7 +707,8 @@ impl VideoSender {
             fell_back: false,
             pending: None,
             last: None,
-            recent: std::collections::VecDeque::with_capacity(RECENT_PICTURES),
+            tiles: Tiles::new(0, 0, Instant::now()),
+            video_at: None,
             outstanding: 0,
             last_whole: Instant::now(),
             stats: Stats::default(),
@@ -807,7 +751,7 @@ impl VideoSender {
         if self.failed || self.surface.is_none() {
             return None;
         }
-        let due = self.outstanding > 0 || self.last_whole.elapsed() >= WHOLE_REPAINT_EVERY;
+        let due = self.outstanding > 0 || self.repaint_due();
         if !due {
             return None;
         }
@@ -838,18 +782,19 @@ impl VideoSender {
         };
         let (width, height) = (frame.width, frame.height);
         let needs_surface = self.surface.map(|(_, w, h)| (w, h)) != Some((width, height));
-        let whole_due = needs_surface || self.last_whole.elapsed() >= WHOLE_REPAINT_EVERY;
+        if needs_surface || !self.tiles.fits(width, height) {
+            self.tiles = Tiles::new(width, height, Instant::now());
+        }
+        let whole_due = needs_surface || self.repaint_due();
         // What changed since the last picture given to the encoder.
         let comparing = Instant::now();
-        let change = match &self.last {
-            Some(last) if (last.width, last.height) == (width, height) => {
-                changed_area(&last.bgra, &frame.bgra, width, height)
-            }
-            _ => Some(Area::whole(width, height)),
+        let changed = match &self.last {
+            Some(last) => self.tiles.changed(&last.bgra, &frame.bgra),
+            None => self.tiles.changed(&[], &frame.bgra),
         };
         self.stats.compare += comparing.elapsed();
         self.stats.compares += 1;
-        if change.is_none() && self.outstanding == 0 && !whole_due {
+        if changed.is_empty() && self.outstanding == 0 && !whole_due {
             // Nothing changed and nothing is owed to the viewer.
             return Sent::Video;
         }
@@ -886,7 +831,13 @@ impl VideoSender {
                     self.stats.delivered_checks += 1;
                 }
             }
-            gfx.set_max_frames_in_flight(pictures_on_the_way(line, self.speed.per_second()));
+            // Exact copies on their way don't take a picture's place.
+            let copies = self.link.0.lock().is_ok_and(|mut l| {
+                l.line_ms = line;
+                l.batches.busy(now)
+            });
+            let most = pictures_on_the_way(line, self.speed.per_second());
+            gfx.set_max_frames_in_flight(most + u32::from(copies));
             if gfx.should_backpressure() {
                 // Give the confirmation a moment (without holding the
                 // pipeline: the network side needs it to take the reply).
@@ -918,13 +869,25 @@ impl VideoSender {
         };
         self.apply_rate(round_trip);
 
+        // A small change (typing, a menu item) goes out exact right away.
+        if !needs_surface
+            && self.outstanding == 0
+            && (1..=sharp::DIRECT_TILES).contains(&changed.len())
+            && self.send_direct(&frame, &changed, &server, &events)
+        {
+            self.stats.note(width, height);
+            if let Some(old) = self.last.replace(frame) {
+                crate::frames::recycle(old);
+            }
+            return Sent::Video;
+        }
+
         // 2. An encoder for this size (before anything is shown on the
         //    viewer, so a computer without one never shows an empty picture).
         let mut key_frame = needs_surface;
         if self.encoder.as_ref().map(rdpv_media::VideoEncoder::size) != Some((width, height)) {
             self.encoder = None;
             self.outstanding = 0;
-            self.recent.clear();
             match rdpv_media::VideoEncoder::open(width, height) {
                 Ok(mut e) => {
                     let (min, max) = (
@@ -980,12 +943,7 @@ impl VideoSender {
         self.stats.encode += took;
         self.stats.encode_max = self.stats.encode_max.max(took);
         self.stats.convert += encoded.convert;
-        if self.recent.len() == RECENT_PICTURES {
-            self.recent.pop_front();
-        }
-        if let Some(area) = change {
-            self.recent.push_back(area);
-        }
+        self.tiles.encoded(&changed, Instant::now());
         self.outstanding = (self.outstanding + 1).saturating_sub(encoded.pictures);
         if encoded.h264.is_empty() {
             if let Some(old) = self.last.replace(frame.reuse_copy()) {
@@ -1025,25 +983,24 @@ impl VideoSender {
         let Some((surface, _, _)) = self.surface else {
             return Sent::NotVideo(frame);
         };
-        let area = if whole_due {
-            Area::whole(width, height)
+        let areas = if needs_surface {
+            vec![ExclusiveRectangle {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: height,
+            }]
         } else {
-            self.recent
-                .iter()
-                .copied()
-                .reduce(Area::union)
-                .unwrap_or_else(|| Area::whole(width, height))
+            self.tiles.video_regions(whole_due)
         };
-        let ms = u32::try_from(self.started.elapsed().as_millis() % 0x8000_0000).unwrap_or(0);
+        let ms = self.timestamp();
         let sending = Instant::now();
         let messages = {
             let Ok(mut gfx) = server.lock() else {
                 return Sent::NotVideo(frame);
             };
-            let region =
-                Avc420Region::new(area.left, area.top, area.right, area.bottom, QP, QUALITY);
-            let Some(frame_id) = gfx.send_avc420_frame(surface, &encoded.h264, &[region], ms)
-            else {
+            let regions = sharp::avc_regions(&areas, QP, QUALITY);
+            let Some(frame_id) = gfx.send_avc420_frame(surface, &encoded.h264, &regions, ms) else {
                 drop(gfx);
                 self.give_up(&server, &events, "picture refused");
                 return Sent::NotVideo(frame);
@@ -1068,7 +1025,12 @@ impl VideoSender {
             if let Some(rate) = self.rate.as_mut() {
                 rate.note_sent(encoded.h264.len());
             }
-            self.stats.area += area.pixels();
+            self.tiles.painted_by_video(&areas);
+            self.video_at = Some(Instant::now());
+            self.stats.area += areas
+                .iter()
+                .map(|a| u64::from(a.right - a.left) * u64::from(a.bottom - a.top))
+                .sum::<u64>();
             self.stats.note(width, height);
             if let Some(old) = self.last.replace(frame) {
                 crate::frames::recycle(old);
@@ -1078,6 +1040,125 @@ impl VideoSender {
             self.give_up(&server, &events, "picture not sent");
             Sent::NotVideo(frame)
         }
+    }
+
+    fn timestamp(&self) -> u32 {
+        u32::try_from(self.started.elapsed().as_millis() % 0x8000_0000).unwrap_or(0)
+    }
+
+    /// The regular repaint is due, and there is something to repaint.
+    fn repaint_due(&self) -> bool {
+        self.last_whole.elapsed() >= WHOLE_REPAINT_EVERY && self.tiles.any_soft()
+    }
+
+    /// Sends the few `changed` squares as exact copies instead of video.
+    /// False when they are too big for that (or the pipeline is busy).
+    fn send_direct(
+        &mut self,
+        frame: &Frame,
+        changed: &[usize],
+        server: &GfxServerHandle,
+        events: &UnboundedSender<ServerEvent>,
+    ) -> bool {
+        let limit = self
+            .link
+            .0
+            .lock()
+            .map_or(0, |l| l.batches.limit(true))
+            .min(sharp::DIRECT_BYTES);
+        let copies = self
+            .tiles
+            .copies(changed.iter().copied(), &frame.bgra, limit);
+        let bytes: usize = copies.iter().map(|c| c.data.len()).sum();
+        if copies.len() < changed.len() || bytes > limit {
+            return false;
+        }
+        let Some(frame_id) = self.send_copies(copies, server, events) else {
+            return false;
+        };
+        if let Ok(mut l) = self.link.0.lock() {
+            l.pace.sent(frame_id, Instant::now(), bytes);
+        }
+        if let Some(rate) = self.rate.as_mut() {
+            rate.note_sent(bytes);
+        }
+        self.stats.direct += 1;
+        self.stats.bytes += bytes as u64;
+        true
+    }
+
+    /// Sends the next exact copies of parts that stopped moving, if any and if
+    /// the line has room. Called after each round of [`Self::send`].
+    pub(crate) fn sharpen(&mut self) {
+        let Some(last) = self.last.take() else {
+            return;
+        };
+        self.sharpen_from(&last);
+        self.last = Some(last);
+    }
+
+    fn sharpen_from(&mut self, last: &Frame) {
+        let now = Instant::now();
+        if !self.active() || !self.tiles.fits(last.width, last.height) {
+            return;
+        }
+        let empty = self.outstanding == 0;
+        if self.tiles.still(now, empty).next().is_none() {
+            return;
+        }
+        let video_plays = self
+            .video_at
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(500));
+        let (server, events, limit) = match self.link.0.lock() {
+            Ok(l) if l.ready && l.generation == self.generation && !l.batches.busy(now) => {
+                match (&l.server, &l.events) {
+                    (Some(s), Some(e)) => (Arc::clone(s), e.clone(), l.batches.limit(video_plays)),
+                    _ => return,
+                }
+            }
+            _ => return,
+        };
+        let copies = self
+            .tiles
+            .copies(self.tiles.still(now, empty), &last.bgra, limit);
+        let (squares, bytes) = (
+            copies.len(),
+            copies.iter().map(|c| c.data.len()).sum::<usize>(),
+        );
+        let Some(frame_id) = self.send_copies(copies, &server, &events) else {
+            return;
+        };
+        if let Ok(mut l) = self.link.0.lock() {
+            l.batches.sent(frame_id, now);
+        }
+        self.stats.sharp += 1;
+        self.stats.sharp_tiles += squares;
+        self.stats.sharp_bytes += bytes;
+        self.stats.note(last.width, last.height);
+    }
+
+    /// Sends exact copies as one picture and notes that the viewer has them.
+    /// `None` when the pipeline did not take them.
+    fn send_copies(
+        &mut self,
+        copies: Vec<sharp::Copy>,
+        server: &GfxServerHandle,
+        events: &UnboundedSender<ServerEvent>,
+    ) -> Option<u32> {
+        let (surface, _, _) = self.surface?;
+        let ms = self.timestamp();
+        let tiles: Vec<usize> = copies.iter().map(|c| c.tile).collect();
+        let bitmaps = copies.into_iter().map(|c| (c.area, c.data)).collect();
+        let (frame_id, messages) = {
+            let mut gfx = server.lock().ok()?;
+            let id = gfx.try_send_planar_regions(surface, bitmaps, ms).ok()?;
+            (id, drain(&mut gfx)?)
+        };
+        if !send_messages(events, messages) {
+            return None;
+        }
+        self.tiles.sharpened(tiles);
+        Some(frame_id)
     }
 
     /// Lets [`RateControl`] look at the line and gives a new rate to the
@@ -1121,7 +1202,6 @@ impl VideoSender {
         self.encoder = None;
         self.pending = None;
         self.outstanding = 0;
-        self.recent.clear();
         if let Some((id, _, _)) = self.surface {
             // The viewer cleared its picture for video: it needs the whole
             // screen again.
@@ -1452,79 +1532,6 @@ mod tests {
         assert!(!allows_avc420(&CapabilitySet::V10_4 {
             flags: CapabilitiesV104Flags::AVC_DISABLED
         }));
-    }
-
-    fn picture(w: u16, h: u16, v: u8) -> Vec<u8> {
-        vec![v; usize::from(w) * usize::from(h) * 4]
-    }
-
-    #[test]
-    fn an_unchanged_picture_has_no_change_area() {
-        let a = picture(100, 50, 7);
-        assert_eq!(changed_area(&a, &a, 100, 50), None);
-    }
-
-    #[test]
-    fn a_change_is_rounded_out_to_whole_blocks() {
-        let a = picture(100, 50, 7);
-        let mut b = a.clone();
-        // One pixel at (37, 21).
-        b[(21 * 100 + 37) * 4] = 9;
-        let area = changed_area(&a, &b, 100, 50).expect("changed");
-        assert_eq!(
-            area,
-            Area {
-                left: 32,
-                top: 16,
-                right: 48,
-                bottom: 32
-            }
-        );
-        // Near the right and bottom edges the area stops at the picture.
-        let mut c = a.clone();
-        c[(49 * 100 + 99) * 4] = 9;
-        let area = changed_area(&a, &c, 100, 50).expect("changed");
-        assert_eq!((area.right, area.bottom), (100, 50));
-        assert_eq!((area.left, area.top), (96, 48));
-        // Two far-apart changes give one area covering both.
-        b[(2 * 100 + 3) * 4] = 9;
-        let area = changed_area(&a, &b, 100, 50).expect("changed");
-        assert_eq!(
-            (area.left, area.top, area.right, area.bottom),
-            (0, 0, 48, 32)
-        );
-    }
-
-    #[test]
-    fn a_picture_of_another_size_changes_everywhere() {
-        let area = changed_area(&picture(10, 10, 1), &picture(20, 10, 1), 20, 10);
-        assert_eq!(area, Some(Area::whole(20, 10)));
-    }
-
-    #[test]
-    fn areas_join_into_one_covering_both() {
-        let a = Area {
-            left: 16,
-            top: 0,
-            right: 32,
-            bottom: 16,
-        };
-        let b = Area {
-            left: 0,
-            top: 32,
-            right: 16,
-            bottom: 48,
-        };
-        assert_eq!(
-            a.union(b),
-            Area {
-                left: 0,
-                top: 0,
-                right: 32,
-                bottom: 48
-            }
-        );
-        assert_eq!(a.union(b).pixels(), 32 * 48);
     }
 
     #[test]

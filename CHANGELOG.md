@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.43 (23 Dec 2026) — test build
+
+### Improved (viewer and host: needs Update on the sharing PC)
+- **Sharp when still, at the Video level.** Parts of the screen that stop moving are sent once more as an exact copy, so text and icons look as sharp as with Best while a video plays smoothly beside them. Small changes, such as typing, arrive exact right away. The copies go out a few at a time and follow the speed of the line, so typing and video do not wait for them.
+
 ## v1.2.42 (23 Dec 2026) — test build
 
 ### Improved (viewer)

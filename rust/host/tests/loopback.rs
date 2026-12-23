@@ -727,6 +727,44 @@ fn video_level_shows_the_picture_on_every_system() {
     }
 }
 
+/// "Video" level, a still screen: a moment later the viewer has every pixel
+/// exactly, colours included (on Windows; elsewhere it is Best anyway).
+#[test]
+fn video_level_turns_exact_when_the_screen_is_still() {
+    video_log(); // starts collecting
+    let picture = DetailedPicture {
+        width: 320,
+        height: 192,
+    };
+    let expected = picture.rgb();
+    let r = start_with(picture);
+    let mut s = connect(params_with(
+        r.port,
+        &r.password,
+        Some(r.fingerprint.clone()),
+        Quality::Video,
+    ))
+    .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut wrong = usize::MAX;
+    while Instant::now() < deadline && (wrong > 0 || (cfg!(windows) && !s.showing_video())) {
+        for e in s.poll().0 {
+            if let SessionEvent::Ended(err) = e {
+                panic!("session ended: {err:?}");
+            }
+        }
+        wrong = expected
+            .iter()
+            .zip(s.frame().chunks_exact(4))
+            .filter(|(want, px)| want[..] != px[..3])
+            .count();
+    }
+    let video = s.showing_video();
+    s.disconnect();
+    assert_eq!(video, cfg!(windows), "Log:\n{}", video_log());
+    assert_eq!(wrong, 0, "pixels still differ. Log:\n{}", video_log());
+}
+
 /// "Video" level and a resolution change: the viewer gets the new size and,
 /// on Windows, video pictures again.
 #[test]

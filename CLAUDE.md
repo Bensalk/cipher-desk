@@ -51,8 +51,10 @@ Security-focused, open-source Remote Desktop (RDP) viewer by Bensal for Windows,
 
 ## Handoff
 
-- Read `HANDOFF.md` first: current branch, newest test build, what's waiting for Bensal's test, next features, sandbox gotchas.
-- Before a session ends (or usage runs low), update `HANDOFF.md` and commit it.
+- Working notes (current branch, newest test build, what waits for a test) are
+  kept privately in the Claude project "Cipher Desk" (`HANDOFF.md`,
+  `HANDOFF-details.md`). Read them first and update them there before a session
+  ends. **Never add them to this public repo.**
 - Every new test build gets a new version number; send Bensal the exact release link.
 
 ## Release workflow gotchas

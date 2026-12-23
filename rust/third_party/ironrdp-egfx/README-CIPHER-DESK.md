@@ -31,6 +31,9 @@ Changes from 0.5.1:
   surface's pixels (another surface command, a newer picture that does not
   cover the kept one) paints the kept picture first, so the result is the
   same; `rust/media/tests/late_painting.rs` compares both ways.
+- `src/server.rs`: `try_send_planar_regions` sends several Planar bitmaps as
+  one frame (upstream has one per frame). The Host uses it for the exact
+  copies of still screen parts (`rust/host/src/sharp.rs`).
 
 `scripts/check-vendored-ironrdp.sh` (run in CI on every push/PR) downloads the
 real 0.5.1 release from crates.io and fails if any file in `src/` differs

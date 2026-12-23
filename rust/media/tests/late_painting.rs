@@ -178,7 +178,7 @@ impl Random {
         rect(l, t, r.min(W), b.min(H))
     }
     fn command(&mut self, frame: u32) -> GfxPdu {
-        match self.below(10) {
+        match self.below(14) {
             0 => GfxPdu::SolidFill(SolidFillPdu {
                 surface_id: 1,
                 fill_pixel: Color {
@@ -198,6 +198,17 @@ impl Random {
                     y: self.below(H),
                 }],
             }),
+            10..=13 => {
+                let r = self.rect();
+                let pixels = usize::from(r.right - r.left) * usize::from(r.bottom - r.top);
+                GfxPdu::WireToSurface1(WireToSurface1Pdu {
+                    surface_id: 1,
+                    codec_id: Codec1Type::Uncompressed,
+                    pixel_format: PixelFormat::XRgb,
+                    destination_rectangle: r,
+                    bitmap_data: [frame as u8, 5, 6, 0xFF].repeat(pixels),
+                })
+            }
             2..=5 => video(self.below(250) as u8, vec![rect(0, 0, W, H)]),
             _ => {
                 let regions = (0..=self.below(2)).map(|_| self.rect()).collect();

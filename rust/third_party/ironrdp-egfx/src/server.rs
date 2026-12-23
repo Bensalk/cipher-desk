@@ -2439,6 +2439,48 @@ impl GraphicsPipelineServer {
         Ok(frame_id)
     }
 
+    /// Queue several RDP 6.0 Planar bitmaps as one frame, each placed at its region.
+    ///
+    /// Each entry is checked like the one of [`Self::try_send_planar_region()`]; if one is invalid, or there is none,
+    /// nothing is queued.
+    pub fn try_send_planar_regions(
+        &mut self,
+        surface_id: u16,
+        bitmaps: Vec<(ExclusiveRectangle, Vec<u8>)>,
+        timestamp_ms: u32,
+    ) -> Result<u32, FrameSubmissionError> {
+        let invalid = |(region, data): &(ExclusiveRectangle, Vec<u8>)| {
+            !(region.left < region.right && region.top < region.bottom) || data.is_empty()
+        };
+        if bitmaps.is_empty() || bitmaps.iter().any(invalid) {
+            return Err(FrameSubmissionError::InvalidFrame);
+        }
+        let surface = self.prepare_with(surface_id, |_| Ok(()))?;
+        if bitmaps
+            .iter()
+            .any(|(region, _)| !Self::rect_fits_surface(&surface, region))
+        {
+            return Err(FrameSubmissionError::InvalidFrame);
+        }
+
+        let timestamp = Self::make_timestamp(timestamp_ms);
+        let frame_id = self.frames.begin_frame(timestamp);
+        self.output_queue
+            .push_back(GfxPdu::StartFrame(StartFramePdu { timestamp, frame_id }));
+        for (region, planar_data) in bitmaps {
+            self.output_queue.push_back(GfxPdu::WireToSurface1(WireToSurface1Pdu {
+                surface_id,
+                codec_id: Codec1Type::Planar,
+                pixel_format: surface.pixel_format,
+                destination_rectangle: region,
+                bitmap_data: planar_data,
+            }));
+        }
+        self.output_queue.push_back(GfxPdu::EndFrame(EndFramePdu { frame_id }));
+
+        Ok(frame_id)
+    }
+
     /// Queue an uncompressed bitmap frame for transmission via EGFX
     ///
     /// Sends raw pixel data through `WireToSurface1` with `Codec1Type::Uncompressed`.
