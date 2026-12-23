@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.44 (23 Dec 2026) — test build
+
+### Improved (host: needs Update on the sharing PC)
+- **Smoother full-screen video.** At the Video level, the sharing PC now prepares the colours of the next picture while the current one is still being compressed, instead of doing one after the other. Picture quality is unchanged. The log also records how many new pictures the screen itself showed and where the sharing PC waited.
+
 ## v1.2.43 (23 Dec 2026) — test build
 
 ### Improved (viewer and host: needs Update on the sharing PC)

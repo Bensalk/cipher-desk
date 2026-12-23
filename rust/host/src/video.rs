@@ -7,6 +7,7 @@
 //! Everyone else, and every case where the encoder cannot be used, gets the
 //! usual pictures (Best / Balanced / Speed) exactly as before.
 
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,7 @@ use ironrdp_server::{
 };
 use ironrdp_svc::ChannelFlags;
 
+use crate::ahead::Colours;
 use crate::frames::Frame;
 use crate::sharp::{self, Batches, Tiles};
 
@@ -591,6 +593,15 @@ struct Stats {
     sharp_tiles: usize,
     sharp_bytes: usize,
     direct: u32,
+    /// Pictures whose colours the read-ahead helper had made already.
+    colours_ahead: u32,
+    /// Rounds that found the same picture as before.
+    same: u32,
+    /// Where the rest of the time went: waiting for the screen read, waiting
+    /// for the viewer's confirmation, and resting until the next round.
+    wait_read: Duration,
+    wait_viewer: Duration,
+    rest: Duration,
     cpu: rdpv_media::cpu::CpuMeter,
 }
 
@@ -598,6 +609,7 @@ impl Stats {
     fn note(&mut self, width: u16, height: u16) {
         if self.since.is_none() {
             self.cpu.take();
+            crate::frames::SCREEN_PICTURES.store(0, Relaxed);
         }
         let since = *self.since.get_or_insert_with(Instant::now);
         if since.elapsed() < SUMMARY_EVERY {
@@ -607,7 +619,7 @@ impl Stats {
             let secs = since.elapsed().as_secs_f64();
             let whole = u64::from(width) * u64::from(height);
             tracing::info!(
-                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%, pictures waited on the way avg {} ms, {} kbit/s got through, comparing avg {} ms, sending avg {} ms, exact copies: {} batches ({} squares, {} KB) and {} small changes, processor: {}",
+                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%, pictures waited on the way avg {} ms, {} kbit/s got through, comparing avg {} ms, sending avg {} ms, exact copies: {} batches ({} squares, {} KB) and {} small changes, colours made ahead for {} pictures, the screen showed {:.1} new pictures/s, same picture again {} times, per second: {} ms waiting for the screen read, {} ms for the viewer, {} ms resting, processor: {}",
                 f64::from(self.pictures) / secs,
                 f64::from(self.sent) / secs,
                 self.grab.as_millis() / u128::from(self.grabs.max(1)),
@@ -640,9 +652,16 @@ impl Stats {
                 self.sharp_tiles,
                 self.sharp_bytes / 1024,
                 self.direct,
+                self.colours_ahead,
+                f64::from(crate::frames::SCREEN_PICTURES.load(Relaxed)) / secs,
+                self.same,
+                (self.wait_read.as_secs_f64() * 1000.0 / secs).round(),
+                (self.wait_viewer.as_secs_f64() * 1000.0 / secs).round(),
+                (self.rest.as_secs_f64() * 1000.0 / secs).round(),
                 self.cpu.take(),
             );
         }
+        crate::frames::SCREEN_PICTURES.store(0, Relaxed);
         *self = Self {
             since: Some(Instant::now()),
             kbps: self.kbps,
@@ -674,6 +693,9 @@ pub(crate) struct VideoSender {
     tiles: Tiles,
     /// When a picture last went out as H.264.
     video_at: Option<Instant>,
+    /// The next picture for [`Self::send`] in the encoder's colours, when
+    /// the read-ahead helper made them.
+    colours: Option<Colours>,
     /// Pictures given to the encoder that have not come out yet.
     outstanding: u32,
     /// When the whole picture was last repainted on the viewer.
@@ -709,6 +731,7 @@ impl VideoSender {
             last: None,
             tiles: Tiles::new(0, 0, Instant::now()),
             video_at: None,
+            colours: None,
             outstanding: 0,
             last_whole: Instant::now(),
             stats: Stats::default(),
@@ -731,6 +754,31 @@ impl VideoSender {
             self.stats.grab += took;
             self.stats.grab_max = self.stats.grab_max.max(took);
         }
+    }
+
+    /// True while a video plays: then the next picture is almost surely
+    /// encoded, and the read-ahead helper makes its colours too. On a quiet
+    /// screen that would be work for nothing.
+    pub(crate) fn wants_colours(&self) -> bool {
+        self.active() && self.video_plays()
+    }
+
+    fn video_plays(&self) -> bool {
+        self.video_at
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(500))
+    }
+
+    /// A picture came from the read-ahead helper after waiting `waited` for
+    /// it. `colours`: the same picture in the encoder's colours, for the
+    /// [`Self::send`] that follows.
+    pub(crate) fn note_read_ahead(&mut self, waited: Duration, colours: Option<Colours>) {
+        self.stats.wait_read += waited;
+        self.colours = colours;
+    }
+
+    /// How long the capture thread rested before the next round.
+    pub(crate) fn note_rest(&mut self, rest: Duration) {
+        self.stats.rest += rest;
     }
 
     /// True once after video stopped: the viewer needs the whole screen again.
@@ -765,6 +813,11 @@ impl VideoSender {
     /// Sends `frame` as video when the viewer and this computer can.
     /// `tries` counts earlier attempts at the same picture.
     pub(crate) fn send(&mut self, frame: Frame, tries: u32) -> Sent {
+        // Only ever for this one picture.
+        let colours = self
+            .colours
+            .take()
+            .filter(|c| c.size == (frame.width, frame.height));
         if self.failed {
             return Sent::NotVideo(frame);
         }
@@ -796,6 +849,7 @@ impl VideoSender {
         self.stats.compares += 1;
         if changed.is_empty() && self.outstanding == 0 && !whole_due {
             // Nothing changed and nothing is owed to the viewer.
+            self.stats.same += 1;
             return Sent::Video;
         }
 
@@ -851,6 +905,7 @@ impl VideoSender {
                         _ => break false,
                     }
                 };
+                self.stats.wait_viewer += waiting.elapsed();
                 if !caught_up {
                     self.stats.waits += 1;
                     if let Some(rate) = self.rate.as_mut() {
@@ -931,7 +986,11 @@ impl VideoSender {
             return Sent::NotVideo(frame);
         };
         let encode_started = Instant::now();
-        let encoded = match encoder.encode(&frame.bgra, key_frame) {
+        let encoded = match &colours {
+            Some(c) => encoder.encode_colours(&c.nv12, key_frame),
+            None => encoder.encode(&frame.bgra, key_frame),
+        };
+        let encoded = match encoded {
             Ok(e) => e,
             Err(e) => {
                 self.give_up(&server, &events, &e.to_string());
@@ -942,7 +1001,9 @@ impl VideoSender {
         self.stats.pictures += 1;
         self.stats.encode += took;
         self.stats.encode_max = self.stats.encode_max.max(took);
-        self.stats.convert += encoded.convert;
+        self.stats.convert += colours.as_ref().map_or(encoded.convert, |c| c.took);
+        self.stats.colours_ahead += u32::from(colours.is_some());
+        drop(colours);
         self.tiles.encoded(&changed, Instant::now());
         self.outstanding = (self.outstanding + 1).saturating_sub(encoded.pictures);
         if encoded.h264.is_empty() {
@@ -1106,9 +1167,7 @@ impl VideoSender {
         if self.tiles.still(now, empty).next().is_none() {
             return;
         }
-        let video_plays = self
-            .video_at
-            .is_some_and(|at| at.elapsed() < Duration::from_millis(500));
+        let video_plays = self.video_plays();
         let (server, events, limit) = match self.link.0.lock() {
             Ok(l) if l.ready && l.generation == self.generation && !l.batches.busy(now) => {
                 match (&l.server, &l.events) {

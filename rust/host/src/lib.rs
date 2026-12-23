@@ -569,7 +569,7 @@ fn capture_pictures<S: FrameSource + Send>(
         // playing video, so video pictures were missed.
         let video_on = video.active();
         let read_ahead = if video_on {
-            ahead.and_then(|a| a.take(AHEAD_MAX_AGE))
+            ahead.and_then(|a| a.take(AHEAD_MAX_AGE, video.wants_colours()))
         } else {
             if let Some(a) = ahead {
                 a.pause();
@@ -579,11 +579,14 @@ fn capture_pictures<S: FrameSource + Send>(
         let (grab, grabbed) = match read_ahead {
             // Read while the last picture was encoded: how long the read
             // itself took is what the timing summary shows.
-            Some(read) => (
-                read.frame
-                    .map(|frame| frames::Grab::Changed { frame, areas: None }),
-                read.took,
-            ),
+            Some(read) => {
+                video.note_read_ahead(started.elapsed(), read.colours);
+                (
+                    read.frame
+                        .map(|frame| frames::Grab::Changed { frame, areas: None }),
+                    read.took,
+                )
+            }
             None => {
                 let grab = match source.lock() {
                     Ok(mut s) if video_on => s
@@ -651,7 +654,7 @@ fn capture_pictures<S: FrameSource + Send>(
                         if matches!(sent, video::Sent::Video) {
                             video.sharpen();
                         }
-                        continue_after(started);
+                        video.note_rest(continue_after(started));
                         continue;
                     }
                     video::Sent::NotVideo(frame) => frame,
@@ -704,10 +707,13 @@ fn capture_pictures<S: FrameSource + Send>(
 const WHOLE_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Waits for what is left of the capture interval (grabbing takes time too).
-fn continue_after(started: std::time::Instant) {
+/// Returns how long that was.
+fn continue_after(started: std::time::Instant) -> Duration {
+    let resting = std::time::Instant::now();
     if let Some(rest) = CAPTURE_INTERVAL.checked_sub(started.elapsed()) {
         std::thread::sleep(rest);
     }
+    resting.elapsed()
 }
 
 struct Updates {

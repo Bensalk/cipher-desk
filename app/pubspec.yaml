@@ -1,7 +1,7 @@
 name: cipher_desk
 description: "Secure open-source RDP remote desktop viewer for Windows, Linux and Android."
 publish_to: 'none'
-version: 1.2.43+97
+version: 1.2.44+98
 
 environment:
   sdk: ^3.11.0

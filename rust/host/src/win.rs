@@ -698,6 +698,10 @@ impl Duplicator {
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
             Err(e) => return Err(anyhow::Error::new(e).context("next screen picture")),
         }
+        if info.LastPresentTime != 0 {
+            crate::frames::SCREEN_PICTURES
+                .fetch_add(info.AccumulatedFrames, std::sync::atomic::Ordering::Relaxed);
+        }
         let need_picture = last.is_none() || !self.staging_full;
         // A picture of its own only when the desktop was redrawn; otherwise
         // just the pointer moved, and the last picture is still right.

@@ -136,6 +136,14 @@ pub struct Encoded {
     pub convert: std::time::Duration,
 }
 
+/// Turns a `width` x `height` BGRA picture into the encoder's colours, into
+/// `nv12` (see [`VideoEncoder::encode_colours`]). False when `bgra` is too
+/// short for that size.
+#[must_use]
+pub fn encoder_colours(bgra: &[u8], width: u16, height: u16, nv12: &mut Vec<u8>) -> bool {
+    yuv::bgra_to_nv12(bgra, width, height, nv12).is_some()
+}
+
 /// Turns screen pictures of one size into H.264.
 pub struct VideoEncoder {
     width: u16,
@@ -251,26 +259,41 @@ impl VideoEncoder {
     /// working; what it finishes later comes with a later call. `key_frame`
     /// asks for a picture that does not depend on earlier ones.
     pub fn encode(&mut self, bgra: &[u8], key_frame: bool) -> Result<Encoded, MediaError> {
+        let started = std::time::Instant::now();
+        let mut nv12 = core::mem::take(&mut self.nv12);
+        let converted = encoder_colours(bgra, self.width, self.height, &mut nv12);
+        let convert = started.elapsed();
+        let encoded = if converted {
+            self.encode_colours(&nv12, key_frame)
+        } else {
+            Err(MediaError::Failed("picture has the wrong size".into()))
+        };
+        self.nv12 = nv12;
+        encoded.map(|e| Encoded { convert, ..e })
+    }
+
+    /// [`Self::encode`] for a picture whose colours were made already with
+    /// [`encoder_colours`], at [`Self::size`].
+    pub fn encode_colours(&mut self, nv12: &[u8], key_frame: bool) -> Result<Encoded, MediaError> {
         if self.fail_for_test {
             return Err(MediaError::Failed("read: failure for a test".into()));
         }
-        let started = std::time::Instant::now();
-        let Some(_) = yuv::bgra_to_nv12(bgra, self.width, self.height, &mut self.nv12) else {
+        let (w, h) = (yuv::padded(self.width), yuv::padded(self.height));
+        if nv12.len() != usize::from(w) * usize::from(h) * 3 / 2 {
             return Err(MediaError::Failed("picture has the wrong size".into()));
-        };
-        let convert = started.elapsed();
+        }
         #[cfg(windows)]
         {
-            let (h264, pictures) = self.inner.encode(&self.nv12, key_frame)?;
+            let (h264, pictures) = self.inner.encode(nv12, key_frame)?;
             Ok(Encoded {
                 h264,
                 pictures,
-                convert,
+                convert: core::time::Duration::ZERO,
             })
         }
         #[cfg(not(windows))]
         {
-            let _ = (key_frame, convert);
+            let _ = key_frame;
             Err(MediaError::Unavailable)
         }
     }
