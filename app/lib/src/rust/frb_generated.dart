@@ -2581,8 +2581,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SessionUpdate dco_decode_session_update(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return SessionUpdate(
       kind: dco_decode_update_kind(arr[0]),
       label: dco_decode_opt_String(arr[1]),
@@ -2594,8 +2594,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       width: dco_decode_u_16(arr[7]),
       height: dco_decode_u_16(arr[8]),
       rgba: dco_decode_list_prim_u_8_strict(arr[9]),
-      error: dco_decode_opt_box_autoadd_error_info(arr[10]),
-      text: dco_decode_opt_String(arr[11]),
+      more: dco_decode_bool(arr[10]),
+      error: dco_decode_opt_box_autoadd_error_info(arr[11]),
+      text: dco_decode_opt_String(arr[12]),
     );
   }
 
@@ -3149,6 +3150,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_width = sse_decode_u_16(deserializer);
     var var_height = sse_decode_u_16(deserializer);
     var var_rgba = sse_decode_list_prim_u_8_strict(deserializer);
+    var var_more = sse_decode_bool(deserializer);
     var var_error = sse_decode_opt_box_autoadd_error_info(deserializer);
     var var_text = sse_decode_opt_String(deserializer);
     return SessionUpdate(
@@ -3162,6 +3164,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       width: var_width,
       height: var_height,
       rgba: var_rgba,
+      more: var_more,
       error: var_error,
       text: var_text,
     );
@@ -3707,6 +3710,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_16(self.width, serializer);
     sse_encode_u_16(self.height, serializer);
     sse_encode_list_prim_u_8_strict(self.rgba, serializer);
+    sse_encode_bool(self.more, serializer);
     sse_encode_opt_box_autoadd_error_info(self.error, serializer);
     sse_encode_opt_String(self.text, serializer);
   }

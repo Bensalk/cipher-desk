@@ -31,7 +31,7 @@ use ironrdp_connector::{
 };
 use ironrdp_core::WriteBuf;
 use ironrdp_dvc::DrdynvcClient;
-use ironrdp_egfx::client::{GraphicsPipelineClient, GraphicsPipelineHandler};
+use ironrdp_egfx::client::{areas_without, GraphicsPipelineClient, GraphicsPipelineHandler};
 use ironrdp_egfx::decode::Yuv420Frame;
 use ironrdp_graphics::image_processing::PixelFormat;
 use ironrdp_input::{Database, MouseButton, MousePosition, Operation, Scancode, WheelRotations};
@@ -405,7 +405,7 @@ const VIDEO_START_WAIT: std::time::Duration = std::time::Duration::from_secs(10)
 
 /// Video areas with at least this many pixels are worth handing to the
 /// graphics chip unconverted ([`ScreenPixels::planes`]).
-const PLANES_FROM_PIXELS: u32 = 128 * 128;
+const PLANES_FROM_PIXELS: usize = 128 * 128;
 
 /// Pixels of a screen area (see [`Session::screen_pixels`]).
 pub enum ScreenPixels {
@@ -435,9 +435,7 @@ impl ScreenPixels {
         let Self::Video { picture, area } = self else {
             return None;
         };
-        let pixels = u32::from(area.right.saturating_sub(area.left))
-            * u32::from(area.bottom.saturating_sub(area.top));
-        (pixels >= PLANES_FROM_PIXELS)
+        (pixels_in(area) >= PLANES_FROM_PIXELS)
             .then(|| crate::planes::pack(picture, area))
             .flatten()
     }
@@ -460,6 +458,47 @@ fn overlap(a: &ExclusiveRectangle, b: &ExclusiveRectangle) -> Option<ExclusiveRe
         bottom: a.bottom.min(b.bottom),
     };
     (both.left < both.right && both.top < both.bottom).then_some(both)
+}
+
+/// Back from [`exclusive`] (not for empty areas).
+fn inclusive(r: &ExclusiveRectangle) -> Region {
+    Region {
+        left: r.left,
+        top: r.top,
+        right: r.right.saturating_sub(1),
+        bottom: r.bottom.saturating_sub(1),
+    }
+}
+
+fn pixels_in(r: &ExclusiveRectangle) -> usize {
+    usize::from(r.right.saturating_sub(r.left)) * usize::from(r.bottom.saturating_sub(r.top))
+}
+
+/// More parts than this beside the video are not worth handing over one by
+/// one (each costs the app a little).
+const MAX_PARTS: usize = 24;
+
+/// Splits `area` into one box around the video shown in it (`shown`) and the
+/// parts that are not video: around that box, and gaps in it. `None` when
+/// there is too little video, or it is too scattered, for that to pay off.
+fn split_video(
+    area: &ExclusiveRectangle,
+    shown: &[ExclusiveRectangle],
+) -> Option<(ExclusiveRectangle, Vec<ExclusiveRectangle>)> {
+    let shown: Vec<_> = shown.iter().filter_map(|s| overlap(s, area)).collect();
+    let video = shown.iter().cloned().reduce(|a, b| ExclusiveRectangle {
+        left: a.left.min(b.left),
+        top: a.top.min(b.top),
+        right: a.right.max(b.right),
+        bottom: a.bottom.max(b.bottom),
+    })?;
+    let gaps = areas_without(std::slice::from_ref(&video), &shown);
+    let around = areas_without(std::slice::from_ref(area), std::slice::from_ref(&video));
+    let empty: usize = gaps.iter().map(pixels_in).sum();
+    (pixels_in(&video) >= PLANES_FROM_PIXELS
+        && empty * 2 <= pixels_in(&video)
+        && gaps.len() + around.len() <= MAX_PARTS)
+        .then(|| (video, around.into_iter().chain(gaps).collect()))
 }
 
 /// What the "Video" level is doing in a session (shown on the viewer).
@@ -654,6 +693,39 @@ impl Session {
             }
         }
         ScreenPixels::Ready(out)
+    }
+
+    /// The pixels of `r` in parts, to be drawn in this order and shown
+    /// together: the video in one part, still in its own colours
+    /// ([`ScreenPixels::planes`]), then everything around it and every gap in
+    /// it. For a graphics chip that makes the colours: a few squares that are
+    /// not video don't send the whole picture back to the processor.
+    pub fn screen_parts(&self, r: Region) -> Vec<(Region, ScreenPixels)> {
+        let Some(r) = self.clamped(r) else {
+            return Vec::new();
+        };
+        let area = exclusive(r);
+        let gfx = self.stage.get_dvc::<GraphicsPipelineClient>();
+        let split = gfx.as_ref().and_then(|g| {
+            let (picture, shown) = g.processor().late_picture()?;
+            let (video, rest) = split_video(&area, shown)?;
+            Some((std::sync::Arc::clone(picture), video, rest))
+        });
+        let Some((picture, video, rest)) = split else {
+            return vec![(r, self.screen_pixels(r))];
+        };
+        let first = (
+            inclusive(&video),
+            ScreenPixels::Video {
+                picture,
+                area: video,
+            },
+        );
+        let rest = rest.iter().map(|part| {
+            let r = inclusive(part);
+            (r, ScreenPixels::Ready(self.image_pixels(r)))
+        });
+        std::iter::once(first).chain(rest).collect()
     }
 
     /// Paints a video picture that is only kept so far into the screen
@@ -1955,6 +2027,44 @@ mod tests {
         assert_eq!(offers(Quality::Speed), (false, true, 16));
         // Video (test) asks the host for exactly what Best asks for, for now.
         assert_eq!(offers(Quality::Video), offers(Quality::Best));
+    }
+
+    #[test]
+    fn a_video_with_still_squares_is_split_without_missing_anything() {
+        use super::{areas_without, overlap, pixels_in, split_video, ExclusiveRectangle};
+        let rect = |left, top, right, bottom| ExclusiveRectangle {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let screen = rect(0, 0, 1920, 1080);
+        // A video with two still squares in it, beside a still margin.
+        let video = rect(100, 50, 1800, 1000);
+        let still = [rect(640, 320, 704, 384), rect(1728, 936, 1800, 1000)];
+        let shown = areas_without(std::slice::from_ref(&video), &still);
+        let (found, rest) = split_video(&screen, &shown).unwrap_or_else(|| panic!("not split"));
+        assert_eq!(found, video);
+        // The rest is exactly what is not video, each pixel once.
+        let sum: usize = rest.iter().map(pixels_in).sum();
+        let shown_sum: usize = shown.iter().map(pixels_in).sum();
+        assert_eq!(sum + shown_sum, pixels_in(&screen));
+        for (i, a) in rest.iter().enumerate() {
+            assert!(shown
+                .iter()
+                .chain(&rest[..i])
+                .all(|b| overlap(a, b).is_none()));
+        }
+        // Only the asked area counts.
+        let (found, rest) =
+            split_video(&rect(200, 100, 600, 300), &shown).unwrap_or_else(|| panic!("not split"));
+        assert_eq!((found, rest.len()), (rect(200, 100, 600, 300), 0));
+        // Not worth it: no video there, very little, or very scattered.
+        assert!(split_video(&rect(0, 0, 90, 1080), &shown).is_none());
+        assert!(split_video(&screen, &[rect(0, 0, 64, 64)]).is_none());
+        assert!(split_video(&screen, &[rect(0, 0, 64, 64), rect(1800, 900, 1900, 1000)]).is_none());
+        let dots: Vec<_> = (0..30).map(|i| rect(i * 64, 0, i * 64 + 40, 600)).collect();
+        assert!(split_video(&screen, &dots).is_none());
     }
 
     #[test]

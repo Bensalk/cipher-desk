@@ -79,6 +79,9 @@ pub struct SessionUpdate {
     pub width: u16,
     pub height: u16,
     pub rgba: Vec<u8>,
+    /// For `Frame` and `VideoFrame`: another part of the same picture follows;
+    /// they are to be shown together.
+    pub more: bool,
     pub error: Option<ErrorInfo>,
     pub text: Option<String>,
 }
@@ -96,6 +99,7 @@ impl SessionUpdate {
             width: 0,
             height: 0,
             rgba: Vec::new(),
+            more: false,
             error: None,
             text: None,
         }
@@ -689,6 +693,12 @@ impl Remote {
             Self::Vnc(s) => s.clamped(r),
         }
     }
+    fn screen_parts(&self, r: Region) -> ScreenParts {
+        match self {
+            Self::Rdp(s) => s.screen_parts(r),
+            Self::Vnc(_) => vec![(r, self.screen_pixels(r))],
+        }
+    }
     fn screen_pixels(&self, r: Region) -> ScreenPixels {
         match self {
             Self::Rdp(s) => s.screen_pixels(r),
@@ -1011,35 +1021,53 @@ fn drive(
                 let mut timing = HandoverTiming::new();
                 for handover in updates {
                     let started = std::time::Instant::now();
-                    let (update, picture) = match handover {
-                        Handover::Update(update) => (update, None),
-                        Handover::Picture(r, pixels) => {
-                            let update = SessionUpdate::picture(r, pixels, chip_colours);
-                            let picture = (started.elapsed(), update.rgba.len());
-                            (update, Some(picture))
+                    let parts = match handover {
+                        Handover::Update(update) => {
+                            if !send(update) {
+                                gone.store(true, std::sync::atomic::Ordering::Release);
+                            }
+                            continue;
                         }
+                        Handover::Picture(parts) => parts,
                     };
-                    let for_chip = matches!(update.kind, UpdateKind::VideoFrame);
-                    if !send(update) {
-                        gone.store(true, std::sync::atomic::Ordering::Release);
+                    let (mut colours, mut bytes, mut for_chip) = (Duration::ZERO, 0, false);
+                    let mut left = parts.len();
+                    for (r, pixels) in parts {
+                        let converting = std::time::Instant::now();
+                        let mut update = SessionUpdate::picture(r, pixels, chip_colours);
+                        colours += converting.elapsed();
+                        bytes += update.rgba.len();
+                        for_chip |= matches!(update.kind, UpdateKind::VideoFrame);
+                        left -= 1;
+                        update.more = left > 0;
+                        if !send(update) {
+                            gone.store(true, std::sync::atomic::Ordering::Release);
+                            break;
+                        }
                     }
-                    if let Some((colours, bytes)) = picture {
-                        timing.chip += u32::from(for_chip);
-                        timing.add(started.elapsed(), colours, bytes);
-                        busy.store(false, std::sync::atomic::Ordering::Release);
-                    }
+                    timing.chip += u32::from(for_chip);
+                    timing.add(started.elapsed(), colours, bytes);
+                    busy.store(false, std::sync::atomic::Ordering::Release);
                 }
             });
         if helper.is_err() {
             // No helper thread: hand over directly, as before.
-            return drive_loop(s, send, None, rx, idle_limit, &busy);
+            return drive_loop(s, send, None, rx, idle_limit, &busy, false);
         }
         let queue = |handover: Handover| {
             !gone.load(std::sync::atomic::Ordering::Acquire) && tx.send(handover).is_ok()
         };
         let forward = |update: SessionUpdate| queue(Handover::Update(update));
-        let frame = |r: Region, pixels: ScreenPixels| queue(Handover::Picture(r, pixels));
-        let out = drive_loop(s, &forward, Some(&frame), rx, idle_limit, &busy);
+        let frame = |parts: ScreenParts| queue(Handover::Picture(parts));
+        let out = drive_loop(
+            s,
+            &forward,
+            Some(&frame),
+            rx,
+            idle_limit,
+            &busy,
+            chip_colours,
+        );
         drop(tx);
         out
     })
@@ -1048,9 +1076,11 @@ fn drive(
 /// What the session loop passes to the helper thread of [`drive`].
 enum Handover {
     Update(SessionUpdate),
-    /// Changed pixels of this area of the screen.
-    Picture(Region, ScreenPixels),
+    /// Changed pixels of an area of the screen, in parts shown together.
+    Picture(ScreenParts),
 }
+
+type ScreenParts = Vec<(Region, ScreenPixels)>;
 
 /// Timing of the screen pictures the helper thread hands to the app, logged
 /// about every 5 seconds while pictures are handed over (measurement only).
@@ -1115,10 +1145,11 @@ impl HandoverTiming {
 fn drive_loop(
     mut s: Remote,
     send: Send<'_>,
-    frame: Option<&(dyn Fn(Region, ScreenPixels) -> bool + Sync)>,
+    frame: Option<&(dyn Fn(ScreenParts) -> bool + Sync)>,
     rx: &Receiver<Command>,
     idle_limit: Option<Duration>,
     busy: &std::sync::atomic::AtomicBool,
+    in_parts: bool,
 ) -> Drive {
     let (w, h) = s.size();
     send(SessionUpdate::resized(w, h));
@@ -1306,16 +1337,22 @@ fn drive_loop(
             dirty_since = None;
             if let Some(r) = dirty.take().and_then(|r| s.clamped(r)) {
                 last_frame = std::time::Instant::now();
-                let pixels = s.screen_pixels(r);
+                let parts = if in_parts {
+                    s.screen_parts(r)
+                } else {
+                    vec![(r, s.screen_pixels(r))]
+                };
                 let bytes =
                     (usize::from(r.right - r.left) + 1) * (usize::from(r.bottom - r.top) + 1) * 4;
                 s.note_handoff(last_frame.elapsed(), bytes);
                 let delivered = match frame {
                     Some(f) => {
                         busy.store(true, std::sync::atomic::Ordering::Release);
-                        f(r, pixels)
+                        f(parts)
                     }
-                    None => send(SessionUpdate::frame(r, pixels.into_rgba())),
+                    None => parts
+                        .into_iter()
+                        .all(|(r, pixels)| send(SessionUpdate::frame(r, pixels.into_rgba()))),
                 };
                 // The UI went away: end the session.
                 if !delivered {

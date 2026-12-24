@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.47 (24 Dec 2026) — test build
+
+### Improved (viewer)
+- **The graphics chip now does nearly every video picture.** Until now, a few still squares inside a video, or a video in only part of the screen, sent the whole picture back to the processor. Now the graphics chip does the video, and the processor only the squares left over. Both are shown together, and the picture is the same as before.
+
 ## v1.2.46 (24 Dec 2026) — test build
 
 ### Improved (viewer)

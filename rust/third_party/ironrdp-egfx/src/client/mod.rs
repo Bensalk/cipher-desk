@@ -84,7 +84,7 @@ use crate::cache::{
     CACHE_BYTES, CACHE_SLOTS, MAX_CACHE_IMPORT_ENTRIES, MAX_CACHE_IMPORT_ENTRY_BYTES, PersistentCacheStore,
     SMALL_CACHE_BYTES, SMALL_CACHE_SLOTS,
 };
-use crate::compositor::{Compositor, OutputUpdate, covers};
+use crate::compositor::{Compositor, OutputUpdate};
 use crate::decode::{
     DecodeStatus, DecodedFrame, DecodedPicture, DecoderError, DecoderFactory, DecoderResult, H264Decoder, Yuv420Frame,
 };
@@ -533,8 +533,53 @@ struct LatePicture {
     /// The areas of the surface (and of the output: see `Compositor::fills_output_plainly`) that
     /// show this picture. INVARIANT: not empty, each one inside the surface and the picture.
     regions: Vec<ExclusiveRectangle>,
+    /// Painted over it in the open frame: it no longer shows there once that is complete.
+    overdrawn: Vec<ExclusiveRectangle>,
     /// The frame it came in is complete.
     committed: bool,
+}
+
+fn overlap(a: &ExclusiveRectangle, b: &ExclusiveRectangle) -> bool {
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+
+/// What is left of `areas` once every one of `cuts` is taken away.
+#[must_use]
+pub fn areas_without(areas: &[ExclusiveRectangle], cuts: &[ExclusiveRectangle]) -> Vec<ExclusiveRectangle> {
+    let mut left = areas.to_vec();
+    for cut in cuts {
+        if !left.iter().any(|a| overlap(a, cut)) {
+            continue;
+        }
+        let mut next = Vec::with_capacity(left.len() + 3);
+        for a in left {
+            if !overlap(&a, cut) {
+                next.push(a);
+                continue;
+            }
+            // Above, below, and beside the cut.
+            let (top, bottom) = (a.top.max(cut.top), a.bottom.min(cut.bottom));
+            let parts = [
+                (a.left, a.top, a.right, top),
+                (a.left, top, cut.left, bottom),
+                (cut.right, top, a.right, bottom),
+                (a.left, bottom, a.right, a.bottom),
+            ];
+            next.extend(
+                parts
+                    .into_iter()
+                    .filter(|&(l, t, r, b)| l < r && t < b)
+                    .map(|(left, top, right, bottom)| ExclusiveRectangle {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    }),
+            );
+        }
+        left = next;
+    }
+    left
 }
 
 /// A picture with more changed areas than this is painted right away.
@@ -590,8 +635,9 @@ impl GraphicsPipelineClient {
     ///
     /// The consumer shows [`Self::late_picture`] over the output it composed from
     /// [`Self::drain_output`], and learns what changed from [`Self::take_late_damage`]. Whenever
-    /// something else needs the surface's pixels (any other surface command, or a newer picture
-    /// that doesn't cover the kept one) the kept picture is painted first, as without this option.
+    /// something else needs the surface's pixels (any other surface command) the kept picture is
+    /// painted first, as without this option; of a picture that a newer one replaces, only what
+    /// the newer one doesn't cover is painted. Planar and uncompressed bitmaps go over it.
     /// [`GraphicsPipelineHandler::on_bitmap_updated`] is not called for a picture replaced before
     /// that. Only applies to decoders returning YUV 4:2:0 planes, on surfaces that are mapped
     /// unscaled to the output's origin.
@@ -619,7 +665,7 @@ impl GraphicsPipelineClient {
         let Some(late) = self.late.take() else {
             return;
         };
-        for region in &late.regions {
+        for region in &areas_without(&late.regions, &late.overdrawn) {
             let update = BitmapUpdate {
                 surface_id: late.surface_id,
                 destination_rectangle: region.clone(),
@@ -676,35 +722,49 @@ impl GraphicsPipelineClient {
         if regions.iter().any(|r| r.left >= r.right || r.top >= r.bottom) {
             return Some(picture);
         }
-        let replaces = self.late.as_ref().is_none_or(|old| {
-            old.surface_id == surface_id && old.regions.iter().all(|o| regions.iter().any(|new| covers(new, o)))
-        });
-        if !replaces {
-            self.paint_late();
+        // Of the picture kept so far, only what the new one doesn't cover has to be painted.
+        if let Some(mut old) = self.late.take() {
+            if old.surface_id == surface_id {
+                old.regions = areas_without(&areas_without(&old.regions, &old.overdrawn), &regions);
+            }
+            if !old.regions.is_empty() {
+                self.late = Some(old);
+                self.paint_late();
+            }
         }
         self.late = Some(LatePicture {
             surface_id,
             picture: Arc::new(picture),
             regions,
+            overdrawn: Vec::new(),
             committed: false,
         });
         None
     }
 
-    /// Whether the destination of `wire` lies outside every area that shows the kept picture.
-    fn is_beside_late(&self, wire: &crate::pdu::WireToSurface1Pdu) -> bool {
-        let to = &wire.destination_rectangle;
-        self.late.as_ref().is_none_or(|late| {
-            late.surface_id == wire.surface_id
-                && late
-                    .regions
-                    .iter()
-                    .all(|r| r.right <= to.left || to.right <= r.left || r.bottom <= to.top || to.bottom <= r.top)
-        })
+    /// `area` of a surface was painted over the kept picture, which no longer shows there once the
+    /// open frame is complete (until then the output doesn't have the new pixels).
+    fn overdraw_late(&mut self, surface_id: u16, area: &ExclusiveRectangle) {
+        if let Some(late) = self.late.as_mut().filter(|late| late.surface_id == surface_id) {
+            if late.regions.iter().any(|r| overlap(r, area)) {
+                late.overdrawn.push(area.clone());
+            }
+        }
     }
 
-    /// The open frame is complete: the late picture it brought is now part of the output.
+    /// The open frame is complete: the late picture it brought is now part of the output, and
+    /// what was painted over the late picture is as well.
     fn commit_late(&mut self) {
+        if let Some(late) = self.late.as_mut().filter(|late| !late.overdrawn.is_empty()) {
+            late.regions = areas_without(&late.regions, &core::mem::take(&mut late.overdrawn));
+            if late.regions.is_empty() {
+                self.late = None;
+            } else if late.regions.len() > MAX_LATE_REGIONS {
+                // Too scattered to be worth keeping.
+                late.committed = true;
+                self.paint_late();
+            }
+        }
         let Some(late) = self.late.as_mut().filter(|late| !late.committed) else {
             return;
         };
@@ -1145,8 +1205,10 @@ impl GraphicsPipelineClient {
             GfxPdu::StartFrame(_) | GfxPdu::EndFrame(_) => true,
             GfxPdu::WireToSurface1(wire) => match wire.codec_id {
                 Codec1Type::Avc420 => true,
-                // These paint exactly their destination: beside the kept picture they don't touch it.
-                Codec1Type::Planar | Codec1Type::Uncompressed => self.is_beside_late(wire),
+                // These paint exactly their destination, over the kept picture (`overdraw_late`).
+                Codec1Type::Planar | Codec1Type::Uncompressed => {
+                    self.late.as_ref().is_none_or(|late| late.surface_id == wire.surface_id)
+                }
                 _ => false,
             },
             _ => false,
@@ -2300,6 +2362,9 @@ impl GraphicsPipelineClient {
         };
 
         self.compositor.apply_bitmap(surface_id, dest_rect, &update.data);
+        if update.data.len() >= usize::from(dest_width) * usize::from(dest_height) * 4 {
+            self.overdraw_late(surface_id, dest_rect);
+        }
         self.handler.on_bitmap_updated(&update);
         Ok(())
     }
@@ -2686,6 +2751,9 @@ impl GraphicsPipelineClient {
 
         self.compositor
             .apply_bitmap(update.surface_id, &update.destination_rectangle, &update.data);
+        if update.data.len() >= usize::from(dest_width) * usize::from(dest_height) * 4 {
+            self.overdraw_late(update.surface_id, &update.destination_rectangle);
+        }
         self.handler.on_bitmap_updated(&update);
     }
 

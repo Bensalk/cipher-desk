@@ -8,7 +8,7 @@ import 'errors.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `approval`, `cancel_incoming_files`, `changed`, `clamped`, `describe_files`, `describe_size`, `disconnect`, `drive`, `ended`, `file_received`, `frame_ready`, `frame`, `from_core`, `keep_running`, `new`, `offer_local_clipboard`, `pause`, `pending_disconnect`, `picture`, `policy`, `poll`, `reconnect`, `reconnecting`, `region_pixels`, `remote_clipboard`, `resized`, `run`, `send_files`, `send_input`, `send`, `size`, `spawn`, `status`, `to_core`, `union`, `vnc`, `wait_for_approval`
+// These functions are ignored because they are not marked as `pub`: `add`, `approval`, `cancel_incoming_files`, `changed`, `clamped`, `describe_files`, `describe_size`, `disconnect`, `drive_loop`, `drive`, `ended`, `file_received`, `frame_ready`, `frame`, `from_core`, `keep_running`, `line`, `new`, `new`, `note_handoff`, `offer_local_clipboard`, `pause`, `pending_disconnect`, `picture`, `policy`, `poll`, `reconnect`, `reconnecting`, `remote_clipboard`, `resized`, `run`, `screen_parts`, `screen_pixels`, `send_files`, `send_input`, `send`, `size`, `spawn`, `status`, `to_core`, `union`, `video_note_text`, `video_note`, `video_note`, `vnc`, `wait_for_approval`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Command`, `Drive`, `Reconnect`, `Remote`, `Target`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
 
@@ -175,6 +175,10 @@ class SessionUpdate {
   final int width;
   final int height;
   final Uint8List rgba;
+
+  /// For `Frame` and `VideoFrame`: another part of the same picture follows;
+  /// they are to be shown together.
+  final bool more;
   final ErrorInfo? error;
   final String? text;
 
@@ -189,6 +193,7 @@ class SessionUpdate {
     required this.width,
     required this.height,
     required this.rgba,
+    required this.more,
     this.error,
     this.text,
   });
@@ -205,6 +210,7 @@ class SessionUpdate {
       width.hashCode ^
       height.hashCode ^
       rgba.hashCode ^
+      more.hashCode ^
       error.hashCode ^
       text.hashCode;
 
@@ -223,6 +229,7 @@ class SessionUpdate {
           width == other.width &&
           height == other.height &&
           rgba == other.rgba &&
+          more == other.more &&
           error == other.error &&
           text == other.text;
 }

@@ -263,6 +263,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// handed to the graphics chip as it came, without copying it again.
   final List<_Patch> _pending = [];
 
+  /// More parts of the newest picture are on their way; they are shown
+  /// together, never half a picture.
+  bool _morePartsFollow = false;
+
   /// Turns video pictures into screen colours on the graphics chip; null when
   /// it isn't needed or this device can't (then Rust does it).
   VideoColours? _colours;
@@ -634,6 +638,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           _height = u.height;
           // The whole new screen follows as one part.
           _pending.clear();
+          _morePartsFollow = false;
         });
       case UpdateKind.frame:
         _applyFrame(u);
@@ -752,13 +757,15 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   /// [colours] for a video picture still in its own colours.
   void _applyFrame(SessionUpdate u, {VideoColours? colours}) {
+    _morePartsFollow = u.more;
     if (_width == 0 || _height == 0) return;
-    if (u.width <= 0 || u.height <= 0) return;
     final patch = _Patch(u.x, u.y, u.width, u.height, u.rgba, colours);
-    if (!patch.complete) return;
-    // A part that covers the whole screen replaces everything before it.
-    if (patch.covers(_width, _height)) _pending.clear();
-    _pending.add(patch);
+    if (u.width > 0 && u.height > 0 && patch.complete) {
+      // A part that covers the whole screen replaces everything before it.
+      if (patch.covers(_width, _height)) _pending.clear();
+      _pending.add(patch);
+    }
+    if (_morePartsFollow || _pending.isEmpty) return;
     _screenStats.arrived(DateTime.now());
     _decode();
   }
@@ -767,7 +774,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// the graphics chip as received, and the graphics chip draws them over the
   /// picture already shown, in the order they came.
   void _decode() {
-    if (_decoding || _pending.isEmpty) return;
+    if (_decoding || _morePartsFollow || _pending.isEmpty) return;
     _decoding = true;
     final width = _width;
     final height = _height;

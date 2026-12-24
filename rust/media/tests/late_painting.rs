@@ -211,7 +211,9 @@ impl Random {
             }
             2..=5 => video(self.below(250) as u8, vec![rect(0, 0, W, H)]),
             _ => {
-                let regions = (0..=self.below(2)).map(|_| self.rect()).collect();
+                // Now and then many small ones, like a video with still squares.
+                let n = if self.below(4) == 0 { 40 } else { 2 };
+                let regions = (0..=self.below(n)).map(|_| self.rect()).collect();
                 video(self.below(250) as u8, regions)
             }
         }
@@ -238,7 +240,8 @@ fn late_painting_shows_the_same_as_painting_at_once() {
                 },
                 frame_id: frame,
             })];
-            for _ in 0..=rnd.below(2) {
+            let commands = if rnd.below(5) == 0 { 12 } else { 2 };
+            for _ in 0..=rnd.below(commands) {
                 pdus.push(rnd.command(frame));
             }
             pdus.push(GfxPdu::EndFrame(EndFramePdu { frame_id: frame }));

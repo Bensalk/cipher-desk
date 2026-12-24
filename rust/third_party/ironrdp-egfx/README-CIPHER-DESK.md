@@ -28,9 +28,10 @@ Changes from 0.5.1:
   keeps the newest video picture as decoded and converts it once, when the
   screen is ready for it, instead of copying every picture through the
   surface, the output and the session's picture. Anything else that needs the
-  surface's pixels (another surface command, a newer picture that does not
-  cover the kept one) paints the kept picture first, so the result is the
-  same; `rust/media/tests/late_painting.rs` compares both ways.
+  surface's pixels (another surface command) paints the kept picture first, a
+  newer picture paints what it does not cover of it, and Planar or
+  uncompressed bitmaps go over it, so the result is the same;
+  `rust/media/tests/late_painting.rs` compares both ways.
 - `src/server.rs`: `try_send_planar_regions` sends several Planar bitmaps as
   one frame (upstream has one per frame). The Host uses it for the exact
   copies of still screen parts (`rust/host/src/sharp.rs`).

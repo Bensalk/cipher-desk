@@ -2878,6 +2878,7 @@ impl SseDecode for crate::api::session::SessionUpdate {
         let mut var_width = <u16>::sse_decode(deserializer);
         let mut var_height = <u16>::sse_decode(deserializer);
         let mut var_rgba = <Vec<u8>>::sse_decode(deserializer);
+        let mut var_more = <bool>::sse_decode(deserializer);
         let mut var_error = <Option<crate::api::errors::ErrorInfo>>::sse_decode(deserializer);
         let mut var_text = <Option<String>>::sse_decode(deserializer);
         return crate::api::session::SessionUpdate {
@@ -2891,6 +2892,7 @@ impl SseDecode for crate::api::session::SessionUpdate {
             width: var_width,
             height: var_height,
             rgba: var_rgba,
+            more: var_more,
             error: var_error,
             text: var_text,
         };
@@ -3472,6 +3474,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::session::SessionUpdate {
             self.width.into_into_dart().into_dart(),
             self.height.into_into_dart().into_dart(),
             self.rgba.into_into_dart().into_dart(),
+            self.more.into_into_dart().into_dart(),
             self.error.into_into_dart().into_dart(),
             self.text.into_into_dart().into_dart(),
         ]
@@ -4018,6 +4021,7 @@ impl SseEncode for crate::api::session::SessionUpdate {
         <u16>::sse_encode(self.width, serializer);
         <u16>::sse_encode(self.height, serializer);
         <Vec<u8>>::sse_encode(self.rgba, serializer);
+        <bool>::sse_encode(self.more, serializer);
         <Option<crate::api::errors::ErrorInfo>>::sse_encode(self.error, serializer);
         <Option<String>>::sse_encode(self.text, serializer);
     }
