@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.45 (24 Dec 2026) — test build
+
+### Improved (host: needs Update on the sharing PC)
+- **Smoother video and quicker typing at the Video level.** The sharing PC now acts as soon as Windows says the screen changed, instead of looking again after a fixed rest. A playing video loses fewer pictures, a key press shows sooner on a quiet screen, and a still screen takes less work. Picture quality is unchanged.
+
 ## v1.2.44 (23 Dec 2026) — test build
 
 ### Improved (host: needs Update on the sharing PC)

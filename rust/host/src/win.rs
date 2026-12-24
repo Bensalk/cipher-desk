@@ -49,7 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CYSCREEN,
 };
 
-use crate::frames::{Area, Frame, FrameSource, Grab};
+use crate::frames::{Area, Frame, FrameSource, Grab, NewPicture};
 use crate::input::{Button, Input, InputSink};
 
 /// Makes this program aware of Windows display scaling (125 %, 150 %, ...).
@@ -513,11 +513,6 @@ fn pointer_area(p: PointerState, w: u16, h: u16) -> Option<crate::frames::Area> 
 /// Draws the mouse pointer into a picture grabbed by the graphics chip (it
 /// leaves the pointer out). Only the square around the pointer goes through
 /// GDI, so this stays cheap.
-fn draw_pointer_into(frame: &mut Frame) {
-    draw_pointer_at(frame, pointer_state());
-}
-
-/// [`draw_pointer_into`] for a pointer state read already.
 fn draw_pointer_at(frame: &mut Frame, pointer: Option<PointerState>) {
     let (w, h) = (i32::from(frame.width), i32::from(frame.height));
     let Some(p) = pointer else {
@@ -588,6 +583,8 @@ struct Duplicator {
     /// The copy texture holds a whole picture, so only changed parts need
     /// copying into it from now on.
     staging_full: bool,
+    /// How long the last [`Self::next_into`] waited for the screen to change.
+    waited: std::time::Duration,
 }
 
 impl Duplicator {
@@ -662,6 +659,7 @@ impl Duplicator {
                 width,
                 height,
                 staging_full: false,
+                waited: std::time::Duration::ZERO,
             })
         }
     }
@@ -688,11 +686,13 @@ impl Duplicator {
     ) -> anyhow::Result<Option<Option<Vec<Area>>>> {
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource: Option<IDXGIResource> = None;
+        let waiting = std::time::Instant::now();
         // SAFETY: `info` and `resource` are locals the call fills in.
         let acquired = unsafe {
             self.duplication
                 .AcquireNextFrame(wait_ms, &mut info, &mut resource)
         };
+        self.waited = waiting.elapsed();
         match acquired {
             Ok(()) => {}
             Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(None),
@@ -990,11 +990,62 @@ impl GraphicsCapture {
             }
             if let Some(last) = &self.last {
                 let mut frame = last.reuse_copy();
-                draw_pointer_into(&mut frame);
+                self.pointer = pointer_state();
+                draw_pointer_at(&mut frame, self.pointer);
                 return Ok(frame);
             }
         }
         gdi.capture()
+    }
+
+    /// [`FrameSource::capture_new`]: Windows wakes this up as soon as the
+    /// screen changes. Falls back to GDI (straight away) like
+    /// [`Self::capture`].
+    fn capture_new(
+        &mut self,
+        gdi: &mut ScreenCapture,
+        wait: std::time::Duration,
+    ) -> anyhow::Result<Option<NewPicture>> {
+        let until = std::time::Instant::now() + wait;
+        loop {
+            let started = std::time::Instant::now();
+            self.open_if_due(started);
+            let Some(d) = self.duplicator.as_mut() else {
+                return gdi.capture_new(wait);
+            };
+            let left = until.saturating_duration_since(started);
+            let left_ms = u32::try_from(left.as_millis()).unwrap_or(u32::MAX);
+            let new = match d.next_into(left_ms, &mut self.last) {
+                Ok(areas) => areas.is_some(),
+                Err(e) => {
+                    self.note(&e);
+                    self.duplicator = None;
+                    self.last = None;
+                    self.pointer = None;
+                    self.retry_at = Some(started + std::time::Duration::from_secs(1));
+                    return gdi.capture_new(wait);
+                }
+            };
+            let waited = d.waited;
+            let Some(last) = &self.last else {
+                // No picture from the graphics chip yet.
+                return gdi.capture_new(wait);
+            };
+            let pointer = pointer_state();
+            if new || pointer != self.pointer {
+                let mut frame = last.reuse_copy();
+                draw_pointer_at(&mut frame, pointer);
+                self.pointer = pointer;
+                return Ok(Some(NewPicture {
+                    frame,
+                    took: started.elapsed().saturating_sub(waited),
+                }));
+            }
+            // Time is up, or Windows woke us for something that doesn't show.
+            if left_ms == 0 {
+                return Ok(None);
+            }
+        }
     }
 
     /// Smoother capture: waits for Windows to report a change instead of
@@ -1105,6 +1156,23 @@ impl FrameSource for ServiceScreenCapture {
                 self.gdi.capture()
             }
             (None, _) => self.gdi.capture(),
+        }
+    }
+
+    fn capture_new(&mut self, wait: std::time::Duration) -> anyhow::Result<Option<NewPicture>> {
+        let desktop = crate::win_desktop::follow_input_desktop();
+        if let Err(e) = &desktop {
+            tracing::debug!(error = %e, "could not follow the input desktop");
+        }
+        match (&mut self.graphics, desktop) {
+            (Some(g), Ok(name)) if name.eq_ignore_ascii_case("Default") => {
+                g.capture_new(&mut self.gdi, wait)
+            }
+            (Some(g), _) => {
+                g.pause();
+                self.gdi.capture_new(wait)
+            }
+            (None, _) => self.gdi.capture_new(wait),
         }
     }
 

@@ -597,7 +597,7 @@ struct Stats {
     colours_ahead: u32,
     /// Rounds that found the same picture as before.
     same: u32,
-    /// Where the rest of the time went: waiting for the screen read, waiting
+    /// Where the rest of the time went: waiting for a new picture, waiting
     /// for the viewer's confirmation, and resting until the next round.
     wait_read: Duration,
     wait_viewer: Duration,
@@ -619,7 +619,7 @@ impl Stats {
             let secs = since.elapsed().as_secs_f64();
             let whole = u64::from(width) * u64::from(height);
             tracing::info!(
-                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%, pictures waited on the way avg {} ms, {} kbit/s got through, comparing avg {} ms, sending avg {} ms, exact copies: {} batches ({} squares, {} KB) and {} small changes, colours made ahead for {} pictures, the screen showed {:.1} new pictures/s, same picture again {} times, per second: {} ms waiting for the screen read, {} ms for the viewer, {} ms resting, processor: {}",
+                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%, pictures waited on the way avg {} ms, {} kbit/s got through, comparing avg {} ms, sending avg {} ms, exact copies: {} batches ({} squares, {} KB) and {} small changes, colours made ahead for {} pictures, the screen showed {:.1} new pictures/s, same picture again {} times, per second: {} ms waiting for a new picture, {} ms for the viewer, {} ms resting, processor: {}",
                 f64::from(self.pictures) / secs,
                 f64::from(self.sent) / secs,
                 self.grab.as_millis() / u128::from(self.grabs.max(1)),
@@ -799,6 +799,16 @@ impl VideoSender {
         if self.failed || self.surface.is_none() {
             return None;
         }
+        // The viewer closed its side of video while the screen was still.
+        if self
+            .link
+            .0
+            .lock()
+            .is_ok_and(|l| l.generation == self.generation && (!l.ready || l.surface.is_none()))
+        {
+            self.surface = None;
+            return self.last.take();
+        }
         let due = self.outstanding > 0 || self.repaint_due();
         if !due {
             return None;
@@ -813,6 +823,8 @@ impl VideoSender {
     /// Sends `frame` as video when the viewer and this computer can.
     /// `tries` counts earlier attempts at the same picture.
     pub(crate) fn send(&mut self, frame: Frame, tries: u32) -> Sent {
+        // This picture is newer than one still owed to the viewer.
+        self.pending = None;
         // Only ever for this one picture.
         let colours = self
             .colours
@@ -831,7 +843,10 @@ impl VideoSender {
                 }
                 _ => return Sent::NotVideo(frame),
             },
-            _ => return Sent::NotVideo(frame),
+            _ => {
+                self.surface = None;
+                return Sent::NotVideo(frame);
+            }
         };
         let (width, height) = (frame.width, frame.height);
         let needs_surface = self.surface.map(|(_, w, h)| (w, h)) != Some((width, height));

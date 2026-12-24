@@ -47,7 +47,7 @@ use ironrdp_server::{
 };
 use rdpv_core::secret::SecretString;
 
-pub use frames::{Area, Frame, FrameSource, Grab, SyntheticSource};
+pub use frames::{Area, Frame, FrameSource, Grab, NewPicture, SyntheticSource};
 pub use input::{Button, Input, InputSink, NoInput, RecordingSink};
 
 /// Shortest time between screen grabs while a viewer is connected (about 30
@@ -508,7 +508,19 @@ fn capture_loop<S: FrameSource + Send>(
         let helper = std::thread::Builder::new()
             .name("cipher-desk-capture-ahead".into())
             .spawn_scoped(scope, || {
-                ahead.run(|| source.lock().ok().map(|mut s| s.capture()));
+                ahead.run(|follows| {
+                    let mut s = source.lock().ok()?;
+                    if follows {
+                        return Some(s.capture_new(CAPTURE_INTERVAL));
+                    }
+                    let started = std::time::Instant::now();
+                    Some(s.capture().map(|frame| {
+                        Some(NewPicture {
+                            frame,
+                            took: started.elapsed(),
+                        })
+                    }))
+                });
             });
         if let Err(e) = &helper {
             tracing::warn!(error = %e, "screen read-ahead thread did not start");
@@ -548,6 +560,7 @@ fn capture_pictures<S: FrameSource + Send>(
     // the first whole screen, as the two travel separately.
     let mut whole_again_at: Option<std::time::Instant> = None;
     let mut slow_log = timing::SlowLog::default();
+    let mut pace = Pace::default();
     loop {
         // Fresh pictures only: wait until everything from the last grab has
         // been taken for sending (the encoder takes the next update only after
@@ -564,9 +577,8 @@ fn capture_pictures<S: FrameSource + Send>(
         }
         let waited = waiting.elapsed();
         let started = std::time::Instant::now();
-        // While video runs, the plain capture: the smoother one waits for
-        // Windows to report changes, which it does only now and then for a
-        // playing video, so video pictures were missed.
+        // While video runs, the read-ahead helper gets the pictures: each one
+        // as soon as the screen changes.
         let video_on = video.active();
         let read_ahead = if video_on {
             ahead.and_then(|a| a.take(AHEAD_MAX_AGE, video.wants_colours()))
@@ -581,11 +593,17 @@ fn capture_pictures<S: FrameSource + Send>(
             // itself took is what the timing summary shows.
             Some(read) => {
                 video.note_read_ahead(started.elapsed(), read.colours);
-                (
-                    read.frame
-                        .map(|frame| frames::Grab::Changed { frame, areas: None }),
-                    read.took,
-                )
+                match read.picture {
+                    Ok(Some(new)) => (
+                        Ok(frames::Grab::Changed {
+                            frame: new.frame,
+                            areas: None,
+                        }),
+                        new.took,
+                    ),
+                    Ok(None) => (Ok(frames::Grab::Unchanged), Duration::ZERO),
+                    Err(e) => (Err(e), Duration::ZERO),
+                }
             }
             None => {
                 let grab = match source.lock() {
@@ -598,7 +616,9 @@ fn capture_pictures<S: FrameSource + Send>(
                 (grab, started.elapsed())
             }
         };
-        video.note_grab(grabbed);
+        if matches!(grab, Ok(frames::Grab::Changed { .. })) {
+            video.note_grab(grabbed);
+        }
         if whole_again_at.is_some_and(|t| t <= std::time::Instant::now()) {
             whole_again_at = None;
             for update in differ.whole_again() {
@@ -633,6 +653,16 @@ fn capture_pictures<S: FrameSource + Send>(
                             return;
                         }
                     }
+                } else if video_on {
+                    // Parts that stopped moving still turn exact.
+                    video.sharpen();
+                    // The helper waited for a change already: look again
+                    // straight away (with a short stop, should a source
+                    // not wait at all).
+                    if started.elapsed() < SEND_WAIT_STEP {
+                        std::thread::sleep(SEND_WAIT_STEP);
+                    }
+                    continue;
                 }
             }
             Ok(frames::Grab::Changed { frame, areas }) => {
@@ -654,7 +684,7 @@ fn capture_pictures<S: FrameSource + Send>(
                         if matches!(sent, video::Sent::Video) {
                             video.sharpen();
                         }
-                        video.note_rest(continue_after(started));
+                        video.note_rest(pace.rest_after(started));
                         continue;
                     }
                     video::Sent::NotVideo(frame) => frame,
@@ -707,13 +737,44 @@ fn capture_pictures<S: FrameSource + Send>(
 const WHOLE_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Waits for what is left of the capture interval (grabbing takes time too).
-/// Returns how long that was.
-fn continue_after(started: std::time::Instant) -> Duration {
-    let resting = std::time::Instant::now();
+fn continue_after(started: std::time::Instant) {
     if let Some(rest) = CAPTURE_INTERVAL.checked_sub(started.elapsed()) {
         std::thread::sleep(rest);
     }
-    resting.elapsed()
+}
+
+/// Keeps video at one picture per [`CAPTURE_INTERVAL`] on average. A round
+/// that began late (its picture came late, or the one before took long) lets
+/// the next begin that much earlier, up to one interval: a fixed rest after
+/// each picture made a playing video miss every picture that came a little
+/// early.
+#[derive(Default)]
+struct Pace {
+    /// When the current round was allowed to begin.
+    due: Option<std::time::Instant>,
+}
+
+impl Pace {
+    /// When the round after the one that began at `started` may begin.
+    fn next(&mut self, started: std::time::Instant) -> std::time::Instant {
+        let next = match self.due {
+            Some(due) if due + CAPTURE_INTERVAL > started => due + CAPTURE_INTERVAL,
+            _ => started,
+        };
+        self.due = Some(next);
+        next
+    }
+
+    /// Rests until the next round may begin. Returns how long that was.
+    fn rest_after(&mut self, started: std::time::Instant) -> Duration {
+        let rest = self
+            .next(started)
+            .saturating_duration_since(std::time::Instant::now());
+        if !rest.is_zero() {
+            std::thread::sleep(rest);
+        }
+        rest
+    }
 }
 
 struct Updates {
@@ -730,6 +791,49 @@ impl RdpServerDisplayUpdates for Updates {
 
 #[cfg(test)]
 mod tests {
+    use super::{Pace, CAPTURE_INTERVAL};
+    use std::time::{Duration, Instant};
+
+    /// When rounds begin when each picture comes at `pictures` (ms) and
+    /// takes `work` ms.
+    fn rounds(pictures: impl Iterator<Item = u64>, work: u64) -> Vec<u64> {
+        let zero = Instant::now();
+        let at = |ms| zero + Duration::from_millis(ms);
+        let mut pace = Pace::default();
+        let mut free = zero;
+        let mut began = Vec::new();
+        for ms in pictures {
+            let started = free.max(at(ms));
+            began.push(started.duration_since(zero).as_millis() as u64);
+            free = pace
+                .next(started)
+                .max(started + Duration::from_millis(work));
+        }
+        began
+    }
+
+    #[test]
+    fn a_video_keeps_its_own_beat() {
+        // 30 pictures a second, each up to 8 ms early or late, 25 ms of work:
+        // no picture waits longer than it came early.
+        let comes = |n: u64| n * 34 + [0, 8, 3, 8, 0, 5][n as usize % 6];
+        let began = rounds((1..200).map(comes), 25);
+        for (n, began) in (1..200).zip(began) {
+            assert!(began - comes(n) <= 8, "picture {n}: {} {began}", comes(n));
+        }
+    }
+
+    #[test]
+    fn never_more_than_the_full_frame_rate_on_average() {
+        // New pictures all the time and no work: only the pace holds it back.
+        let began = rounds(std::iter::repeat_n(0, 300), 0);
+        let least = (300 - 3) * CAPTURE_INTERVAL.as_millis() as u64;
+        assert!(began[299] >= least, "{} < {least}", began[299]);
+        // After a quiet time, one picture may follow at once, not a burst.
+        let began = rounds([0, 5000, 5000, 5000, 5000].into_iter(), 0);
+        assert_eq!(began[1..], [5000, 5000, 5033, 5066]);
+    }
+
     #[test]
     fn generated_passwords_are_long_and_different() {
         let a = super::generate_password().map(|p| p.expose().to_owned());

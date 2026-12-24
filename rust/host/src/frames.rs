@@ -107,12 +107,32 @@ pub enum Grab {
     },
 }
 
+/// A picture from [`FrameSource::capture_new`].
+pub struct NewPicture {
+    pub frame: Frame,
+    /// How long reading it took, without the waiting before it.
+    pub took: std::time::Duration,
+}
+
 /// Something that can capture the screen.
 pub trait FrameSource: Send {
     /// Size of the screen in pixels.
     fn size(&mut self) -> (u16, u16);
     /// Captures the screen now.
     fn capture(&mut self) -> anyhow::Result<Frame>;
+    /// Waits up to `wait` for the screen to change, then captures it at once.
+    /// `None`: it did not change since the last picture this source gave
+    /// (with any of its functions). Default, for a source that can't tell: a
+    /// capture straight away.
+    fn capture_new(&mut self, wait: std::time::Duration) -> anyhow::Result<Option<NewPicture>> {
+        let _ = wait;
+        let started = std::time::Instant::now();
+        let frame = self.capture()?;
+        Ok(Some(NewPicture {
+            frame,
+            took: started.elapsed(),
+        }))
+    }
     /// The newest picture, and where it changed when the source can tell.
     /// May wait a little for the screen to change. Default: a full capture.
     fn grab(&mut self) -> anyhow::Result<Grab> {

@@ -765,6 +765,111 @@ fn video_level_turns_exact_when_the_screen_is_still() {
     assert_eq!(wrong, 0, "pixels still differ. Log:\n{}", video_log());
 }
 
+/// A screen that says itself when it changed, like the graphics chip capture
+/// on Windows: [`DetailedPicture`], upside down after each switch.
+struct TellsChanges {
+    picture: DetailedPicture,
+    switches: Arc<std::sync::atomic::AtomicUsize>,
+    given: Option<usize>,
+}
+
+impl rdpv_host::FrameSource for TellsChanges {
+    fn size(&mut self) -> (u16, u16) {
+        self.picture.size()
+    }
+
+    fn capture(&mut self) -> anyhow::Result<rdpv_host::Frame> {
+        let now = self.switches.load(std::sync::atomic::Ordering::SeqCst);
+        self.given = Some(now);
+        let mut frame = self.picture.capture()?;
+        if now % 2 == 1 {
+            let row = usize::from(frame.width) * 4;
+            frame.bgra = frame
+                .bgra
+                .chunks_exact(row)
+                .rev()
+                .flatten()
+                .copied()
+                .collect();
+        }
+        Ok(frame)
+    }
+
+    fn capture_new(&mut self, wait: Duration) -> anyhow::Result<Option<rdpv_host::NewPicture>> {
+        let until = Instant::now() + wait;
+        while self.given == Some(self.switches.load(std::sync::atomic::Ordering::SeqCst)) {
+            if Instant::now() >= until {
+                return Ok(None);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(Some(rdpv_host::NewPicture {
+            frame: self.capture()?,
+            took: Duration::ZERO,
+        }))
+    }
+}
+
+/// A screen that is still for long stretches: each change reaches the viewer
+/// and turns exact, though the Host is told "nothing changed" in between.
+#[test]
+fn video_level_follows_a_screen_that_tells_its_changes() {
+    video_log(); // starts collecting
+    let picture = DetailedPicture {
+        width: 320,
+        height: 192,
+    };
+    let upright = picture.rgb();
+    let upside_down: Vec<_> = upright.chunks_exact(320).rev().flatten().copied().collect();
+    let switches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let r = start_with(TellsChanges {
+        picture,
+        switches: Arc::clone(&switches),
+        given: None,
+    });
+    let mut s = connect(params_with(
+        r.port,
+        &r.password,
+        Some(r.fingerprint.clone()),
+        Quality::Video,
+    ))
+    .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
+    for round in 0..4 {
+        let expected = if round % 2 == 0 {
+            &upright
+        } else {
+            &upside_down
+        };
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut wrong = usize::MAX;
+        while Instant::now() < deadline && (wrong > 0 || (cfg!(windows) && !s.showing_video())) {
+            for e in s.poll().0 {
+                if let SessionEvent::Ended(err) = e {
+                    panic!("session ended: {err:?}");
+                }
+            }
+            wrong = expected
+                .iter()
+                .zip(s.frame().chunks_exact(4))
+                .filter(|(want, px)| want[..] != px[..3])
+                .count();
+        }
+        assert_eq!(
+            wrong,
+            0,
+            "change {round}: pixels still differ. Log:\n{}",
+            video_log()
+        );
+        // Still for a while, then the next change.
+        let quiet = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < quiet {
+            s.poll();
+        }
+        switches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    s.disconnect();
+}
+
 /// "Video" level and a resolution change: the viewer gets the new size and,
 /// on Windows, video pictures again.
 #[test]
