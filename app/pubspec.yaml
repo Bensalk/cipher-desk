@@ -1,7 +1,7 @@
 name: cipher_desk
 description: "Secure open-source RDP remote desktop viewer for Windows, Linux and Android."
 publish_to: 'none'
-version: 1.2.45+99
+version: 1.2.46+100
 
 environment:
   sdk: ^3.11.0
@@ -29,3 +29,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  # Small programs for the graphics chip.
+  shaders:
+    - shaders/video.frag

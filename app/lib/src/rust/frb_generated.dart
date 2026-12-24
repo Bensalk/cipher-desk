@@ -150,6 +150,7 @@ abstract class RustLibApi extends BaseApi {
     required PictureQuality quality,
     required bool shareScreen,
     required String authCode,
+    required bool chipColours,
   });
 
   Stream<SessionUpdate> crateApiSessionRdpSessionStartVnc({
@@ -183,6 +184,7 @@ abstract class RustLibApi extends BaseApi {
     required PictureQuality quality,
     required bool shareScreen,
     required String authCode,
+    required bool chipColours,
   });
 
   void crateApiSessionRdpSessionSyncLockKeys({
@@ -725,6 +727,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required PictureQuality quality,
     required bool shareScreen,
     required String authCode,
+    required bool chipColours,
   }) {
     final sink = RustStreamSink<SessionUpdate>();
     unawaited(
@@ -749,6 +752,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             sse_encode_picture_quality(quality, serializer);
             sse_encode_bool(shareScreen, serializer);
             sse_encode_String(authCode, serializer);
+            sse_encode_bool(chipColours, serializer);
             sse_encode_StreamSink_session_update_Sse(sink, serializer);
             pdeCallFfi(
               generalizedFrbRustBinding,
@@ -777,6 +781,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             quality,
             shareScreen,
             authCode,
+            chipColours,
             sink,
           ],
           apiImpl: this,
@@ -804,6 +809,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "quality",
           "shareScreen",
           "authCode",
+          "chipColours",
           "sink",
         ],
       );
@@ -931,6 +937,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required PictureQuality quality,
     required bool shareScreen,
     required String authCode,
+    required bool chipColours,
   }) {
     final sink = RustStreamSink<SessionUpdate>();
     unawaited(
@@ -955,6 +962,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             sse_encode_picture_quality(quality, serializer);
             sse_encode_bool(shareScreen, serializer);
             sse_encode_String(authCode, serializer);
+            sse_encode_bool(chipColours, serializer);
             sse_encode_StreamSink_session_update_Sse(sink, serializer);
             pdeCallFfi(
               generalizedFrbRustBinding,
@@ -983,6 +991,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             quality,
             shareScreen,
             authCode,
+            chipColours,
             sink,
           ],
           apiImpl: this,
@@ -1010,6 +1019,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "quality",
           "shareScreen",
           "authCode",
+          "chipColours",
           "sink",
         ],
       );
@@ -3865,7 +3875,8 @@ class RdpSessionImpl extends RustOpaque implements RdpSession {
   /// Connects on a worker thread; updates arrive on `sink` (a Dart stream).
   /// The password is used for this connection only and never stored here.
   /// `pins_path` is the certificate pin file in the app's private data folder.
-  /// Can be called once per handle.
+  /// Can be called once per handle. `chip_colours`: the UI's graphics chip
+  /// turns video pictures into screen colours ([`UpdateKind::VideoFrame`]).
   Stream<SessionUpdate> start({
     required String host,
     required int port,
@@ -3880,6 +3891,7 @@ class RdpSessionImpl extends RustOpaque implements RdpSession {
     required PictureQuality quality,
     required bool shareScreen,
     required String authCode,
+    required bool chipColours,
   }) => RustLib.instance.api.crateApiSessionRdpSessionStart(
     that: this,
     host: host,
@@ -3895,6 +3907,7 @@ class RdpSessionImpl extends RustOpaque implements RdpSession {
     quality: quality,
     shareScreen: shareScreen,
     authCode: authCode,
+    chipColours: chipColours,
   );
 
   /// Connects with the VNC method (no username; no clipboard or certificate).
@@ -3943,6 +3956,7 @@ class RdpSessionImpl extends RustOpaque implements RdpSession {
     required PictureQuality quality,
     required bool shareScreen,
     required String authCode,
+    required bool chipColours,
   }) => RustLib.instance.api.crateApiSessionRdpSessionStartWithSavedPassword(
     that: this,
     connectionId: connectionId,
@@ -3958,6 +3972,7 @@ class RdpSessionImpl extends RustOpaque implements RdpSession {
     quality: quality,
     shareScreen: shareScreen,
     authCode: authCode,
+    chipColours: chipColours,
   );
 
   /// Sends the viewer's lock-key state to the host so both keyboards are in

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:cipher_desk/main.dart';
 import 'package:cipher_desk/platform/session_service.dart';
+import 'package:cipher_desk/session/video_colours.dart';
 import 'package:cipher_desk/src/rust/api/errors.dart';
 import 'package:cipher_desk/src/rust/frb_generated.dart';
 import 'package:cipher_desk/state/persistence.dart';
@@ -67,6 +68,19 @@ void main() {
     await tester.pumpAndSettle();
     return store;
   }
+
+  // Video is shown on Windows; Linux runs the same engine code. (Android has
+  // no video yet, and its emulator's graphics are not worth a verdict.)
+  testWidgets('the graphics chip makes the right video colours', (tester) async {
+    await tester.runAsync(() async {
+      final colours = await VideoColours.load();
+      expect(colours, isNotNull, reason: VideoColours.note);
+      for (final part in [VideoPlanes(0, 0, 1920, 1080), VideoPlanes(641, 33, 703, 511)]) {
+        final off = await colours!.largestError(part, VideoColours.noise(part.bytes, part.width));
+        expect(off, lessThanOrEqualTo(1), reason: '${part.width} x ${part.height}');
+      }
+    });
+  }, skip: Platform.isAndroid);
 
   testWidgets('empty state and new-connection form', (tester) async {
     await start(tester);

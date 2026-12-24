@@ -8,7 +8,7 @@ import 'errors.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `approval`, `cancel_incoming_files`, `changed`, `clamped`, `describe_files`, `describe_size`, `disconnect`, `drive`, `ended`, `file_received`, `frame_ready`, `frame`, `from_core`, `keep_running`, `new`, `offer_local_clipboard`, `pause`, `pending_disconnect`, `policy`, `poll`, `reconnect`, `reconnecting`, `region_pixels`, `remote_clipboard`, `resized`, `run`, `send_files`, `send_input`, `send`, `size`, `spawn`, `status`, `to_core`, `union`, `vnc`, `wait_for_approval`
+// These functions are ignored because they are not marked as `pub`: `approval`, `cancel_incoming_files`, `changed`, `clamped`, `describe_files`, `describe_size`, `disconnect`, `drive`, `ended`, `file_received`, `frame_ready`, `frame`, `from_core`, `keep_running`, `new`, `offer_local_clipboard`, `pause`, `pending_disconnect`, `picture`, `policy`, `poll`, `reconnect`, `reconnecting`, `region_pixels`, `remote_clipboard`, `resized`, `run`, `send_files`, `send_input`, `send`, `size`, `spawn`, `status`, `to_core`, `union`, `vnc`, `wait_for_approval`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Command`, `Drive`, `Reconnect`, `Remote`, `Target`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
 
@@ -63,7 +63,8 @@ abstract class RdpSession implements RustOpaqueInterface {
   /// Connects on a worker thread; updates arrive on `sink` (a Dart stream).
   /// The password is used for this connection only and never stored here.
   /// `pins_path` is the certificate pin file in the app's private data folder.
-  /// Can be called once per handle.
+  /// Can be called once per handle. `chip_colours`: the UI's graphics chip
+  /// turns video pictures into screen colours ([`UpdateKind::VideoFrame`]).
   Stream<SessionUpdate> start({
     required String host,
     required int port,
@@ -78,6 +79,7 @@ abstract class RdpSession implements RustOpaqueInterface {
     required PictureQuality quality,
     required bool shareScreen,
     required String authCode,
+    required bool chipColours,
   });
 
   /// Connects with the VNC method (no username; no clipboard or certificate).
@@ -114,6 +116,7 @@ abstract class RdpSession implements RustOpaqueInterface {
     required PictureQuality quality,
     required bool shareScreen,
     required String authCode,
+    required bool chipColours,
   });
 
   /// Sends the viewer's lock-key state to the host so both keyboards are in
@@ -267,4 +270,9 @@ enum UpdateKind {
   /// A copy of incoming files was cancelled from this side (the partial
   /// file was removed; anything already fully received was kept).
   filesCancelled,
+
+  /// Changed pixels like `Frame`, still in the video's own colours: `rgba`
+  /// holds them as described in `rust/core/src/planes.rs`. Only sent when
+  /// the session was started with `chip_colours`.
+  videoFrame,
 }

@@ -27,6 +27,7 @@ pub mod fsutil;
 pub mod input;
 pub mod logging;
 pub mod pins;
+pub mod planes;
 pub mod policy;
 pub mod portable;
 pub mod profiles;

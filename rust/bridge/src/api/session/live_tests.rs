@@ -160,6 +160,7 @@ fn start_logged(addr: SocketAddr, h: &Host, capture: Option<Capture>) -> io::Res
         quality: super::PictureQuality::Balanced,
         share_screen: false,
         auth_code: String::new(),
+        chip_colours: false,
     };
     let password = SecretString::new(h.password.clone());
     let (ctx, crx) = mpsc::channel();

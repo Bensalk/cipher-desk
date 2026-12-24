@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.46 (24 Dec 2026) — test build
+
+### Improved (viewer)
+- **Smoother full-screen video on slower computers.** At the Video level, the viewer's graphics chip now turns video pictures into screen colours, which the processor did before, and less than half as much data goes to the screen. Colours are the same. Cipher Desk first checks the graphics chip with a small test picture; if the result is not right, the processor does it as before. The Report Problem log says which one is used.
+
 ## v1.2.45 (24 Dec 2026) — test build
 
 ### Improved (host: needs Update on the sharing PC)

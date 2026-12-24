@@ -60,6 +60,10 @@ pub enum UpdateKind {
     /// A copy of incoming files was cancelled from this side (the partial
     /// file was removed; anything already fully received was kept).
     FilesCancelled,
+    /// Changed pixels like `Frame`, still in the video's own colours: `rgba`
+    /// holds them as described in `rust/core/src/planes.rs`. Only sent when
+    /// the session was started with `chip_colours`.
+    VideoFrame,
 }
 
 /// Something the UI should show. Only the fields named for its `kind` are set.
@@ -176,6 +180,19 @@ impl SessionUpdate {
         }
     }
 
+    /// `pixels` of `r`: in the video's own colours when they are a video
+    /// picture and the graphics chip makes the screen colours
+    /// (`chip_colours`), else as finished screen colours.
+    fn picture(r: Region, pixels: ScreenPixels, chip_colours: bool) -> Self {
+        match chip_colours.then(|| pixels.planes()).flatten() {
+            Some(planes) => Self {
+                kind: UpdateKind::VideoFrame,
+                ..Self::frame(r, planes)
+            },
+            None => Self::frame(r, pixels.into_rgba()),
+        }
+    }
+
     fn ended(error: Option<ConnectionError>) -> Self {
         Self {
             error: error.map(error_info),
@@ -216,7 +233,8 @@ impl RdpSession {
     /// Connects on a worker thread; updates arrive on `sink` (a Dart stream).
     /// The password is used for this connection only and never stored here.
     /// `pins_path` is the certificate pin file in the app's private data folder.
-    /// Can be called once per handle.
+    /// Can be called once per handle. `chip_colours`: the UI's graphics chip
+    /// turns video pictures into screen colours ([`UpdateKind::VideoFrame`]).
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         &self,
@@ -233,6 +251,7 @@ impl RdpSession {
         quality: PictureQuality,
         share_screen: bool,
         auth_code: String,
+        chip_colours: bool,
         sink: StreamSink<SessionUpdate>,
     ) {
         let target = Target {
@@ -249,6 +268,7 @@ impl RdpSession {
             quality,
             share_screen,
             auth_code,
+            chip_colours,
         };
         self.spawn(target, Some(SecretString::new(password)), None, sink);
     }
@@ -272,6 +292,7 @@ impl RdpSession {
         quality: PictureQuality,
         share_screen: bool,
         auth_code: String,
+        chip_colours: bool,
         sink: StreamSink<SessionUpdate>,
     ) {
         let target = Target {
@@ -288,6 +309,7 @@ impl RdpSession {
             quality,
             share_screen,
             auth_code,
+            chip_colours,
         };
         self.spawn(target, None, Some(connection_id), sink);
     }
@@ -580,6 +602,8 @@ struct Target {
     share_screen: bool,
     /// The 6-digit authenticator code the user typed, or empty.
     auth_code: String,
+    /// The UI's graphics chip turns video pictures into screen colours.
+    chip_colours: bool,
 }
 
 impl Target {
@@ -598,6 +622,7 @@ impl Target {
             quality: PictureQuality::Balanced,
             share_screen: false,
             auth_code: String::new(),
+            chip_colours: false,
         }
     }
 }
@@ -696,6 +721,7 @@ fn run(target: &Target, password: SecretString, send: Send<'_>, rx: &Receiver<Co
         quality,
         share_screen,
         auth_code,
+        chip_colours,
     } = target;
     let (port, width, height) = (*port, *width, *height);
     let fail = |e: ConnectionError| {
@@ -726,6 +752,7 @@ fn run(target: &Target, password: SecretString, send: Send<'_>, rx: &Receiver<Co
                 rx,
                 idle,
                 policy.max_auto_reconnects,
+                false,
             ),
             Err(f) => fail(f.error()),
         };
@@ -808,6 +835,7 @@ fn run(target: &Target, password: SecretString, send: Send<'_>, rx: &Receiver<Co
         rx,
         idle,
         policy.max_auto_reconnects,
+        *chip_colours,
     );
 }
 
@@ -819,9 +847,10 @@ fn keep_running(
     rx: &Receiver<Command>,
     idle: Option<Duration>,
     max_reconnects: u8,
+    chip_colours: bool,
 ) {
     loop {
-        match drive(session, send, rx, idle) {
+        match drive(session, send, rx, idle, chip_colours) {
             Drive::Ended(err) => {
                 send(SessionUpdate::ended(err));
                 return;
@@ -958,13 +987,20 @@ fn wait_for_approval(rx: &Receiver<Command>) -> Option<bool> {
     }
 }
 
-fn drive(s: Remote, send: Send<'_>, rx: &Receiver<Command>, idle_limit: Option<Duration>) -> Drive {
+fn drive(
+    s: Remote,
+    send: Send<'_>,
+    rx: &Receiver<Command>,
+    idle_limit: Option<Duration>,
+    chip_colours: bool,
+) -> Drive {
     // Updates go to the screen from a helper thread, in order, so this loop
     // never waits while a big picture is handed over: it goes straight back
     // to reading and confirming the next pictures. One picture is handed
     // over at a time; changes that arrive meanwhile are gathered and sent
     // as one picture when the helper is free. The helper also turns video
-    // pictures into screen colours, so only pictures that are shown are.
+    // pictures into screen colours, so only pictures that are shown are;
+    // or it hands them over as they are, when the graphics chip does that.
     let (tx, updates) = std::sync::mpsc::channel::<Handover>();
     let busy = std::sync::atomic::AtomicBool::new(false);
     let gone = std::sync::atomic::AtomicBool::new(false);
@@ -978,15 +1014,17 @@ fn drive(s: Remote, send: Send<'_>, rx: &Receiver<Command>, idle_limit: Option<D
                     let (update, picture) = match handover {
                         Handover::Update(update) => (update, None),
                         Handover::Picture(r, pixels) => {
-                            let update = SessionUpdate::frame(r, pixels.into_rgba());
+                            let update = SessionUpdate::picture(r, pixels, chip_colours);
                             let picture = (started.elapsed(), update.rgba.len());
                             (update, Some(picture))
                         }
                     };
+                    let for_chip = matches!(update.kind, UpdateKind::VideoFrame);
                     if !send(update) {
                         gone.store(true, std::sync::atomic::Ordering::Release);
                     }
                     if let Some((colours, bytes)) = picture {
+                        timing.chip += u32::from(for_chip);
                         timing.add(started.elapsed(), colours, bytes);
                         busy.store(false, std::sync::atomic::Ordering::Release);
                     }
@@ -1019,6 +1057,8 @@ enum Handover {
 struct HandoverTiming {
     since: std::time::Instant,
     count: u32,
+    /// Of those, handed over for the graphics chip to colour.
+    chip: u32,
     total: Duration,
     longest: Duration,
     colours: Duration,
@@ -1032,6 +1072,7 @@ impl HandoverTiming {
         Self {
             since: std::time::Instant::now(),
             count: 0,
+            chip: 0,
             total: Duration::ZERO,
             longest: Duration::ZERO,
             colours: Duration::ZERO,
@@ -1057,12 +1098,13 @@ impl HandoverTiming {
     fn line(&self, elapsed: Duration) -> String {
         let count = self.count.max(1);
         format!(
-            "screen hand-over: {:.1} pictures/s handed to the app, avg {} ms each (longest {} ms, screen colours avg {} ms), {} KB each",
+            "screen hand-over: {:.1} pictures/s handed to the app, avg {} ms each (longest {} ms, screen colours avg {} ms), {} KB each, {} coloured by the graphics chip",
             f64::from(self.count) / elapsed.as_secs_f64().max(0.001),
             (self.total / count).as_millis(),
             self.longest.as_millis(),
             (self.colours / count).as_millis(),
             self.bytes / count as usize / 1000,
+            self.chip,
         )
     }
 }
@@ -1420,6 +1462,7 @@ mod tests {
     #[test]
     fn handover_timing_line_reads_well() {
         let mut t = HandoverTiming::new();
+        t.chip += 1;
         t.add(
             Duration::from_millis(10),
             Duration::from_millis(4),
@@ -1433,7 +1476,7 @@ mod tests {
         let line = t.line(Duration::from_secs(1));
         assert_eq!(
             line,
-            "screen hand-over: 2.0 pictures/s handed to the app, avg 20 ms each (longest 30 ms, screen colours avg 6 ms), 8100 KB each"
+            "screen hand-over: 2.0 pictures/s handed to the app, avg 20 ms each (longest 30 ms, screen colours avg 6 ms), 8100 KB each, 1 coloured by the graphics chip"
         );
     }
 

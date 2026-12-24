@@ -26,6 +26,7 @@ import '../session/scancodes.dart';
 import '../session/soft_keyboard.dart';
 import '../session/touch_spot.dart';
 import '../session/touch_taps.dart';
+import '../session/video_colours.dart';
 import '../src/rust/api/errors.dart';
 import '../src/rust/api/info.dart' show coreSummary;
 import '../src/rust/api/log.dart' as rust_log;
@@ -262,6 +263,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// handed to the graphics chip as it came, without copying it again.
   final List<_Patch> _pending = [];
 
+  /// Turns video pictures into screen colours on the graphics chip; null when
+  /// it isn't needed or this device can't (then Rust does it).
+  VideoColours? _colours;
+
   /// What reaches this device's screen, summed up every 5 s for Report
   /// Problem (numbers only).
   final ScreenStats _screenStats = ScreenStats();
@@ -496,6 +501,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   Future<void> _start() async {
     rust_log.sessionLogClear(); // fresh log for each connection attempt
     final pinsPath = widget.pinsPath;
+    if (widget.profile.quality == PictureQuality.video) {
+      _colours = await VideoColours.load();
+    }
     if (!mounted) return;
     final (w, h) = desktopSizeFor(View.of(context).physicalSize, phoneOrTablet: _isAndroid);
     // Clipboard is text-only and off for VNC; the method decides.
@@ -560,6 +568,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             quality: widget.profile.quality,
             shareScreen: widget.profile.method == ConnectionMethod.shareScreen,
             authCode: widget.authCode,
+            chipColours: _colours != null,
           )
         : _session.start(
             host: widget.profile.host,
@@ -575,6 +584,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             quality: widget.profile.quality,
             shareScreen: widget.profile.method == ConnectionMethod.shareScreen,
             authCode: widget.authCode,
+            chipColours: _colours != null,
           );
     _sub = stream.listen(_onUpdate, onError: (_) => _onEnded(null));
   }
@@ -627,6 +637,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         });
       case UpdateKind.frame:
         _applyFrame(u);
+      case UpdateKind.videoFrame:
+        _applyFrame(u, colours: _colours);
       case UpdateKind.ended:
         _onEnded(u.error);
       case UpdateKind.remoteClipboard:
@@ -738,10 +750,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   (String, String)? _changedFingerprints;
 
-  void _applyFrame(SessionUpdate u) {
+  /// [colours] for a video picture still in its own colours.
+  void _applyFrame(SessionUpdate u, {VideoColours? colours}) {
     if (_width == 0 || _height == 0) return;
-    if (u.width <= 0 || u.height <= 0 || u.rgba.length < u.width * u.height * 4) return;
-    final patch = _Patch(u.x, u.y, u.width, u.height, u.rgba);
+    if (u.width <= 0 || u.height <= 0) return;
+    final patch = _Patch(u.x, u.y, u.width, u.height, u.rgba, colours);
+    if (!patch.complete) return;
     // A part that covers the whole screen replaces everything before it.
     if (patch.covers(_width, _height)) _pending.clear();
     _pending.add(patch);
@@ -783,11 +797,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
           Paint()..color = const Color(0xFF000000),
         );
-      } else {
+      } else if (!parts.first.covers(width, height)) {
         canvas.drawImage(base, Offset.zero, paint);
       }
       for (var i = 0; i < parts.length; i++) {
-        canvas.drawImage(images[i], Offset(parts[i].x.toDouble(), parts[i].y.toDouble()), paint);
+        parts[i].draw(canvas, images[i], paint);
       }
       final picture = recorder.endRecording();
       final img = picture.toImageSync(width, height);
@@ -898,6 +912,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _noteScreen();
     if (_screenLines.isNotEmpty) {
       if (!content.endsWith('\n')) content += '\n';
+      content += '\nVideo colours are made by: ${VideoColours.note}\n';
       content += '\nScreen on this device (UTC, every 5 s while pictures change):\n';
       content += '${_screenLines.join('\n')}\n';
     }
@@ -2347,20 +2362,40 @@ class _CodeDialogState extends State<_CodeDialog> {
 
 /// One changed part of the remote screen, as received.
 class _Patch {
-  _Patch(this.x, this.y, this.width, this.height, this.rgba);
+  _Patch(this.x, this.y, this.width, this.height, this.bytes, this.colours);
 
   final int x;
   final int y;
   final int width;
   final int height;
-  final Uint8List rgba;
+
+  /// Screen colours (RGBA), or the video's own colours when [colours] is set.
+  final Uint8List bytes;
+  final VideoColours? colours;
+
+  late final VideoPlanes _planes = VideoPlanes(x, y, width, height);
+
+  /// All bytes for its size are there.
+  bool get complete => bytes.length >= (colours == null ? width * height * 4 : _planes.bytes);
 
   bool covers(int screenWidth, int screenHeight) =>
       x <= 0 && y <= 0 && x + width >= screenWidth && y + height >= screenHeight;
 
+  /// Puts the bytes on the graphics chip.
   Future<ui.Image> decode() {
+    if (colours != null) return VideoColours.upload(_planes, bytes);
     final done = Completer<ui.Image>();
-    ui.decodeImageFromPixels(rgba, width, height, ui.PixelFormat.rgba8888, done.complete);
+    ui.decodeImageFromPixels(bytes, width, height, ui.PixelFormat.rgba8888, done.complete);
     return done.future;
+  }
+
+  /// Draws this part at its place; [image] comes from [decode].
+  void draw(Canvas canvas, ui.Image image, Paint paint) {
+    final colours = this.colours;
+    if (colours != null) {
+      colours.draw(canvas, _planes, image);
+    } else {
+      canvas.drawImage(image, Offset(x.toDouble(), y.toDouble()), paint);
+    }
   }
 }

@@ -626,6 +626,7 @@ fn wire__crate__api__session__RdpSession_start_impl(
             let api_quality = <crate::api::session::PictureQuality>::sse_decode(&mut deserializer);
             let api_share_screen = <bool>::sse_decode(&mut deserializer);
             let api_auth_code = <String>::sse_decode(&mut deserializer);
+            let api_chip_colours = <bool>::sse_decode(&mut deserializer);
             let api_sink = <StreamSink<
                 crate::api::session::SessionUpdate,
                 flutter_rust_bridge::for_generated::SseCodec,
@@ -663,6 +664,7 @@ fn wire__crate__api__session__RdpSession_start_impl(
                             api_quality,
                             api_share_screen,
                             api_auth_code,
+                            api_chip_colours,
                             api_sink,
                         );
                     })?;
@@ -843,6 +845,7 @@ fn wire__crate__api__session__RdpSession_start_with_saved_password_impl(
             let api_quality = <crate::api::session::PictureQuality>::sse_decode(&mut deserializer);
             let api_share_screen = <bool>::sse_decode(&mut deserializer);
             let api_auth_code = <String>::sse_decode(&mut deserializer);
+            let api_chip_colours = <bool>::sse_decode(&mut deserializer);
             let api_sink = <StreamSink<
                 crate::api::session::SessionUpdate,
                 flutter_rust_bridge::for_generated::SseCodec,
@@ -880,6 +883,7 @@ fn wire__crate__api__session__RdpSession_start_with_saved_password_impl(
                             api_quality,
                             api_share_screen,
                             api_auth_code,
+                            api_chip_colours,
                             api_sink,
                         );
                     })?;
@@ -2973,6 +2977,7 @@ impl SseDecode for crate::api::session::UpdateKind {
             9 => crate::api::session::UpdateKind::FilesIncoming,
             10 => crate::api::session::UpdateKind::Reconnecting,
             11 => crate::api::session::UpdateKind::FilesCancelled,
+            12 => crate::api::session::UpdateKind::VideoFrame,
             _ => unreachable!("Invalid variant for UpdateKind: {}", inner),
         };
     }
@@ -3545,6 +3550,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::session::UpdateKind {
             Self::FilesIncoming => 9.into_dart(),
             Self::Reconnecting => 10.into_dart(),
             Self::FilesCancelled => 11.into_dart(),
+            Self::VideoFrame => 12.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4086,6 +4092,7 @@ impl SseEncode for crate::api::session::UpdateKind {
                 crate::api::session::UpdateKind::FilesIncoming => 9,
                 crate::api::session::UpdateKind::Reconnecting => 10,
                 crate::api::session::UpdateKind::FilesCancelled => 11,
+                crate::api::session::UpdateKind::VideoFrame => 12,
                 _ => {
                     unimplemented!("");
                 }

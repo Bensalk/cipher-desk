@@ -403,6 +403,10 @@ fn video_wanted(quality: Quality) -> bool {
 /// How long the host has to start video before the viewer says it didn't.
 const VIDEO_START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Video areas with at least this many pixels are worth handing to the
+/// graphics chip unconverted ([`ScreenPixels::planes`]).
+const PLANES_FROM_PIXELS: u32 = 128 * 128;
+
 /// Pixels of a screen area (see [`Session::screen_pixels`]).
 pub enum ScreenPixels {
     /// RGBA rows.
@@ -422,6 +426,20 @@ impl ScreenPixels {
             Self::Ready(rgba) => rgba,
             Self::Video { picture, area } => picture.region_to_rgba(&area),
         }
+    }
+
+    /// The area of a video picture in the video's own colours, for a
+    /// graphics chip to convert (see [`crate::planes`]). `None` for anything
+    /// else, and for areas so small that the chip would not save anything.
+    pub fn planes(&self) -> Option<Vec<u8>> {
+        let Self::Video { picture, area } = self else {
+            return None;
+        };
+        let pixels = u32::from(area.right.saturating_sub(area.left))
+            * u32::from(area.bottom.saturating_sub(area.top));
+        (pixels >= PLANES_FROM_PIXELS)
+            .then(|| crate::planes::pack(picture, area))
+            .flatten()
     }
 }
 
