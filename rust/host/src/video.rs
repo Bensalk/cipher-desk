@@ -27,6 +27,7 @@ use ironrdp_svc::ChannelFlags;
 use crate::ahead::Colours;
 use crate::frames::{Frame, Shot};
 use crate::sharp::{self, Batches, Tiles};
+use crate::slow_line::{Look, SlowLine};
 
 /// Quality hint sent with each picture (0-100) and the matching H.264
 /// quantiser hint; viewers only use them for statistics.
@@ -274,7 +275,7 @@ pub(crate) struct PictureRate {
 
 impl PictureRate {
     /// `confirmed` pictures were confirmed since the last look.
-    fn note(&mut self, now: Instant, confirmed: usize) {
+    pub(crate) fn note(&mut self, now: Instant, confirmed: usize) {
         self.any |= confirmed > 0;
         let Some(last) = self.last_look.replace(now) else {
             return;
@@ -292,7 +293,7 @@ impl PictureRate {
     }
 
     /// Pictures a second, once the viewer confirms and enough time passed.
-    fn per_second(&self) -> Option<f32> {
+    pub(crate) fn per_second(&self) -> Option<f32> {
         let total: Duration = self.looks.iter().map(|&(d, _)| d).sum();
         if !self.any || total < SPEED_AFTER {
             return None;
@@ -307,7 +308,7 @@ impl PictureRate {
 /// second ([`in_flight_for`]) on a slower viewer or line is only a queue, and
 /// every picture and key waits behind it. Never more than that window, and
 /// that window as long as the speed is unknown or high.
-fn pictures_on_the_way(line_ms: Option<f32>, per_second: Option<f32>) -> u32 {
+pub(crate) fn pictures_on_the_way(line_ms: Option<f32>, per_second: Option<f32>) -> u32 {
     let most = in_flight_for(line_ms);
     match (line_ms, per_second) {
         (Some(ms), Some(speed)) if speed < FAST_PICTURES_PER_SECOND => {
@@ -418,6 +419,10 @@ pub(crate) struct RateControl {
     sent: u64,
     /// Steps taken (for the timing summary).
     pub(crate) steps: u32,
+    /// Smaller pictures while the line is full.
+    slow_line: SlowLine,
+    /// Pictures skipped since its last look.
+    skipped_since_look: u32,
 }
 
 impl RateControl {
@@ -434,6 +439,8 @@ impl RateControl {
             calm_since: now,
             sent: 0,
             steps: 0,
+            slow_line: SlowLine::default(),
+            skipped_since_look: 0,
         }
     }
 
@@ -476,6 +483,37 @@ impl RateControl {
     /// A picture was skipped because the viewer was behind.
     pub(crate) fn note_skipped(&mut self) {
         self.skipped += 1;
+        self.skipped_since_look += 1;
+    }
+
+    /// True while pictures are kept small for a full line.
+    pub(crate) fn limited(&self) -> bool {
+        self.slow_line.limited()
+    }
+
+    /// A look at the viewer's confirmations (`confirmed` pictures since the
+    /// last one). `floor`: the least it may ask for. Returns the new rate when
+    /// it changed.
+    pub(crate) fn look(
+        &mut self,
+        now: Instant,
+        line: LineState,
+        confirmed: usize,
+        floor: u32,
+    ) -> Option<u32> {
+        let look = Look {
+            at: now,
+            queue_ms: line.queue_ms,
+            through: line.delivered_bps,
+            confirmed: u32::try_from(confirmed).unwrap_or(u32::MAX),
+            skipped: std::mem::take(&mut self.skipped_since_look),
+        };
+        let floor = floor.clamp(self.min, self.max);
+        self.bitrate = self.slow_line.update(look, self.bitrate, floor, self.max)?;
+        self.steps += 1;
+        // The other rule starts from here.
+        self.calm_since = now;
+        Some(self.bitrate)
     }
 
     /// Looks at the average round trip (ms, if known). Returns the new rate
@@ -526,6 +564,12 @@ impl RateControl {
         // viewer or a long but steady round trip fills that wait without the
         // line being full. Counting skips here pushed the rate down to the
         // floor (and kept it there) on lines with room to spare.
+        // While pictures are kept small for the line, that rule decides
+        // ([`Self::look`]), except when answers take very long.
+        if self.limited() && round_trip.is_none_or(|rtt| rtt <= VERY_SLOW_MS) {
+            self.calm_since = now;
+            return None;
+        }
         if slow {
             self.calm_since = now;
             if !line_full {
@@ -581,6 +625,8 @@ struct Stats {
     round_trip: Option<f32>,
     /// Bits per second the encoder aimed for at the end.
     kbps: u32,
+    /// Pictures are kept small for a full line.
+    limited: bool,
     /// Rate changes in this period.
     rate_steps: u32,
     /// Time pictures waited on the way (ms), summed per look.
@@ -629,7 +675,7 @@ impl Stats {
             let secs = since.elapsed().as_secs_f64();
             let whole = u64::from(width) * u64::from(height);
             tracing::info!(
-                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%, pictures waited on the way avg {} ms, {} kbit/s got through, comparing avg {} ms, sending avg {} ms, exact copies: {} batches ({} squares, {} KB) and {} small changes, colours made ahead for {} pictures, {} pictures stayed on the graphics chip, the screen showed {:.1} new pictures/s, same picture again {} times, per second: {} ms waiting for a new picture, {} ms for the viewer, {} ms resting, processor: {}",
+                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes{}), skipped {} pictures waiting for the viewer, changed area avg {}%, pictures waited on the way avg {} ms, {} kbit/s got through, comparing avg {} ms, sending avg {} ms, exact copies: {} batches ({} squares, {} KB) and {} small changes, colours made ahead for {} pictures, {} pictures stayed on the graphics chip, the screen showed {:.1} new pictures/s, same picture again {} times, per second: {} ms waiting for a new picture, {} ms for the viewer, {} ms resting, processor: {}",
                 f64::from(self.pictures) / secs,
                 f64::from(self.sent) / secs,
                 self.grab.as_millis() / u128::from(self.grabs.max(1)),
@@ -641,6 +687,7 @@ impl Stats {
                 (self.bytes as f64 / 1024.0 / secs).round(),
                 self.kbps,
                 self.rate_steps,
+                if self.limited { ", small for a full line" } else { "" },
                 self.waits,
                 self.area * 100 / (whole.max(1) * u64::from(self.sent.max(1))),
                 if self.queue_checks == 0 {
@@ -676,6 +723,7 @@ impl Stats {
         *self = Self {
             since: Some(Instant::now()),
             kbps: self.kbps,
+            limited: self.limited,
             cpu: std::mem::take(&mut self.cpu),
             ..Self::default()
         };
@@ -1001,6 +1049,14 @@ impl VideoSender {
                     }
                     self.stats.delivered_sum += state.delivered_bps;
                     self.stats.delivered_checks += 1;
+                    let floor = rdpv_media::start_bitrate(width, height) / 2;
+                    let new = self
+                        .rate
+                        .as_mut()
+                        .and_then(|r| r.look(now, state, round_trips.len(), floor));
+                    if let Some(bitrate) = new {
+                        self.use_rate(bitrate);
+                    }
                 }
             }
             // Exact copies on their way don't take a picture's place.
@@ -1071,7 +1127,7 @@ impl VideoSender {
                         // A new size keeps what was learned about the line.
                         Some(rate) => {
                             rate.set_bounds(min, max);
-                            let _ = e.set_bitrate(rate.bitrate());
+                            let _ = e.set_bitrate(rate.bitrate(), rate.limited());
                         }
                         None => {
                             self.rate =
@@ -1356,9 +1412,30 @@ impl VideoSender {
         let Some(bitrate) = rate.update(Instant::now(), round_trip) else {
             return;
         };
+        self.use_rate(bitrate);
+    }
+
+    /// The encoder aims for `bitrate` from now on.
+    fn use_rate(&mut self, bitrate: u32) {
+        let (limited, steps) = self
+            .rate
+            .as_ref()
+            .map_or((false, 0), |r| (r.limited(), r.steps));
+        if limited != self.stats.limited {
+            self.stats.limited = limited;
+            tracing::info!(
+                kbps = bitrate / 1000,
+                "video: {}",
+                if limited {
+                    "the line is full, moving pictures get smaller"
+                } else {
+                    "moving pictures get their full size again"
+                }
+            );
+        }
         self.stats.rate_steps += 1;
         if let Some(encoder) = self.encoder.as_mut() {
-            if !encoder.set_bitrate(bitrate) && rate.steps == 1 {
+            if !encoder.set_bitrate(bitrate, limited) && steps == 1 {
                 tracing::info!("video: this encoder keeps its starting rate");
             }
             self.stats.kbps = encoder.bitrate() / 1000;
@@ -1674,6 +1751,31 @@ mod tests {
         assert_eq!(rate.bitrate(), 11_000_000);
         // A very slow answer counts as a full line whatever was sent.
         assert_eq!(rate.update(at(13_000), Some(1500.0)), Some(7_700_000));
+    }
+
+    #[test]
+    fn a_full_line_makes_pictures_smaller_even_when_skipping_holds_sending_back() {
+        // From a real log: the most allowed, 4.9 Mbit/s getting through, 15
+        // pictures skipped a second. The usual rule never saw a full line.
+        let t0 = Instant::now();
+        let mut rate = RateControl::new(11_400_000, 500_000, 11_400_000, t0);
+        let mut lowest = rate.bitrate();
+        for i in 1..=20u64 {
+            let now = t0 + Duration::from_millis(500 * i);
+            rate.note_sent(4_900_000 / 8 / 2);
+            assert_eq!(rate.update(now, Some(300.0)), None);
+            (0..7).for_each(|_| rate.note_skipped());
+            let line = LineState {
+                queue_ms: Some(250.0),
+                delivered_bps: 4_900_000.0,
+            };
+            if let Some(new) = rate.look(now, line, 6 + usize::from(i > 6) * 4, 1_296_000) {
+                lowest = lowest.min(new);
+            }
+        }
+        assert!(rate.limited());
+        assert_eq!(lowest, 4_900_000);
+        assert_eq!(rate.bitrate(), 4_900_000);
     }
 
     #[test]

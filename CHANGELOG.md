@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.49 (24 Dec 2026) — test build
+
+### Improved (host: needs Update on the sharing PC)
+- **Smoother and quicker over a weak internet line.** At the Video level, when the line was full, the sharing PC went on making pictures at full size, so few of them arrived and typing and clicks waited behind them. Now moving pictures get smaller while the line is full, so more of them arrive, sooner. They look slightly softer meanwhile; still text and icons stay exact. It goes back to full size when the line allows, and undoes itself if smaller pictures don't help. Good lines are not affected.
+
 ## v1.2.48 (24 Dec 2026) — test build
 
 ### Improved (host: needs Update on the sharing PC)

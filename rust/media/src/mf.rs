@@ -66,11 +66,12 @@ const OUTPUT_WAIT: Duration = Duration::from_millis(150);
 const KEY_FRAME_EVERY: u32 = 150;
 
 /// [`crate::max_quantiser`] for the padded size the encoder works at.
-fn max_quantiser_for(bitrate: u32, width: u32, height: u32) -> u32 {
+fn max_quantiser_for(bitrate: u32, width: u32, height: u32, slow_line: bool) -> u32 {
     crate::max_quantiser(
         bitrate,
         u16::try_from(width).unwrap_or(u16::MAX),
         u16::try_from(height).unwrap_or(u16::MAX),
+        slow_line,
     )
 }
 
@@ -612,13 +613,13 @@ impl Encoder {
 
     /// Changes the bits per second while encoding. False when the encoder
     /// does not take a new rate (it keeps the old one).
-    pub(crate) fn set_bitrate(&mut self, bitrate: u32) -> bool {
+    pub(crate) fn set_bitrate(&mut self, bitrate: u32, slow_line: bool) -> bool {
         self.bitrate = bitrate;
         let Some(api) = self.current.codec.as_ref() else {
             return false;
         };
         let taken = set_codec_value(api, &CODECAPI_AVEncCommonMeanBitRate, bitrate);
-        let qp = max_quantiser_for(bitrate, self.width, self.height);
+        let qp = max_quantiser_for(bitrate, self.width, self.height, slow_line);
         if qp != self.current.max_qp && set_codec_value(api, &CODECAPI_AVEncVideoMaxQP, qp) {
             self.current.max_qp = qp;
         }
@@ -728,7 +729,7 @@ impl OpenEncoder {
                 );
             }
             let _ = set_codec_value(api, &CODECAPI_AVEncCommonMeanBitRate, bitrate);
-            let qp = max_quantiser_for(bitrate, width, height);
+            let qp = max_quantiser_for(bitrate, width, height, false);
             if set_codec_value(api, &CODECAPI_AVEncVideoMaxQP, qp) {
                 max_qp = qp;
             }

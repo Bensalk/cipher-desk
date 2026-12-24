@@ -24,6 +24,7 @@ pub mod identity;
 pub mod input;
 mod limiter;
 mod sharp;
+mod slow_line;
 mod timing;
 mod video;
 pub use limiter::is_tailnet_or_local;
