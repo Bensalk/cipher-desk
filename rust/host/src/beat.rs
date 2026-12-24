@@ -1,0 +1,399 @@
+//! How many pictures a second go out as video: 30, or 60 when the screen
+//! really shows that many and everything on the way keeps up (this computer,
+//! the line and the viewer). Nobody has to choose: 60 is tried when the signs
+//! are good, and left again, with the picture as sharp as before, as soon as
+//! something can't keep up.
+
+use std::time::{Duration, Instant};
+
+/// Shortest time between pictures at the usual 30 a second.
+pub(crate) const USUAL: Duration = Duration::from_millis(33);
+/// ... and at 60 a second (a little less than a 60 Hz screen's own time, or
+/// a picture would be missed now and then).
+const FAST: Duration = Duration::from_millis(16);
+
+/// How often [`Beat`] looks at how things go.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// 60 is tried after this many good looks in a row.
+const GOOD_LOOKS: u32 = 4;
+/// ... and left after this many bad ones (good ones count against them).
+const BAD_LOOKS: u32 = 2;
+/// New pictures a second on the screen that make 60 worthwhile, and below
+/// which it no longer is.
+const SCREEN_FAST: f64 = 45.0;
+const SCREEN_USUAL: f64 = 40.0;
+/// Looks in a row at a slower screen before going back to 30.
+const SLOWER_LOOKS: u32 = 6;
+/// Pictures a second that must go out before more are tried.
+const FULL_USUAL: f64 = 25.0;
+/// Longest work per picture (ms) with which trying makes sense. A bit more
+/// than 60 a second allow: graphics chips get faster with more to do.
+const WORK_TO_TRY_MS: f64 = 20.0;
+/// Share of the screen's pictures that must go out at 60.
+const KEEPS_UP: f64 = 0.8;
+/// Pictures skipped in one look, and waiting on the way, that show the viewer
+/// or the line is behind.
+const SKIPPED: u32 = 2;
+const WAITING_MS: f32 = 50.0;
+/// After 60 did not work: how long until it is tried again (doubling).
+const HOLD: Duration = Duration::from_secs(30);
+const HOLD_MOST: Duration = Duration::from_secs(8 * 60);
+/// 60 worked this long: the next time it doesn't is a new story.
+const WORKED: Duration = Duration::from_secs(60);
+
+/// Why the pace changed, for the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Change {
+    /// 60 a second from now on.
+    Up,
+    /// Back to 30: the screen shows fewer pictures.
+    ScreenSlower,
+    /// Back to 30: this computer makes fewer pictures than that.
+    HostBehind,
+    /// Back to 30: the viewer or the line is behind.
+    ViewerBehind,
+}
+
+impl Change {
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            Self::Up => "up to 60 pictures a second",
+            Self::ScreenSlower => "back to 30 pictures a second, the screen shows fewer",
+            Self::HostBehind => "back to 30 pictures a second, this computer can't make 60",
+            Self::ViewerBehind => {
+                "back to 30 pictures a second, the viewer or the line can't take 60"
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Beat {
+    fast: bool,
+    /// When this pace began.
+    since: Instant,
+    last_look: Instant,
+    /// The screen's own picture count at the last look.
+    screen: u32,
+    /// Since the last look: pictures dealt with, the work on them, pictures
+    /// skipped because the viewer was behind, and waiting on the way.
+    pictures: u32,
+    work: Duration,
+    skipped: u32,
+    waiting_ms: Option<f32>,
+    good: u32,
+    bad: u32,
+    slower: u32,
+    hold: Duration,
+    not_before: Option<Instant>,
+}
+
+impl Beat {
+    pub(crate) fn new(now: Instant, screen: u32) -> Self {
+        Self {
+            fast: false,
+            since: now,
+            last_look: now,
+            screen,
+            pictures: 0,
+            work: Duration::ZERO,
+            skipped: 0,
+            waiting_ms: None,
+            good: 0,
+            bad: 0,
+            slower: 0,
+            hold: HOLD,
+            not_before: None,
+        }
+    }
+
+    pub(crate) const fn fast(&self) -> bool {
+        self.fast
+    }
+
+    /// Shortest time between two pictures now.
+    pub(crate) const fn interval(&self) -> Duration {
+        if self.fast {
+            FAST
+        } else {
+            USUAL
+        }
+    }
+
+    /// A picture was dealt with, which took `work` (without waiting for the
+    /// viewer).
+    pub(crate) fn note_picture(&mut self, work: Duration) {
+        self.pictures += 1;
+        self.work += work;
+    }
+
+    /// A picture was skipped: the viewer was behind.
+    pub(crate) fn note_skipped(&mut self) {
+        self.skipped += 1;
+    }
+
+    /// How long pictures wait on their way, beyond the line's own time.
+    pub(crate) fn note_waiting(&mut self, ms: f32) {
+        self.waiting_ms = Some(ms);
+    }
+
+    /// Looks at how things go, every [`LOOK_EVERY`]. `screen`: the running
+    /// count of new pictures the screen has shown.
+    pub(crate) fn look(&mut self, now: Instant, screen: u32) -> Option<Change> {
+        let secs = now.saturating_duration_since(self.last_look).as_secs_f64();
+        if secs < LOOK_EVERY.as_secs_f64() {
+            return None;
+        }
+        self.last_look = now;
+        let shown = f64::from(screen.wrapping_sub(self.screen)) / secs;
+        self.screen = screen;
+        let pictures = std::mem::take(&mut self.pictures);
+        let sent = f64::from(pictures) / secs;
+        let work_ms =
+            std::mem::take(&mut self.work).as_secs_f64() * 1000.0 / f64::from(pictures.max(1));
+        let skipped = std::mem::take(&mut self.skipped);
+        let waiting = self.waiting_ms.take().is_some_and(|ms| ms > WAITING_MS);
+
+        if !self.fast {
+            let good = shown >= SCREEN_FAST
+                && sent >= FULL_USUAL
+                && work_ms <= WORK_TO_TRY_MS
+                && skipped == 0
+                && !waiting
+                && self.not_before.is_none_or(|t| now >= t);
+            self.good = if good { self.good + 1 } else { 0 };
+            if self.good < GOOD_LOOKS {
+                return None;
+            }
+            self.set(true, now);
+            return Some(Change::Up);
+        }
+
+        // The first look at a new pace still holds some of the old one.
+        if now.saturating_duration_since(self.since) < LOOK_EVERY * 2 {
+            return None;
+        }
+        self.slower = if shown < SCREEN_USUAL {
+            self.slower + 1
+        } else {
+            0
+        };
+        if self.slower >= SLOWER_LOOKS {
+            self.set(false, now);
+            return Some(Change::ScreenSlower);
+        }
+        let viewer_behind = skipped >= SKIPPED || waiting;
+        let host_behind = shown >= SCREEN_USUAL && sent < shown.min(60.0) * KEEPS_UP;
+        if !viewer_behind && !host_behind {
+            self.bad = self.bad.saturating_sub(1);
+            return None;
+        }
+        self.bad += 1;
+        if self.bad < BAD_LOOKS {
+            return None;
+        }
+        self.did_not_work(now);
+        Some(if viewer_behind {
+            Change::ViewerBehind
+        } else {
+            Change::HostBehind
+        })
+    }
+
+    /// The line is full: at 60 pictures a second, fewer pictures help before
+    /// less sharp ones do. True when that was still possible.
+    pub(crate) fn give_way(&mut self, now: Instant) -> bool {
+        if self.fast {
+            self.did_not_work(now);
+            return true;
+        }
+        false
+    }
+
+    fn did_not_work(&mut self, now: Instant) {
+        if now.saturating_duration_since(self.since) >= WORKED {
+            self.hold = HOLD;
+        }
+        self.not_before = Some(now + self.hold);
+        self.hold = (self.hold * 2).min(HOLD_MOST);
+        self.set(false, now);
+    }
+
+    fn set(&mut self, fast: bool, now: Instant) {
+        self.fast = fast;
+        self.since = now;
+        (self.good, self.bad, self.slower) = (0, 0, 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    /// A screen, a host and a viewer, half a second at a time.
+    struct Bench {
+        beat: Beat,
+        now: Instant,
+        screen: u32,
+        changes: Vec<(f64, Change)>,
+        start: Instant,
+    }
+
+    impl Bench {
+        fn new() -> Self {
+            let start = Instant::now();
+            Self {
+                beat: Beat::new(start, u32::MAX - 100),
+                now: start,
+                screen: u32::MAX - 100,
+                changes: Vec::new(),
+                start,
+            }
+        }
+
+        /// `secs` seconds of a screen with `shown` new pictures a second, a
+        /// host that needs `work_ms` for each, and a viewer that takes `takes`
+        /// a second.
+        fn run(&mut self, secs: u32, shown: f64, work_ms: f64, takes: f64) -> &mut Self {
+            for _ in 0..secs * 2 {
+                self.now += LOOK_EVERY;
+                self.screen = self.screen.wrapping_add((shown / 2.0) as u32);
+                let pace = if self.beat.fast() { 60.0 } else { 30.0 };
+                let made = shown.min(pace).min(1000.0 / work_ms);
+                let sent = made.min(takes);
+                for _ in 0..(sent / 2.0) as u32 {
+                    self.beat
+                        .note_picture(Duration::from_secs_f64(work_ms / 1000.0));
+                }
+                for _ in 0..((made - sent) / 2.0) as u32 {
+                    self.beat.note_skipped();
+                }
+                if let Some(c) = self.beat.look(self.now, self.screen) {
+                    let at = self.now.duration_since(self.start).as_secs_f64();
+                    self.changes.push((at, c));
+                }
+            }
+            self
+        }
+
+        fn kinds(&self) -> Vec<Change> {
+            self.changes.iter().map(|c| c.1).collect()
+        }
+    }
+
+    #[test]
+    fn a_60_video_on_fast_computers_gets_60_and_keeps_it() {
+        let mut b = Bench::new();
+        b.run(300, 60.0, 8.0, 200.0);
+        assert_eq!(b.kinds(), [Change::Up]);
+        assert!(b.changes[0].0 <= 3.0, "{:?}", b.changes);
+        assert_eq!(b.beat.interval(), FAST);
+        // The next video has 30 a second.
+        b.run(10, 30.0, 8.0, 200.0);
+        assert_eq!(b.kinds(), [Change::Up, Change::ScreenSlower]);
+        // That was no failure: 60 may come back at once.
+        b.run(4, 60.0, 8.0, 200.0);
+        assert!(b.beat.fast());
+    }
+
+    #[test]
+    fn a_144_hz_screen_gets_60_too() {
+        let mut b = Bench::new();
+        b.run(60, 144.0, 8.0, 200.0);
+        assert_eq!(b.kinds(), [Change::Up]);
+    }
+
+    #[test]
+    fn a_30_video_or_a_slow_host_never_leaves_30() {
+        // 30 a second; and the times per picture of a small office computer.
+        for (shown, work) in [(30.0, 5.0), (60.0, 25.0), (60.0, 40.0)] {
+            let mut b = Bench::new();
+            b.run(120, shown, work, 200.0);
+            assert_eq!(b.kinds(), [], "{shown} {work}");
+            assert_eq!(b.beat.interval(), USUAL);
+        }
+    }
+
+    #[test]
+    fn a_host_or_viewer_that_can_not_keep_up_goes_back_soon_and_tries_less_often() {
+        for (work, takes, why) in [
+            // Looks fast enough to try, but makes only 53 x 0.8 of 60.
+            (22.0_f64.min(20.0), 40.0, Change::ViewerBehind),
+            (8.0, 45.0, Change::ViewerBehind),
+        ] {
+            let mut b = Bench::new();
+            b.run(600, 60.0, work, takes);
+            let ups: Vec<f64> = b
+                .changes
+                .iter()
+                .filter(|c| c.1 == Change::Up)
+                .map(|c| c.0)
+                .collect();
+            assert!((2..=6).contains(&ups.len()), "{:?}", b.changes);
+            for pair in b.changes.chunks(2) {
+                let [up, down] = pair else { continue };
+                assert_eq!((up.1, down.1), (Change::Up, why));
+                assert!(down.0 - up.0 <= 2.0, "{:?}", b.changes);
+            }
+            // Ever longer in between.
+            for w in ups.windows(3) {
+                assert!(w[2] - w[1] > (w[1] - w[0]) * 1.5, "{ups:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_host_that_turns_out_too_slow_goes_back() {
+        let mut b = Bench::new();
+        b.run(3, 60.0, 15.0, 200.0);
+        assert!(b.beat.fast());
+        // Another program takes the graphics chip.
+        b.run(2, 60.0, 28.0, 200.0);
+        assert_eq!(b.kinds(), [Change::Up, Change::HostBehind]);
+    }
+
+    #[test]
+    fn pictures_that_wait_on_the_way_end_60() {
+        let mut b = Bench::new();
+        b.run(4, 60.0, 8.0, 200.0);
+        assert!(b.beat.fast());
+        for _ in 0..2 {
+            b.beat.note_waiting(120.0);
+            b.run(1, 60.0, 8.0, 200.0);
+            b.beat.note_waiting(120.0);
+        }
+        b.run(1, 60.0, 8.0, 200.0);
+        // One bad look now and then is forgiven, as here ...
+        assert!(b.beat.fast());
+        // ... two in a row are not.
+        for _ in 0..2 {
+            b.beat.note_waiting(120.0);
+            b.now += LOOK_EVERY;
+            b.screen = b.screen.wrapping_add(30);
+            (0..30).for_each(|_| b.beat.note_picture(Duration::from_millis(8)));
+            let _ = b.beat.look(b.now, b.screen);
+        }
+        assert!(!b.beat.fast());
+    }
+
+    #[test]
+    fn a_full_line_loses_pictures_before_sharpness() {
+        let mut b = Bench::new();
+        assert!(!b.beat.give_way(b.now), "30 is the least");
+        b.run(4, 60.0, 8.0, 200.0);
+        assert!(b.beat.give_way(b.now));
+        assert_eq!(b.beat.interval(), USUAL);
+        // Not tried again right away.
+        b.run(20, 60.0, 8.0, 200.0);
+        assert!(!b.beat.fast());
+    }
+
+    #[test]
+    fn a_still_screen_changes_nothing() {
+        let mut b = Bench::new();
+        b.run(60, 2.0, 8.0, 200.0);
+        assert_eq!(b.kinds(), []);
+    }
+}

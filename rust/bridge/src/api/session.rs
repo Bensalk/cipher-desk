@@ -1409,10 +1409,10 @@ fn describe_size(bytes: u64) -> String {
     }
 }
 
-/// Shortest time between two screen updates sent to the UI (up to about 60
-/// per second). Video at 30 pictures a second arrives every ~33 ms with some
-/// jitter; a 33 ms gap here would drop a picture whenever one came early.
-const FRAME_INTERVAL: Duration = Duration::from_millis(15);
+/// Shortest time between two screen updates sent to the UI. Video at 60
+/// pictures a second arrives every ~17 ms with some jitter; a 17 ms gap here
+/// would drop a picture whenever one came early.
+const FRAME_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Longest a change is held back while the host is still sending more. Long
 /// enough for a big update (a window opening in lossless quality) to arrive
@@ -1458,7 +1458,7 @@ mod frame_pacing_tests {
 
     #[test]
     fn never_faster_than_the_frame_interval() {
-        assert!(!frame_ready(true, true, MS(10), Some(MS(500))));
+        assert!(!frame_ready(true, true, MS(8), Some(MS(500))));
     }
 
     #[test]

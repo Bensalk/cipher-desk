@@ -87,9 +87,9 @@ pub fn take_buffer(len: usize) -> Vec<u8> {
     vec![0; len]
 }
 
-/// New screen pictures Windows made since the last look (graphics chip
-/// capture only), for the video timing summary: a video with 24 pictures a
-/// second can't be sent any faster than that.
+/// Running count (it wraps) of the new screen pictures Windows made (graphics
+/// chip capture only), for the video timing summary and for choosing 30 or 60
+/// pictures a second: a video with 24 can't be sent any faster than that.
 pub(crate) static SCREEN_PICTURES: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 

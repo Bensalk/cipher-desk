@@ -2,6 +2,14 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.50 (25 Dec 2026) — test build
+
+### Added (host: needs Update on the sharing PC)
+- **Automatic 30 or 60 pictures a second.** At the Video level, when the screen really shows about 60 new pictures a second (a 60 fps video, scrolling) and the sharing PC, the line and the viewer all keep up, video goes out at 60 a second. If one of them can't keep up, it returns to 30 by itself, before the picture gets less sharp, and tries again later. There is nothing to set. The log says when it changes and why.
+
+### Changed
+- **Moving pictures no longer get smaller on a full line** (added in v1.2.49): on a real mobile line it made them smaller too early, didn't return to full size, and hardly more pictures arrived.
+
 ## v1.2.49 (24 Dec 2026) — test build
 
 ### Improved (host: needs Update on the sharing PC)

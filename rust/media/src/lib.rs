@@ -113,27 +113,22 @@ pub fn max_bitrate(width: u16, height: u16) -> u32 {
 /// `bitrate` on a `width` x `height` screen. With plenty of bits, a limit
 /// keeps text sharp instead of letting the encoder save bits it was
 /// allowed to use; on a slow line the limit goes, so the line is not
-/// overrun. `slow_line`: the line is full, so pictures may be a little
-/// rougher whatever the rate; with the sharpest limit they would hardly get
-/// any smaller.
+/// overrun. 51 means no limit (H.264's largest quantiser).
 #[must_use]
-pub fn max_quantiser(bitrate: u32, width: u16, height: u16, slow_line: bool) -> u32 {
+pub fn max_quantiser(bitrate: u32, width: u16, height: u16) -> u32 {
     let start = start_bitrate(width, height);
-    if bitrate >= start && !slow_line {
+    if bitrate >= start {
         SHARP_QUANTISER
     } else if bitrate >= start / 2 {
         FAIR_QUANTISER
     } else {
-        ROUGH_QUANTISER
+        NO_QUANTISER_LIMIT
     }
 }
 
 /// Quantiser limits for [`max_quantiser`] (lower is sharper).
 const SHARP_QUANTISER: u32 = 23;
 const FAIR_QUANTISER: u32 = 29;
-/// Only for lines that hardly carry anything.
-const ROUGH_QUANTISER: u32 = 35;
-/// No limit (H.264's largest quantiser).
 pub const NO_QUANTISER_LIMIT: u32 = 51;
 
 /// What one [`VideoEncoder::encode`] call gave back.
@@ -165,8 +160,6 @@ pub struct VideoEncoder {
     /// See [`TEST_FAILING_ENCODER`].
     fail_for_test: bool,
     bitrate: u32,
-    /// The line is full: see [`max_quantiser`].
-    slow_line: bool,
     /// The graphics chip it takes pictures from without a detour through
     /// memory (see [`Self::move_to_chip`]).
     chip: Option<Arc<chip::Chip>>,
@@ -209,7 +202,6 @@ impl VideoEncoder {
                 nv12: Vec::new(),
                 fail_for_test,
                 bitrate,
-                slow_line: false,
                 chip: None,
                 inner,
             })
@@ -248,13 +240,12 @@ impl VideoEncoder {
     /// Changes the bits per second from the next picture on (kept between
     /// [`min_bitrate`] and [`max_bitrate`]). False when the encoder can't
     /// change it while running.
-    pub fn set_bitrate(&mut self, bitrate: u32, slow_line: bool) -> bool {
+    pub fn set_bitrate(&mut self, bitrate: u32) -> bool {
         let bitrate = bitrate.clamp(min_bitrate(), max_bitrate(self.width, self.height));
         self.bitrate = bitrate;
-        self.slow_line = slow_line;
         #[cfg(windows)]
         {
-            self.inner.set_bitrate(bitrate, slow_line)
+            self.inner.set_bitrate(bitrate)
         }
         #[cfg(not(windows))]
         {
@@ -295,7 +286,7 @@ impl VideoEncoder {
                 chip,
             )?;
             // The rate and the quality limit that goes with it.
-            let _ = self.set_bitrate(self.bitrate, self.slow_line);
+            let _ = self.set_bitrate(self.bitrate);
             self.chip = Some(Arc::clone(chip));
             Ok(())
         }
@@ -309,11 +300,10 @@ impl VideoEncoder {
     /// Goes back to pictures from memory (after [`Self::encode_on_chip`]
     /// failed). The next picture must be a key frame.
     pub fn leave_chip(&mut self) -> Result<(), MediaError> {
-        let (bitrate, slow_line) = (self.bitrate, self.slow_line);
-        let fail_for_test = self.fail_for_test;
+        let (bitrate, fail_for_test) = (self.bitrate, self.fail_for_test);
         *self = Self::open(self.width, self.height)?;
         self.fail_for_test = fail_for_test;
-        let _ = self.set_bitrate(bitrate, slow_line);
+        let _ = self.set_bitrate(bitrate);
         Ok(())
     }
 
@@ -468,12 +458,11 @@ mod tests {
     fn the_quality_limit_follows_the_rate() {
         let (w, h) = (2560, 1440);
         let start = start_bitrate(w, h);
-        assert_eq!(max_quantiser(max_bitrate(w, h), w, h, false), 23);
-        assert_eq!(max_quantiser(max_bitrate(w, h), w, h, true), 29);
-        assert_eq!(max_quantiser(start, w, h, false), 23);
-        assert_eq!(max_quantiser(start / 2, w, h, true), 29);
-        // A very slow line: rough, but not without a limit.
-        assert_eq!(max_quantiser(min_bitrate(), w, h, true), 35);
+        assert_eq!(max_quantiser(max_bitrate(w, h), w, h), 23);
+        assert_eq!(max_quantiser(start, w, h), 23);
+        assert_eq!(max_quantiser(start / 2, w, h), 29);
+        // A slow line: no limit, so the encoder can stay within the line.
+        assert_eq!(max_quantiser(min_bitrate(), w, h), NO_QUANTISER_LIMIT);
     }
 
     #[test]

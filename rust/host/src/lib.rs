@@ -17,6 +17,7 @@
 //! Windows has real ones, tests use synthetic ones.
 
 mod ahead;
+mod beat;
 #[cfg(windows)]
 pub mod clipboard;
 pub mod frames;
@@ -24,7 +25,6 @@ pub mod identity;
 pub mod input;
 mod limiter;
 mod sharp;
-mod slow_line;
 mod timing;
 mod video;
 pub use limiter::is_tailnet_or_local;
@@ -52,10 +52,10 @@ pub use frames::{Area, Frame, FrameSource, Grab, NewPicture, NewShot, Shot, Synt
 pub use input::{Button, Input, InputSink, NoInput, RecordingSink};
 
 /// Shortest time between screen grabs while a viewer is connected (about 30
-/// frames a second). A grab also waits until the previous one has been taken
+/// frames a second; video may go up to 60, see [`beat`]). A grab also waits until the previous one has been taken
 /// for sending, so a slow link lowers the frame rate instead of queueing old
 /// pictures: the viewer always gets the newest screen.
-const CAPTURE_INTERVAL: Duration = Duration::from_millis(33);
+const CAPTURE_INTERVAL: Duration = beat::USUAL;
 
 /// How often the capture thread checks whether the previous grab has gone out.
 const SEND_WAIT_STEP: Duration = Duration::from_millis(2);
@@ -674,7 +674,8 @@ fn capture_pictures<S: FrameSource + Send>(
                         if matches!(sent, video::Sent::Video) {
                             video.sharpen();
                         }
-                        video.note_rest(pace.rest_after(started));
+                        let rest = pace.rest_after(started, video.interval());
+                        video.note_rest(rest);
                         continue;
                     }
                     video::Sent::NotVideo(frame) => frame,
@@ -733,7 +734,7 @@ fn continue_after(started: std::time::Instant) {
     }
 }
 
-/// Keeps video at one picture per [`CAPTURE_INTERVAL`] on average. A round
+/// Keeps video at one picture per interval on average. A round
 /// that began late (its picture came late, or the one before took long) lets
 /// the next begin that much earlier, up to one interval: a fixed rest after
 /// each picture made a playing video miss every picture that came a little
@@ -746,9 +747,9 @@ struct Pace {
 
 impl Pace {
     /// When the round after the one that began at `started` may begin.
-    fn next(&mut self, started: std::time::Instant) -> std::time::Instant {
+    fn next(&mut self, started: std::time::Instant, interval: Duration) -> std::time::Instant {
         let next = match self.due {
-            Some(due) if due + CAPTURE_INTERVAL > started => due + CAPTURE_INTERVAL,
+            Some(due) if due + interval > started => due + interval,
             _ => started,
         };
         self.due = Some(next);
@@ -756,9 +757,9 @@ impl Pace {
     }
 
     /// Rests until the next round may begin. Returns how long that was.
-    fn rest_after(&mut self, started: std::time::Instant) -> Duration {
+    fn rest_after(&mut self, started: std::time::Instant, interval: Duration) -> Duration {
         let rest = self
-            .next(started)
+            .next(started, interval)
             .saturating_duration_since(std::time::Instant::now());
         if !rest.is_zero() {
             std::thread::sleep(rest);
@@ -785,8 +786,12 @@ mod tests {
     use std::time::{Duration, Instant};
 
     /// When rounds begin when each picture comes at `pictures` (ms) and
-    /// takes `work` ms.
+    /// takes `work` ms, at 30 a second.
     fn rounds(pictures: impl Iterator<Item = u64>, work: u64) -> Vec<u64> {
+        rounds_every(CAPTURE_INTERVAL, pictures, work)
+    }
+
+    fn rounds_every(every: Duration, pictures: impl Iterator<Item = u64>, work: u64) -> Vec<u64> {
         let zero = Instant::now();
         let at = |ms| zero + Duration::from_millis(ms);
         let mut pace = Pace::default();
@@ -796,7 +801,7 @@ mod tests {
             let started = free.max(at(ms));
             began.push(started.duration_since(zero).as_millis() as u64);
             free = pace
-                .next(started)
+                .next(started, every)
                 .max(started + Duration::from_millis(work));
         }
         began
@@ -810,6 +815,16 @@ mod tests {
         let began = rounds((1..200).map(comes), 25);
         for (n, began) in (1..200).zip(began) {
             assert!(began - comes(n) <= 8, "picture {n}: {} {began}", comes(n));
+        }
+    }
+
+    #[test]
+    fn at_60_a_second_a_60_hz_screen_loses_nothing() {
+        // 16.7 ms apart, up to 4 ms late, 12 ms of work each.
+        let comes = |n: u64| n * 50 / 3 + [0, 4, 1, 3, 0][n as usize % 5];
+        let began = rounds_every(Duration::from_millis(16), (1..600).map(comes), 12);
+        for (n, began) in (1..600).zip(began) {
+            assert!(began - comes(n) <= 5, "picture {n}: {} {began}", comes(n));
         }
     }
 
