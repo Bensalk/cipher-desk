@@ -6,9 +6,10 @@
 //! passwords or network data other than the picture bytes it is given.
 #![allow(unsafe_code)]
 
+use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use ironrdp_egfx::decode::{DecodedFrame, DecoderError, DecoderResult, H264Decoder, Yuv420Frame};
@@ -16,7 +17,7 @@ use windows::core::{IUnknown, Interface, GUID, PWSTR};
 use windows::Win32::Foundation::{E_NOINTERFACE, HMODULE};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11Multithread, ID3D11VideoDevice,
+    D3D11CreateDevice, ID3D11Device, ID3D11Multithread, ID3D11Texture2D, ID3D11VideoDevice,
     D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_DECODER_PROFILE_H264_VLD_NOFGT, D3D11_SDK_VERSION,
 };
 use windows::Win32::Graphics::Dxgi::{
@@ -27,27 +28,29 @@ use windows::Win32::Media::MediaFoundation::{
     eAVEncH264VProfile_Main, CLSID_MSH264DecoderMFT, CODECAPI_AVEncCommonMeanBitRate,
     CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncMPVDefaultBPictureCount,
     CODECAPI_AVEncMPVGOPSize, CODECAPI_AVEncVideoForceKeyFrame, CODECAPI_AVEncVideoMaxQP,
-    CODECAPI_AVLowLatencyMode, ICodecAPI, IMF2DBuffer2, IMFActivate, IMFDXGIDeviceManager,
-    IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform, METransformHaveOutput,
-    METransformNeedInput, MF2DBuffer_LockFlags_Read, MFCreateDXGIDeviceManager, MFCreateMediaType,
-    MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video, MFStartup, MFTEnumEx,
-    MFT_FRIENDLY_NAME_Attribute, MFVideoFormat_H264, MFVideoFormat_NV12,
-    MFVideoInterlace_Progressive, MFSTARTUP_LITE, MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG,
-    MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER, MFT_ENUM_FLAG_SYNCMFT,
-    MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_COMMAND_FLUSH, MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,
-    MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
-    MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
-    MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NO_WAIT, MF_E_NOTACCEPTING, MF_E_NO_EVENTS_AVAILABLE,
-    MF_E_TRANSFORM_NEED_MORE_INPUT, MF_E_TRANSFORM_STREAM_CHANGE, MF_E_TRANSFORM_TYPE_NOT_SET,
-    MF_LOW_LATENCY, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
-    MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO,
-    MF_MT_SUBTYPE, MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
+    CODECAPI_AVLowLatencyMode, ICodecAPI, IMF2DBuffer, IMF2DBuffer2, IMFActivate,
+    IMFDXGIDeviceManager, IMFMediaEventGenerator, IMFMediaType, IMFSample, IMFTransform,
+    METransformHaveOutput, METransformNeedInput, MF2DBuffer_LockFlags_Read,
+    MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer,
+    MFCreateSample, MFMediaType_Video, MFStartup, MFTEnumEx, MFT_FRIENDLY_NAME_Attribute,
+    MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFSTARTUP_LITE,
+    MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG, MFT_ENUM_FLAG_HARDWARE, MFT_ENUM_FLAG_SORTANDFILTER,
+    MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_COMMAND_DRAIN, MFT_MESSAGE_COMMAND_FLUSH,
+    MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, MFT_MESSAGE_NOTIFY_START_OF_STREAM,
+    MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES,
+    MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MF_EVENT_FLAG_NO_WAIT,
+    MF_E_NOTACCEPTING, MF_E_NO_EVENTS_AVAILABLE, MF_E_TRANSFORM_NEED_MORE_INPUT,
+    MF_E_TRANSFORM_STREAM_CHANGE, MF_E_TRANSFORM_TYPE_NOT_SET, MF_LOW_LATENCY, MF_MT_AVG_BITRATE,
+    MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE,
+    MF_MT_MAJOR_TYPE, MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
+    MF_SA_D3D11_AWARE, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK, MF_VERSION,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::Variant::{VARIANT, VT_UI4};
 
+use crate::chip::{Chip, ChipColours};
 use crate::MediaError;
 
 /// Pictures per second the encoder is told to expect.
@@ -71,7 +74,7 @@ fn max_quantiser_for(bitrate: u32, width: u32, height: u32) -> u32 {
     )
 }
 
-fn failed(what: &str, e: &windows::core::Error) -> MediaError {
+pub(crate) fn failed(what: &str, e: &windows::core::Error) -> MediaError {
     MediaError::Failed(format!("{what}: {:#010x}", e.code().0))
 }
 
@@ -254,6 +257,35 @@ fn sample_from(bytes: &[u8], time: i64) -> windows::core::Result<IMFSample> {
         sample.SetSampleDuration(FRAME_TIME)?;
         Ok(sample)
     }
+}
+
+/// A Media Foundation sample around a picture on the graphics chip.
+fn sample_on_chip(texture: &ID3D11Texture2D, time: i64) -> windows::core::Result<IMFSample> {
+    // SAFETY: wraps the texture (a single picture, so number 0) without
+    // copying it; the buffer keeps the texture alive.
+    unsafe {
+        let buffer = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, texture, 0, false)?;
+        let len = buffer.cast::<IMF2DBuffer>()?.GetContiguousLength()?;
+        buffer.SetCurrentLength(len)?;
+        let sample = MFCreateSample()?;
+        sample.AddBuffer(&buffer)?;
+        sample.SetSampleTime(time)?;
+        sample.SetSampleDuration(FRAME_TIME)?;
+        Ok(sample)
+    }
+}
+
+/// Media Foundation's way to share `device` with an encoder or decoder.
+fn manager_for(device: &ID3D11Device) -> windows::core::Result<IMFDXGIDeviceManager> {
+    let mut token = 0u32;
+    let mut manager: Option<IMFDXGIDeviceManager> = None;
+    // SAFETY: creates a device manager; `token` and `manager` receive it.
+    unsafe { MFCreateDXGIDeviceManager(&mut token, &mut manager) }?;
+    let manager = manager.ok_or_else(|| windows::core::Error::from(E_NOINTERFACE))?;
+    let unknown: IUnknown = device.cast()?;
+    // SAFETY: gives the manager our device with its token.
+    unsafe { manager.ResetDevice(&unknown, token) }?;
+    Ok(manager)
 }
 
 /// Runs `read` on the bytes of a sample (all its buffers in one piece) while
@@ -457,8 +489,27 @@ pub(crate) struct Encoder {
 // apartment (see `startup`) and used by one thread at a time (`&mut self`).
 unsafe impl Send for Encoder {}
 
+/// A picture for the encoder, in its own colours (NV12).
+#[derive(Clone, Copy)]
+pub(crate) enum Picture<'a> {
+    Bytes(&'a [u8]),
+    OnChip(&'a Arc<ChipColours>),
+}
+
+/// The graphics chip an encoder takes its pictures from.
+struct Shared {
+    _manager: IMFDXGIDeviceManager,
+    /// Pictures the encoder may still be reading.
+    held: VecDeque<Arc<ChipColours>>,
+}
+
+/// Pictures the encoder may look at after their H.264 came out.
+const HELD_AFTER: usize = 2;
+
 struct OpenEncoder {
     tf: Transform,
+    /// Set when pictures reach the encoder without leaving the graphics chip.
+    shared: Option<Shared>,
     /// The H.264 type we asked for, put back if the encoder changes its format.
     out_type: IMFMediaType,
     codec: Option<ICodecAPI>,
@@ -466,6 +517,8 @@ struct OpenEncoder {
     events: Option<IMFMediaEventGenerator>,
     /// Pictures the asynchronous encoder asked for and has not had yet.
     wanted: u32,
+    /// Pictures given to it whose H.264 has not come out.
+    inside: u32,
     /// The roughness limit the encoder took (51: none, its own choice).
     max_qp: u32,
     /// The encoder took the steady-quality mode (else the low-delay one).
@@ -505,7 +558,7 @@ impl Encoder {
         list.reverse(); // `pop` takes the best first
         let mut last = MediaError::Unavailable;
         while let Some(c) = list.pop() {
-            match OpenEncoder::open(&c, width, height, bitrate) {
+            match OpenEncoder::open(&c, width, height, bitrate, None) {
                 Ok(current) => {
                     tracing::info!(encoder = %current.name, hardware = current.hardware, width, height, kbps = bitrate / 1000, max_qp = current.max_qp, steady_quality = current.steady, "video encoder ready");
                     return Ok(Self {
@@ -523,6 +576,30 @@ impl Encoder {
             }
         }
         Err(last)
+    }
+
+    /// Opens the encoder `name` so that it takes pictures straight from
+    /// `chip`. Fails when that encoder can't.
+    pub(crate) fn open_on_chip(
+        width: u16,
+        height: u16,
+        name: &str,
+        bitrate: u32,
+        chip: &Chip,
+    ) -> Result<Self, MediaError> {
+        let (width, height) = (u32::from(width), u32::from(height));
+        let c = candidates()
+            .into_iter()
+            .find(|c| c.name == name)
+            .ok_or(MediaError::Unavailable)?;
+        let current = OpenEncoder::open(&c, width, height, bitrate, Some(chip))?;
+        Ok(Self {
+            current,
+            spare: Vec::new(),
+            width,
+            height,
+            bitrate,
+        })
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -553,25 +630,26 @@ impl Encoder {
     /// and how many pictures that is.
     pub(crate) fn encode(
         &mut self,
-        nv12: &[u8],
+        picture: Picture<'_>,
         key_frame: bool,
     ) -> Result<(Vec<u8>, u32), MediaError> {
         match self
             .current
-            .encode(nv12, key_frame, self.width, self.height)
+            .encode(picture, key_frame, self.width, self.height)
         {
             Ok(out) => Ok(out),
             Err(e) => {
                 tracing::info!(encoder = %self.current.name, error = %e, "video encoder failed; trying the next one");
                 while let Some(c) = self.spare.pop() {
-                    let Ok(next) = OpenEncoder::open(&c, self.width, self.height, self.bitrate)
+                    let Ok(next) =
+                        OpenEncoder::open(&c, self.width, self.height, self.bitrate, None)
                     else {
                         continue;
                     };
                     self.current = next;
                     tracing::info!(encoder = %self.current.name, hardware = self.current.hardware, "video encoder ready");
                     // A new encoder starts with a picture of its own.
-                    return self.current.encode(nv12, true, self.width, self.height);
+                    return self.current.encode(picture, true, self.width, self.height);
                 }
                 Err(e)
             }
@@ -580,11 +658,18 @@ impl Encoder {
 }
 
 impl OpenEncoder {
-    fn open(c: &Candidate, width: u32, height: u32, bitrate: u32) -> Result<Self, MediaError> {
+    fn open(
+        c: &Candidate,
+        width: u32,
+        height: u32,
+        bitrate: u32,
+        chip: Option<&Chip>,
+    ) -> Result<Self, MediaError> {
         // SAFETY: creates the encoder the activation object describes.
         let t: IMFTransform =
             unsafe { c.activate.ActivateObject() }.map_err(|e| failed("start", &e))?;
         let mut is_async = false;
+        let mut takes_chip = false;
         // SAFETY: attribute reads and writes on the new encoder.
         if let Ok(attrs) = unsafe { t.GetAttributes() } {
             unsafe {
@@ -595,8 +680,30 @@ impl OpenEncoder {
                     is_async = true;
                 }
                 let _ = attrs.SetUINT32(&MF_LOW_LATENCY, 1);
+                takes_chip = attrs.GetUINT32(&MF_SA_D3D11_AWARE).unwrap_or(0) != 0;
             }
         }
+        let shared = match chip {
+            // Tests only: a processor encoder is given the bytes instead.
+            Some(_) if cfg!(feature = "test-without-graphics-chip") && !c.hardware => None,
+            Some(_) if !takes_chip => {
+                return Err(MediaError::Failed("takes pictures from memory only".into()));
+            }
+            Some(chip) => {
+                let manager =
+                    manager_for(chip.device()).map_err(|e| failed("device manager", &e))?;
+                // SAFETY: the encoder keeps its own reference to the manager,
+                // which is passed as the pointer this message asks for. An
+                // encoder of another graphics chip refuses it.
+                unsafe { t.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize) }
+                    .map_err(|e| failed("share the graphics chip", &e))?;
+                Some(Shared {
+                    _manager: manager,
+                    held: VecDeque::new(),
+                })
+            }
+            None => None,
+        };
         let codec = t.cast::<ICodecAPI>().ok();
         // The encoder's own choice until it takes ours.
         let mut max_qp = crate::NO_QUANTISER_LIMIT;
@@ -663,10 +770,12 @@ impl OpenEncoder {
         tf.start_streaming(false);
         Ok(Self {
             tf,
+            shared,
             out_type: out,
             codec,
             events,
             wanted: 0,
+            inside: 0,
             max_qp,
             steady,
             name: c.name.clone(),
@@ -736,7 +845,7 @@ impl OpenEncoder {
 
     fn encode(
         &mut self,
-        nv12: &[u8],
+        picture: Picture<'_>,
         key_frame: bool,
         width: u32,
         height: u32,
@@ -748,7 +857,20 @@ impl OpenEncoder {
             }
         }
         let time = self.next_time();
-        let sample = sample_from(nv12, time).map_err(|e| failed("picture", &e))?;
+        let sample = match (picture, self.shared.as_mut()) {
+            (Picture::OnChip(p), Some(shared)) => {
+                let sample = sample_on_chip(p.texture()?, time);
+                shared.held.push_back(Arc::clone(p));
+                sample
+            }
+            (Picture::Bytes(nv12), None) => sample_from(nv12, time),
+            // Tests only (see `open`).
+            (Picture::OnChip(p), None) => sample_from(&p.read()?, time),
+            (Picture::Bytes(_), Some(_)) => {
+                return Err(MediaError::Failed("picture is not on the chip".into()));
+            }
+        }
+        .map_err(|e| failed("picture", &e))?;
         let mut out = Vec::new();
         let mut pictures = 0u32;
 
@@ -824,6 +946,14 @@ impl OpenEncoder {
                 Some(_) => {}
                 None if got || Instant::now() > until => break,
                 None => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        if let Some(shared) = self.shared.as_mut() {
+            self.inside = (self.inside + 1).saturating_sub(pictures);
+            // The memory of older ones may be used again.
+            let keep = self.inside as usize + HELD_AFTER;
+            while shared.held.len() > keep {
+                shared.held.pop_front();
             }
         }
         Ok((out, pictures))
@@ -1367,18 +1497,8 @@ impl Gpu {
             // SAFETY: turns on the device's own locking.
             let _ = unsafe { mt.SetMultithreadProtected(true) };
         }
-        let mut token = 0u32;
-        let mut manager: Option<IMFDXGIDeviceManager> = None;
-        // SAFETY: creates a device manager; `token` and `manager` receive it.
-        unsafe { MFCreateDXGIDeviceManager(&mut token, &mut manager) }?;
-        let Some(manager) = manager else {
-            return Ok(None);
-        };
-        let unknown: IUnknown = device.cast()?;
-        // SAFETY: gives the manager our device with its token.
-        unsafe { manager.ResetDevice(&unknown, token) }?;
         Ok(Some(Self {
-            manager,
+            manager: manager_for(&device)?,
             _device: device,
             name: name.to_owned(),
         }))

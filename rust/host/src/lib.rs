@@ -47,7 +47,7 @@ use ironrdp_server::{
 };
 use rdpv_core::secret::SecretString;
 
-pub use frames::{Area, Frame, FrameSource, Grab, NewPicture, SyntheticSource};
+pub use frames::{Area, Frame, FrameSource, Grab, NewPicture, NewShot, Shot, SyntheticSource};
 pub use input::{Button, Input, InputSink, NoInput, RecordingSink};
 
 /// Shortest time between screen grabs while a viewer is connected (about 30
@@ -508,18 +508,9 @@ fn capture_loop<S: FrameSource + Send>(
         let helper = std::thread::Builder::new()
             .name("cipher-desk-capture-ahead".into())
             .spawn_scoped(scope, || {
-                ahead.run(|follows| {
+                ahead.run(|follows, on_chip| {
                     let mut s = source.lock().ok()?;
-                    if follows {
-                        return Some(s.capture_new(CAPTURE_INTERVAL));
-                    }
-                    let started = std::time::Instant::now();
-                    Some(s.capture().map(|frame| {
-                        Some(NewPicture {
-                            frame,
-                            took: started.elapsed(),
-                        })
-                    }))
+                    Some(s.next_shot(follows.then_some(CAPTURE_INTERVAL), on_chip))
                 });
             });
         if let Err(e) = &helper {
@@ -581,7 +572,7 @@ fn capture_pictures<S: FrameSource + Send>(
         // as soon as the screen changes.
         let video_on = video.active();
         let read_ahead = if video_on {
-            ahead.and_then(|a| a.take(AHEAD_MAX_AGE, video.wants_colours()))
+            ahead.and_then(|a| a.take(AHEAD_MAX_AGE, video.wants_colours(), video.wants_chip()))
         } else {
             if let Some(a) = ahead {
                 a.pause();
@@ -594,14 +585,8 @@ fn capture_pictures<S: FrameSource + Send>(
             Some(read) => {
                 video.note_read_ahead(started.elapsed(), read.colours);
                 match read.picture {
-                    Ok(Some(new)) => (
-                        Ok(frames::Grab::Changed {
-                            frame: new.frame,
-                            areas: None,
-                        }),
-                        new.took,
-                    ),
-                    Ok(None) => (Ok(frames::Grab::Unchanged), Duration::ZERO),
+                    Ok(Some(new)) => (Ok(Some((new.shot, None))), new.took),
+                    Ok(None) => (Ok(None), Duration::ZERO),
                     Err(e) => (Err(e), Duration::ZERO),
                 }
             }
@@ -613,10 +598,16 @@ fn capture_pictures<S: FrameSource + Send>(
                     Ok(mut s) => s.grab(),
                     Err(_) => return,
                 };
+                let grab = grab.map(|g| match g {
+                    frames::Grab::Unchanged => None,
+                    frames::Grab::Changed { frame, areas } => {
+                        Some((frames::Shot::Memory(frame), areas))
+                    }
+                });
                 (grab, started.elapsed())
             }
         };
-        if matches!(grab, Ok(frames::Grab::Changed { .. })) {
+        if matches!(grab, Ok(Some(_))) {
             video.note_grab(grabbed);
         }
         if whole_again_at.is_some_and(|t| t <= std::time::Instant::now()) {
@@ -630,11 +621,11 @@ fn capture_pictures<S: FrameSource + Send>(
         match grab {
             // The smoother capture found nothing new: nothing to send, except
             // a picture still owed to a video viewer.
-            Ok(frames::Grab::Unchanged) => {
+            Ok(None) => {
                 // A picture owed to a video viewer, or the encoder still
                 // holding the last movement (or the regular whole repaint).
                 let back = match video.take_pending() {
-                    Some((frame, tries)) => match video.send(frame, tries) {
+                    Some((shot, tries)) => match video.send(shot, tries) {
                         video::Sent::NotVideo(frame) => Some(frame),
                         video::Sent::Video | video::Sent::Later => None,
                     },
@@ -665,20 +656,18 @@ fn capture_pictures<S: FrameSource + Send>(
                     continue;
                 }
             }
-            Ok(frames::Grab::Changed { frame, areas }) => {
+            Ok(Some((shot, areas))) => {
                 // The screen resolution changed: the viewer is told the new size
                 // first, then gets the whole new picture.
-                if (frame.width, frame.height) != (size.width, size.height) {
-                    size = DesktopSize {
-                        width: frame.width,
-                        height: frame.height,
-                    };
+                let (width, height) = shot.size();
+                if (width, height) != (size.width, size.height) {
+                    size = DesktopSize { width, height };
                     if tx.blocking_send(DisplayUpdate::Resize(size)).is_err() {
                         return;
                     }
                 }
                 // "Video" level: the whole picture goes to the encoder.
-                let frame = match video.send(frame, 0) {
+                let frame = match video.send(shot, 0) {
                     sent @ (video::Sent::Video | video::Sent::Later) => {
                         was_video = true;
                         if matches!(sent, video::Sent::Video) {

@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.48 (24 Dec 2026) — test build
+
+### Improved (host: needs Update on the sharing PC)
+- **The sharing PC keeps video pictures on its graphics chip.** At the Video level, each screen picture was copied from the graphics chip to memory, compared and recoloured by the processor, and copied back to be compressed. Now the graphics chip does all of that itself, and only parts that need an exact copy (small changes, still text) are read into memory. Cipher Desk first checks the graphics chip with a small test picture; if it can't do this, pictures come through memory as before. Picture quality is unchanged. The log says how many pictures stayed on the graphics chip.
+
 ## v1.2.47 (24 Dec 2026) — test build
 
 ### Improved (viewer)

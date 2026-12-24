@@ -17,6 +17,8 @@ use ironrdp_egfx::pdu::Avc420Region;
 use ironrdp_graphics::rdp6::{BgrAChannels, BitmapStreamEncoder};
 use ironrdp_pdu::geometry::ExclusiveRectangle;
 
+use crate::frames::{Area, Shot};
+
 /// Side of a square, in pixels.
 const TILE: usize = 64;
 /// A square is still once it did not change for this long.
@@ -24,6 +26,8 @@ const STILL_AFTER: Duration = Duration::from_millis(250);
 /// Pictures given to the encoder after which a change has surely come out as
 /// H.264: a graphics chip gives each picture out a little later.
 const LAG_PICTURES: u64 = 4;
+/// Squares read from a picture at a time for exact copies.
+const READ_AT_ONCE: usize = 32;
 /// Most rectangles repainted from one video picture; more become one box.
 const MAX_REGIONS: usize = 48;
 /// A change of at most this many squares may go out as exact copies instead
@@ -92,12 +96,17 @@ impl Tiles {
         rectangle(left, top, right, bottom)
     }
 
+    /// Every square.
+    pub(crate) fn all(&self) -> Vec<usize> {
+        (0..self.tiles.len()).collect()
+    }
+
     /// The squares that differ between two pictures of this size (BGRA).
     /// Pictures of another size differ everywhere.
     pub(crate) fn changed(&self, old: &[u8], new: &[u8]) -> Vec<usize> {
         let stride = self.width * 4;
         if stride == 0 || old.len() != new.len() || new.len() != stride * self.height {
-            return (0..self.tiles.len()).collect();
+            return self.all();
         }
         let mut changed = Vec::new();
         let band = stride * TILE;
@@ -240,44 +249,57 @@ impl Tiles {
         })
     }
 
-    /// Exact copies of `tiles` from a picture (BGRA) of this size, in order,
-    /// until `limit` bytes are reached (always at least one).
+    /// Exact copies of `tiles` from a picture of this size, in order, until
+    /// `limit` bytes are reached (always at least one).
     pub(crate) fn copies(
         &self,
         tiles: impl Iterator<Item = usize>,
-        bgra: &[u8],
+        picture: &Shot,
         limit: usize,
     ) -> Vec<Copy> {
         let mut copies = Vec::new();
         let mut bytes = 0;
-        for tile in tiles {
+        let tiles: Vec<usize> = tiles.collect();
+        // A few at a time: how many fit is only known once they are made.
+        for some in tiles.chunks(READ_AT_ONCE) {
             if bytes >= limit {
                 break;
             }
-            let Some(data) = self.exact(tile, bgra) else {
+            let boxes: Vec<Area> = some
+                .iter()
+                .map(|tile| {
+                    let (left, top, right, bottom) = self.bounds(*tile);
+                    (left, top, right - left, bottom - top)
+                })
+                .collect();
+            let Some(pixels) = picture.boxes(&boxes) else {
                 break;
             };
-            bytes += data.len();
-            copies.push(Copy {
-                tile,
-                area: self.rectangle(tile),
-                data,
-            });
+            for (tile, pixels) in some.iter().zip(pixels) {
+                if bytes >= limit {
+                    break;
+                }
+                let Some(data) = self.exact(*tile, &pixels) else {
+                    return copies;
+                };
+                bytes += data.len();
+                copies.push(Copy {
+                    tile: *tile,
+                    area: self.rectangle(*tile),
+                    data,
+                });
+            }
         }
         copies
     }
 
-    fn exact(&self, tile: usize, bgra: &[u8]) -> Option<Vec<u8>> {
+    /// The exact copy of a square with these pixels.
+    fn exact(&self, tile: usize, pixels: &[u8]) -> Option<Vec<u8>> {
         let (left, top, right, bottom) = self.bounds(tile);
-        let stride = self.width * 4;
-        let mut pixels = Vec::with_capacity(TILE * TILE * 4);
-        for y in top..bottom {
-            pixels.extend_from_slice(bgra.get(y * stride + left * 4..y * stride + right * 4)?);
-        }
         // Colours that don't repeat grow a little when compressed.
         let mut data = vec![0; pixels.len() * 2 + 1024];
         let len = BitmapStreamEncoder::new(right - left, bottom - top)
-            .encode_bitmap::<BgrAChannels>(&pixels, &mut data, true)
+            .encode_bitmap::<BgrAChannels>(pixels, &mut data, true)
             .ok()?;
         data.truncate(len);
         Some(data)
@@ -395,6 +417,14 @@ mod tests {
         assert_eq!(t.changed(&a[4..], &b).len(), 8);
     }
 
+    fn in_memory(width: u16, height: u16, bgra: &[u8]) -> Shot {
+        Shot::Memory(crate::frames::Frame {
+            width,
+            height,
+            bgra: bgra.to_vec(),
+        })
+    }
+
     #[test]
     fn exact_copies_are_exact() {
         // Noise, the hardest case for compression, and a size that is no
@@ -408,7 +438,7 @@ mod tests {
             })
             .collect();
         let t = Tiles::new(150, 70, Instant::now());
-        let copies = t.copies(0..6, &bgra, usize::MAX);
+        let copies = t.copies(0..6, &in_memory(150, 70, &bgra), usize::MAX);
         assert_eq!(copies.len(), 6);
         for c in copies {
             let (cw, ch) = (
@@ -431,10 +461,10 @@ mod tests {
 
     #[test]
     fn a_batch_stops_at_its_limit_but_is_never_empty() {
-        let bgra = vec![0u8; 640 * 64 * 4];
+        let picture = in_memory(640, 64, &vec![0u8; 640 * 64 * 4]);
         let t = Tiles::new(640, 64, Instant::now());
-        assert_eq!(t.copies(0..10, &bgra, 1).len(), 1);
-        assert_eq!(t.copies(0..10, &bgra, usize::MAX).len(), 10);
+        assert_eq!(t.copies(0..10, &picture, 1).len(), 1);
+        assert_eq!(t.copies(0..10, &picture, usize::MAX).len(), 10);
     }
 
     #[test]

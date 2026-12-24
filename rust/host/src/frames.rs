@@ -20,6 +20,7 @@ use core::num::{NonZeroU16, NonZeroUsize};
 
 use bytes::Bytes;
 use ironrdp_server::{BitmapUpdate, PixelFormat};
+use rdpv_media::chip::ChipPicture;
 
 /// One captured screen picture: 4 bytes per pixel in BGRA (or BGRX) order.
 #[derive(Clone)]
@@ -114,6 +115,81 @@ pub struct NewPicture {
     pub took: std::time::Duration,
 }
 
+/// A screen picture for the video level: in memory, or still on the graphics
+/// chip.
+#[derive(Clone)]
+pub enum Shot {
+    Memory(Frame),
+    Chip(ChipPicture),
+}
+
+impl Shot {
+    #[must_use]
+    pub fn size(&self) -> (u16, u16) {
+        match self {
+            Self::Memory(f) => (f.width, f.height),
+            Self::Chip(p) => p.size(),
+        }
+    }
+
+    /// The picture in memory. `None` when the graphics chip lost it.
+    #[must_use]
+    pub fn into_frame(self) -> Option<Frame> {
+        match self {
+            Self::Memory(f) => Some(f),
+            Self::Chip(p) => {
+                let (width, height) = p.size();
+                match p.pixels() {
+                    Ok(bgra) => Some(Frame {
+                        width,
+                        height,
+                        bgra,
+                    }),
+                    Err(e) => {
+                        tracing::info!(error = %e, "a screen picture could not be read back");
+                        None
+                    }
+                }
+            }
+        }
+    }
+
+    /// The pixels (BGRA, rows packed) of each box. `None` when a box is
+    /// outside, or the graphics chip lost the picture.
+    pub(crate) fn boxes(&self, boxes: &[Area]) -> Option<Vec<Vec<u8>>> {
+        let f = match self {
+            Self::Memory(f) => f,
+            Self::Chip(p) => return p.read(boxes).ok(),
+        };
+        let stride = usize::from(f.width) * 4;
+        boxes
+            .iter()
+            .map(|&(x, y, w, h)| {
+                let mut out = Vec::with_capacity(w * h * 4);
+                for row in y..y + h {
+                    let at = row * stride + x * 4;
+                    out.extend_from_slice(f.bgra.get(at..at + w * 4)?);
+                }
+                Some(out)
+            })
+            .collect()
+    }
+
+    /// Gives a picture's memory back for reuse.
+    pub(crate) fn recycle(self) {
+        if let Self::Memory(f) = self {
+            recycle(f);
+        }
+    }
+}
+
+/// A picture from [`FrameSource::next_shot`].
+pub struct NewShot {
+    pub shot: Shot,
+    /// How long reading it took, without the waiting before it.
+    pub took: std::time::Duration,
+}
+
 /// Something that can capture the screen.
 pub trait FrameSource: Send {
     /// Size of the screen in pixels.
@@ -130,6 +206,29 @@ pub trait FrameSource: Send {
         let frame = self.capture()?;
         Ok(Some(NewPicture {
             frame,
+            took: started.elapsed(),
+        }))
+    }
+    /// The next picture for the video level. `wait`: as in
+    /// [`Self::capture_new`]; without it, the screen as it is now, changed or
+    /// not. `on_chip`: the picture may stay on the graphics chip, if this
+    /// source can do that (the default can't).
+    fn next_shot(
+        &mut self,
+        wait: Option<std::time::Duration>,
+        on_chip: bool,
+    ) -> anyhow::Result<Option<NewShot>> {
+        let _ = on_chip;
+        if let Some(wait) = wait {
+            return Ok(self.capture_new(wait)?.map(|new| NewShot {
+                shot: Shot::Memory(new.frame),
+                took: new.took,
+            }));
+        }
+        let started = std::time::Instant::now();
+        let frame = self.capture()?;
+        Ok(Some(NewShot {
+            shot: Shot::Memory(frame),
             took: started.elapsed(),
         }))
     }

@@ -90,7 +90,7 @@ the SA-5 independent review** before it ships in a release.
 |-------|--------|
 | clippy with `-D warnings` (project lints: no `unwrap`/`expect`/print/`dbg`) | ✅ clean |
 | clippy `pedantic` (review only) | Only style notes in our code; all 24 integer-cast warnings are in generated FFI glue (list lengths), not reachable with real data |
-| `unsafe` code | None in our crates (`forbid`); only the generated FFI module, the Host's Windows capture/input module and the Media Foundation video module (`rust/media/src/mf.rs`, with its Direct3D 11 device for decoding on the graphics chip), explicitly allowed, each call with a SAFETY comment |
+| `unsafe` code | None in our crates (`forbid`); only the generated FFI module, the Host's Windows capture/input module and the Media Foundation video module (`rust/media/src/mf.rs`, with its Direct3D 11 device for decoding on the graphics chip, and `rust/media/src/chip.rs`, for the Host's screen pictures that stay on the graphics chip), explicitly allowed, each call with a SAFETY comment |
 | cargo-deny (advisories, bans, licences, sources) | ✅ clean, no ignored advisories. RUSTSEC-2023-0071 (`rsa` timing attack) is fixed since v1.1.1: the sign-in libraries were moved to sspi 0.24 / picky 7.0.0-rc.31, which use the fixed rsa 0.10.0. Since v1.2.16 this comes from the published IronRDP releases (ironrdp-connector / ironrdp-acceptor 0.13), no patched copies |
 | OSV-Scanner | CI only (could not be installed here) |
 | CodeQL (Rust, Actions) | CI only |

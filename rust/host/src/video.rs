@@ -25,7 +25,7 @@ use ironrdp_server::{
 use ironrdp_svc::ChannelFlags;
 
 use crate::ahead::Colours;
-use crate::frames::Frame;
+use crate::frames::{Frame, Shot};
 use crate::sharp::{self, Batches, Tiles};
 
 /// Quality hint sent with each picture (0-100) and the matching H.264
@@ -214,6 +214,13 @@ pub(crate) enum Sent {
     /// Video is not in use for this connection: send the usual pictures
     /// (the picture comes back for that).
     NotVideo(Frame),
+}
+
+impl Sent {
+    fn not_video(shot: Shot) -> Self {
+        // A picture the graphics chip lost: the next one takes its place.
+        shot.into_frame().map_or(Self::Later, Self::NotVideo)
+    }
 }
 
 /// Everything the viewer has no exact copy of is repainted from the video this
@@ -595,6 +602,9 @@ struct Stats {
     direct: u32,
     /// Pictures whose colours the read-ahead helper had made already.
     colours_ahead: u32,
+    /// Pictures that went from the screen to the encoder inside the graphics
+    /// chip.
+    on_chip: u32,
     /// Rounds that found the same picture as before.
     same: u32,
     /// Where the rest of the time went: waiting for a new picture, waiting
@@ -619,7 +629,7 @@ impl Stats {
             let secs = since.elapsed().as_secs_f64();
             let whole = u64::from(width) * u64::from(height);
             tracing::info!(
-                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%, pictures waited on the way avg {} ms, {} kbit/s got through, comparing avg {} ms, sending avg {} ms, exact copies: {} batches ({} squares, {} KB) and {} small changes, colours made ahead for {} pictures, the screen showed {:.1} new pictures/s, same picture again {} times, per second: {} ms waiting for a new picture, {} ms for the viewer, {} ms resting, processor: {}",
+                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%, pictures waited on the way avg {} ms, {} kbit/s got through, comparing avg {} ms, sending avg {} ms, exact copies: {} batches ({} squares, {} KB) and {} small changes, colours made ahead for {} pictures, {} pictures stayed on the graphics chip, the screen showed {:.1} new pictures/s, same picture again {} times, per second: {} ms waiting for a new picture, {} ms for the viewer, {} ms resting, processor: {}",
                 f64::from(self.pictures) / secs,
                 f64::from(self.sent) / secs,
                 self.grab.as_millis() / u128::from(self.grabs.max(1)),
@@ -653,6 +663,7 @@ impl Stats {
                 self.sharp_bytes / 1024,
                 self.direct,
                 self.colours_ahead,
+                self.on_chip,
                 f64::from(crate::frames::SCREEN_PICTURES.load(Relaxed)) / secs,
                 self.same,
                 (self.wait_read.as_secs_f64() * 1000.0 / secs).round(),
@@ -685,10 +696,13 @@ pub(crate) struct VideoSender {
     /// usual pictures must start with the whole screen (see `capture_loop`).
     fell_back: bool,
     /// The newest picture still owed to the viewer, and how often it was tried.
-    pending: Option<(Frame, u32)>,
+    pending: Option<(Shot, u32)>,
     /// The last picture given to the encoder (to find what changed, and to
     /// give again when the encoder still holds pictures).
-    last: Option<Frame>,
+    last: Option<Shot>,
+    /// Pictures can't go from the screen to the encoder inside the graphics
+    /// chip on this computer: they come through memory.
+    chip_refused: bool,
     /// What the viewer has of the screen, square by square.
     tiles: Tiles,
     /// When a picture last went out as H.264.
@@ -729,6 +743,7 @@ impl VideoSender {
             fell_back: false,
             pending: None,
             last: None,
+            chip_refused: false,
             tiles: Tiles::new(0, 0, Instant::now()),
             video_at: None,
             colours: None,
@@ -763,6 +778,11 @@ impl VideoSender {
         self.active() && self.video_plays()
     }
 
+    /// True when the next pictures may stay on the graphics chip.
+    pub(crate) fn wants_chip(&self) -> bool {
+        self.active() && !self.chip_refused
+    }
+
     fn video_plays(&self) -> bool {
         self.video_at
             .is_some_and(|at| at.elapsed() < Duration::from_millis(500))
@@ -787,7 +807,7 @@ impl VideoSender {
     }
 
     /// The newest picture the viewer has not had yet, if any.
-    pub(crate) fn take_pending(&mut self) -> Option<(Frame, u32)> {
+    pub(crate) fn take_pending(&mut self) -> Option<(Shot, u32)> {
         self.pending.take()
     }
 
@@ -807,7 +827,7 @@ impl VideoSender {
             .is_ok_and(|l| l.generation == self.generation && (!l.ready || l.surface.is_none()))
         {
             self.surface = None;
-            return self.last.take();
+            return self.last.take().and_then(Shot::into_frame);
         }
         let due = self.outstanding > 0 || self.repaint_due();
         if !due {
@@ -820,18 +840,104 @@ impl VideoSender {
         }
     }
 
-    /// Sends `frame` as video when the viewer and this computer can.
+    /// The squares of `shot` that differ from the last picture given to the
+    /// encoder.
+    fn changed(&mut self, shot: &Shot) -> Vec<usize> {
+        let Some(last) = self.last.as_ref().filter(|l| l.size() == shot.size()) else {
+            return self.tiles.all();
+        };
+        match (last, shot) {
+            (Shot::Memory(a), Shot::Memory(b)) => return self.tiles.changed(&a.bgra, &b.bgra),
+            (Shot::Chip(a), Shot::Chip(b)) if Arc::ptr_eq(a.chip(), b.chip()) => {
+                match b.changed_since(a) {
+                    Ok(changed) => return changed,
+                    Err(e) => {
+                        tracing::info!(error = %e, "video: the graphics chip could not compare; pictures come through memory");
+                        self.chip_refused = true;
+                    }
+                }
+            }
+            // One came through memory, or from a chip opened anew.
+            _ => {
+                if let (Some(a), Some(b)) = (last.clone().into_frame(), shot.clone().into_frame()) {
+                    return self.tiles.changed(&a.bgra, &b.bgra);
+                }
+            }
+        }
+        self.tiles.all()
+    }
+
+    /// Encodes `shot`, which stays on the graphics chip when both ends can do
+    /// that. If they can't (any more), it goes through memory, now and from
+    /// then on. `None`: the picture is lost, the next one will do.
+    fn encode(
+        &mut self,
+        shot: Shot,
+        colours: Option<&Colours>,
+        mut key_frame: bool,
+    ) -> Option<(Shot, Result<rdpv_media::Encoded, rdpv_media::MediaError>)> {
+        let Some(encoder) = self.encoder.as_mut() else {
+            return Some((shot, Err(rdpv_media::MediaError::Unavailable)));
+        };
+        if let (Shot::Chip(picture), false) = (&shot, self.chip_refused) {
+            let there = |e: &rdpv_media::VideoEncoder| {
+                e.chip().is_some_and(|c| Arc::ptr_eq(c, picture.chip()))
+            };
+            let mut ready = Ok(());
+            if !there(encoder) {
+                ready = encoder.move_to_chip(picture.chip());
+                if ready.is_ok() {
+                    tracing::info!("video: pictures stay on the graphics chip");
+                    // What the old one held is lost; this picture has it all.
+                    self.outstanding = 0;
+                    key_frame = true;
+                }
+            }
+            match ready.and_then(|()| encoder.encode_on_chip(picture, key_frame)) {
+                Ok(encoded) => {
+                    self.stats.on_chip += 1;
+                    return Some((shot, Ok(encoded)));
+                }
+                Err(e) => {
+                    tracing::info!(error = %e, "video: pictures can't stay on the graphics chip; they come through memory");
+                    self.chip_refused = true;
+                }
+            }
+        }
+        let shot = Shot::Memory(shot.into_frame()?);
+        let Shot::Memory(frame) = &shot else {
+            return None;
+        };
+        let from_memory = |encoder: &mut rdpv_media::VideoEncoder, key_frame| match colours {
+            Some(c) => encoder.encode_colours(&c.nv12, key_frame),
+            None => encoder.encode(&frame.bgra, key_frame),
+        };
+        let mut encoded = None;
+        if !(self.chip_refused && encoder.chip().is_some()) {
+            encoded = Some(from_memory(encoder, key_frame));
+        }
+        // An encoder that was fed on the chip starts again the usual way.
+        if encoder.chip().is_some() && !matches!(encoded, Some(Ok(_))) {
+            self.chip_refused = true;
+            self.outstanding = 0;
+            encoded = Some(
+                encoder
+                    .leave_chip()
+                    .and_then(|()| from_memory(encoder, true)),
+            );
+        }
+        encoded.map(|e| (shot, e))
+    }
+
+    /// Sends `shot` as video when the viewer and this computer can.
     /// `tries` counts earlier attempts at the same picture.
-    pub(crate) fn send(&mut self, frame: Frame, tries: u32) -> Sent {
+    pub(crate) fn send(&mut self, shot: Shot, tries: u32) -> Sent {
         // This picture is newer than one still owed to the viewer.
         self.pending = None;
         // Only ever for this one picture.
-        let colours = self
-            .colours
-            .take()
-            .filter(|c| c.size == (frame.width, frame.height));
+        let colours = self.colours.take().filter(|c| c.size == shot.size());
         if self.failed {
-            return Sent::NotVideo(frame);
+            return Sent::not_video(shot);
         }
         let (server, events) = match self.link.0.lock() {
             // A newer capture thread took over: this one is about to end.
@@ -841,14 +947,14 @@ impl VideoSender {
                     self.surface = l.surface;
                     (Arc::clone(s), e.clone())
                 }
-                _ => return Sent::NotVideo(frame),
+                _ => return Sent::not_video(shot),
             },
             _ => {
                 self.surface = None;
-                return Sent::NotVideo(frame);
+                return Sent::not_video(shot);
             }
         };
-        let (width, height) = (frame.width, frame.height);
+        let (width, height) = shot.size();
         let needs_surface = self.surface.map(|(_, w, h)| (w, h)) != Some((width, height));
         if needs_surface || !self.tiles.fits(width, height) {
             self.tiles = Tiles::new(width, height, Instant::now());
@@ -856,10 +962,7 @@ impl VideoSender {
         let whole_due = needs_surface || self.repaint_due();
         // What changed since the last picture given to the encoder.
         let comparing = Instant::now();
-        let changed = match &self.last {
-            Some(last) => self.tiles.changed(&last.bgra, &frame.bgra),
-            None => self.tiles.changed(&[], &frame.bgra),
-        };
+        let changed = self.changed(&shot);
         self.stats.compare += comparing.elapsed();
         self.stats.compares += 1;
         if changed.is_empty() && self.outstanding == 0 && !whole_due {
@@ -871,10 +974,10 @@ impl VideoSender {
         // 1. The viewer confirmed H.264 and keeps up.
         let round_trip = {
             let Ok(mut gfx) = server.lock() else {
-                return Sent::NotVideo(frame);
+                return Sent::not_video(shot);
             };
             if !gfx.is_ready() || !gfx.supports_avc420() {
-                return Sent::NotVideo(frame);
+                return Sent::not_video(shot);
             }
             let line = self.rate.as_ref().and_then(RateControl::line_round_trip);
             let now = Instant::now();
@@ -927,7 +1030,7 @@ impl VideoSender {
                         rate.note_skipped();
                         self.apply_rate(None);
                     }
-                    self.pending = Some((frame, tries));
+                    self.pending = Some((shot, tries));
                     return Sent::Later;
                 }
                 None
@@ -943,11 +1046,11 @@ impl VideoSender {
         if !needs_surface
             && self.outstanding == 0
             && (1..=sharp::DIRECT_TILES).contains(&changed.len())
-            && self.send_direct(&frame, &changed, &server, &events)
+            && self.send_direct(&shot, &changed, &server, &events)
         {
             self.stats.note(width, height);
-            if let Some(old) = self.last.replace(frame) {
-                crate::frames::recycle(old);
+            if let Some(old) = self.last.replace(shot) {
+                old.recycle();
             }
             return Sent::Video;
         }
@@ -988,7 +1091,7 @@ impl VideoSender {
                 }
                 Err(e) => {
                     self.give_up(&server, &events, &e.to_string());
-                    return Sent::NotVideo(frame);
+                    return Sent::not_video(shot);
                 }
             }
         }
@@ -997,19 +1100,15 @@ impl VideoSender {
         //    needs it). Nothing has been shown on the viewer for a new surface
         //    yet: if the encoder fails on its first picture, the viewer never
         //    clears its picture for video.
-        let Some(encoder) = self.encoder.as_mut() else {
-            return Sent::NotVideo(frame);
-        };
         let encode_started = Instant::now();
-        let encoded = match &colours {
-            Some(c) => encoder.encode_colours(&c.nv12, key_frame),
-            None => encoder.encode(&frame.bgra, key_frame),
+        let Some((shot, encoded)) = self.encode(shot, colours.as_ref(), key_frame) else {
+            return Sent::Later;
         };
         let encoded = match encoded {
             Ok(e) => e,
             Err(e) => {
                 self.give_up(&server, &events, &e.to_string());
-                return Sent::NotVideo(frame);
+                return Sent::not_video(shot);
             }
         };
         let took = encode_started.elapsed();
@@ -1022,24 +1121,40 @@ impl VideoSender {
         self.tiles.encoded(&changed, Instant::now());
         self.outstanding = (self.outstanding + 1).saturating_sub(encoded.pictures);
         if encoded.h264.is_empty() {
-            if let Some(old) = self.last.replace(frame.reuse_copy()) {
-                crate::frames::recycle(old);
+            let copy = match &shot {
+                Shot::Memory(frame) => Shot::Memory(frame.reuse_copy()),
+                Shot::Chip(picture) => Shot::Chip(picture.clone()),
+            };
+            if let Some(old) = self.last.replace(copy) {
+                old.recycle();
             }
             // Still encoding: offer the picture again shortly so what the
             // encoder holds comes out.
             if tries < MAX_PENDING_TRIES {
-                self.pending = Some((frame, tries + 1));
+                self.pending = Some((shot, tries + 1));
                 return Sent::Later;
             }
-            // The encoder keeps everything to itself: not usable.
+            // The encoder keeps everything to itself. Fed through memory it
+            // may still work; otherwise it is not usable.
+            if let Some(encoder) = self.encoder.as_mut().filter(|e| e.chip().is_some()) {
+                self.chip_refused = true;
+                self.outstanding = 0;
+                if encoder.leave_chip().is_ok() {
+                    tracing::info!(
+                        "video: no pictures from the graphics chip's own; they come through memory"
+                    );
+                    self.pending = Some((shot, 0));
+                    return Sent::Later;
+                }
+            }
             self.give_up(&server, &events, "encoder gives no pictures");
-            return Sent::NotVideo(frame);
+            return Sent::not_video(shot);
         }
 
         // 4. The surface the pictures go to (first picture or a new size).
         if needs_surface {
             let Ok(mut gfx) = server.lock() else {
-                return Sent::NotVideo(frame);
+                return Sent::not_video(shot);
             };
             if self.surface.is_some() {
                 // Removes the old surface and tells the viewer the new size.
@@ -1048,7 +1163,7 @@ impl VideoSender {
             let Some(id) = gfx.create_surface(width, height) else {
                 drop(gfx);
                 self.give_up(&server, &events, "no surface");
-                return Sent::NotVideo(frame);
+                return Sent::not_video(shot);
             };
             gfx.map_surface_to_output(id, 0, 0);
             self.set_surface(Some((id, width, height)));
@@ -1057,7 +1172,7 @@ impl VideoSender {
         // 5. Send it, repainting on the viewer only what changed in the last
         //    few pictures (or everything, regularly).
         let Some((surface, _, _)) = self.surface else {
-            return Sent::NotVideo(frame);
+            return Sent::not_video(shot);
         };
         let areas = if needs_surface {
             vec![ExclusiveRectangle {
@@ -1073,13 +1188,13 @@ impl VideoSender {
         let sending = Instant::now();
         let messages = {
             let Ok(mut gfx) = server.lock() else {
-                return Sent::NotVideo(frame);
+                return Sent::not_video(shot);
             };
             let regions = sharp::avc_regions(&areas, QP, QUALITY);
             let Some(frame_id) = gfx.send_avc420_frame(surface, &encoded.h264, &regions, ms) else {
                 drop(gfx);
                 self.give_up(&server, &events, "picture refused");
-                return Sent::NotVideo(frame);
+                return Sent::not_video(shot);
             };
             if let Ok(mut l) = self.link.0.lock() {
                 l.pace.sent(frame_id, Instant::now(), encoded.h264.len());
@@ -1108,13 +1223,13 @@ impl VideoSender {
                 .map(|a| u64::from(a.right - a.left) * u64::from(a.bottom - a.top))
                 .sum::<u64>();
             self.stats.note(width, height);
-            if let Some(old) = self.last.replace(frame) {
-                crate::frames::recycle(old);
+            if let Some(old) = self.last.replace(shot) {
+                old.recycle();
             }
             Sent::Video
         } else {
             self.give_up(&server, &events, "picture not sent");
-            Sent::NotVideo(frame)
+            Sent::not_video(shot)
         }
     }
 
@@ -1131,7 +1246,7 @@ impl VideoSender {
     /// False when they are too big for that (or the pipeline is busy).
     fn send_direct(
         &mut self,
-        frame: &Frame,
+        shot: &Shot,
         changed: &[usize],
         server: &GfxServerHandle,
         events: &UnboundedSender<ServerEvent>,
@@ -1142,9 +1257,7 @@ impl VideoSender {
             .lock()
             .map_or(0, |l| l.batches.limit(true))
             .min(sharp::DIRECT_BYTES);
-        let copies = self
-            .tiles
-            .copies(changed.iter().copied(), &frame.bgra, limit);
+        let copies = self.tiles.copies(changed.iter().copied(), shot, limit);
         let bytes: usize = copies.iter().map(|c| c.data.len()).sum();
         if copies.len() < changed.len() || bytes > limit {
             return false;
@@ -1173,9 +1286,10 @@ impl VideoSender {
         self.last = Some(last);
     }
 
-    fn sharpen_from(&mut self, last: &Frame) {
+    fn sharpen_from(&mut self, last: &Shot) {
         let now = Instant::now();
-        if !self.active() || !self.tiles.fits(last.width, last.height) {
+        let (width, height) = last.size();
+        if !self.active() || !self.tiles.fits(width, height) {
             return;
         }
         let empty = self.outstanding == 0;
@@ -1192,9 +1306,7 @@ impl VideoSender {
             }
             _ => return,
         };
-        let copies = self
-            .tiles
-            .copies(self.tiles.still(now, empty), &last.bgra, limit);
+        let copies = self.tiles.copies(self.tiles.still(now, empty), last, limit);
         let (squares, bytes) = (
             copies.len(),
             copies.iter().map(|c| c.data.len()).sum::<usize>(),
@@ -1208,7 +1320,7 @@ impl VideoSender {
         self.stats.sharp += 1;
         self.stats.sharp_tiles += squares;
         self.stats.sharp_bytes += bytes;
-        self.stats.note(last.width, last.height);
+        self.stats.note(width, height);
     }
 
     /// Sends exact copies as one picture and notes that the viewer has them.
@@ -1616,7 +1728,7 @@ mod tests {
             height: 64,
             bgra: vec![0; 64 * 64 * 4],
         };
-        assert!(matches!(v.send(frame, 0), Sent::NotVideo(_)));
+        assert!(matches!(v.send(Shot::Memory(frame), 0), Sent::NotVideo(_)));
         // Nothing was prepared on a viewer: no whole-screen restart needed.
         assert!(!v.take_fell_back());
         assert!(v.idle().is_none(), "no video: nothing to do when idle");

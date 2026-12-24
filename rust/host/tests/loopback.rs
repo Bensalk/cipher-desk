@@ -810,10 +810,95 @@ impl rdpv_host::FrameSource for TellsChanges {
     }
 }
 
+/// The same screen, but its pictures stay on the graphics chip (in tests
+/// Windows' software renderer). The chip is opened anew after every second
+/// change, as after a change of screen mode.
+#[cfg(windows)]
+struct OnChip {
+    memory: TellsChanges,
+    screen: Option<rdpv_media::chip::Screen>,
+    used: usize,
+}
+
+#[cfg(windows)]
+impl rdpv_host::FrameSource for OnChip {
+    fn size(&mut self) -> (u16, u16) {
+        self.memory.size()
+    }
+
+    fn capture(&mut self) -> anyhow::Result<rdpv_host::Frame> {
+        self.memory.capture()
+    }
+
+    fn capture_new(&mut self, wait: Duration) -> anyhow::Result<Option<rdpv_host::NewPicture>> {
+        self.memory.capture_new(wait)
+    }
+
+    fn next_shot(
+        &mut self,
+        wait: Option<Duration>,
+        on_chip: bool,
+    ) -> anyhow::Result<Option<rdpv_host::NewShot>> {
+        let frame = match wait {
+            Some(wait) => match self.memory.capture_new(wait)? {
+                Some(new) => new.frame,
+                None => return Ok(None),
+            },
+            None => self.memory.capture()?,
+        };
+        let shot = if on_chip {
+            self.used += 1;
+            if self.used.is_multiple_of(3) {
+                self.screen = None;
+            }
+            if self.screen.is_none() {
+                let chip = rdpv_media::chip::Chip::software()?;
+                self.screen = Some(rdpv_media::chip::Screen::new(
+                    &chip,
+                    frame.width,
+                    frame.height,
+                )?);
+            }
+            let screen = self.screen.as_mut().expect("just made");
+            screen.upload(&frame.bgra)?;
+            rdpv_host::Shot::Chip(screen.picture(None)?)
+        } else {
+            rdpv_host::Shot::Memory(frame)
+        };
+        Ok(Some(rdpv_host::NewShot {
+            shot,
+            took: Duration::ZERO,
+        }))
+    }
+}
+
 /// A screen that is still for long stretches: each change reaches the viewer
 /// and turns exact, though the Host is told "nothing changed" in between.
 #[test]
 fn video_level_follows_a_screen_that_tells_its_changes() {
+    follows_changes(|memory| memory);
+}
+
+/// The same with pictures that never leave the graphics chip.
+#[cfg(windows)]
+#[test]
+fn video_level_follows_pictures_that_stay_on_the_graphics_chip() {
+    follows_changes(|memory| OnChip {
+        memory,
+        screen: None,
+        used: 0,
+    });
+    let log = video_log();
+    assert!(
+        log.contains("pictures stay on the graphics chip"),
+        "not used. Log:\n{log}"
+    );
+    assert!(!log.contains("come through memory"), "gave up. Log:\n{log}");
+}
+
+fn follows_changes<S: rdpv_host::FrameSource + Send + 'static>(
+    source: impl FnOnce(TellsChanges) -> S,
+) {
     video_log(); // starts collecting
     let picture = DetailedPicture {
         width: 320,
@@ -822,11 +907,11 @@ fn video_level_follows_a_screen_that_tells_its_changes() {
     let upright = picture.rgb();
     let upside_down: Vec<_> = upright.chunks_exact(320).rev().flatten().copied().collect();
     let switches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let r = start_with(TellsChanges {
+    let r = start_with(source(TellsChanges {
         picture,
         switches: Arc::clone(&switches),
         given: None,
-    });
+    }));
     let mut s = connect(params_with(
         r.port,
         &r.password,

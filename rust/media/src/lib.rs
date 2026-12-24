@@ -15,7 +15,15 @@ pub mod cpu;
 pub mod yuv;
 
 #[cfg(windows)]
+pub mod chip;
+/// Other systems have no pictures that stay on the graphics chip.
+#[cfg(not(windows))]
+#[path = "chip_none.rs"]
+pub mod chip;
+#[cfg(windows)]
 mod mf;
+
+use std::sync::Arc;
 
 use ironrdp_egfx::decode::H264Decoder;
 
@@ -152,6 +160,9 @@ pub struct VideoEncoder {
     /// See [`TEST_FAILING_ENCODER`].
     fail_for_test: bool,
     bitrate: u32,
+    /// The graphics chip it takes pictures from without a detour through
+    /// memory (see [`Self::move_to_chip`]).
+    chip: Option<Arc<chip::Chip>>,
     #[cfg(windows)]
     inner: mf::Encoder,
 }
@@ -191,6 +202,7 @@ impl VideoEncoder {
                 nv12: Vec::new(),
                 fail_for_test,
                 bitrate,
+                chip: None,
                 inner,
             })
         }
@@ -254,6 +266,82 @@ impl VideoEncoder {
         }
     }
 
+    /// The graphics chip this encoder takes pictures from directly, if it does.
+    #[must_use]
+    pub fn chip(&self) -> Option<&Arc<chip::Chip>> {
+        self.chip.as_ref()
+    }
+
+    /// Starts the same encoder again so that it takes pictures straight from
+    /// `chip` ([`Self::encode_on_chip`]). Pictures inside the old one are
+    /// lost: the next must be a key frame. On an error nothing changed.
+    pub fn move_to_chip(&mut self, chip: &Arc<chip::Chip>) -> Result<(), MediaError> {
+        #[cfg(windows)]
+        {
+            self.inner = mf::Encoder::open_on_chip(
+                yuv::padded(self.width),
+                yuv::padded(self.height),
+                self.inner.name(),
+                self.bitrate,
+                chip,
+            )?;
+            // The rate and the quality limit that goes with it.
+            let _ = self.set_bitrate(self.bitrate);
+            self.chip = Some(Arc::clone(chip));
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = chip;
+            Err(MediaError::Unavailable)
+        }
+    }
+
+    /// Goes back to pictures from memory (after [`Self::encode_on_chip`]
+    /// failed). The next picture must be a key frame.
+    pub fn leave_chip(&mut self) -> Result<(), MediaError> {
+        let (bitrate, fail_for_test) = (self.bitrate, self.fail_for_test);
+        *self = Self::open(self.width, self.height)?;
+        self.fail_for_test = fail_for_test;
+        let _ = self.set_bitrate(bitrate);
+        Ok(())
+    }
+
+    /// [`Self::encode`] for a picture on [`Self::chip`].
+    pub fn encode_on_chip(
+        &mut self,
+        picture: &chip::ChipPicture,
+        key_frame: bool,
+    ) -> Result<Encoded, MediaError> {
+        #[cfg(windows)]
+        {
+            if self.fail_for_test {
+                return Err(MediaError::Failed("read: failure for a test".into()));
+            }
+            let ours = self
+                .chip
+                .as_ref()
+                .is_some_and(|c| Arc::ptr_eq(c, picture.chip()));
+            if !ours || picture.size() != (self.width, self.height) {
+                return Err(MediaError::Failed("picture is somewhere else".into()));
+            }
+            let colours = picture.colours()?;
+            let (h264, pictures) = self
+                .inner
+                .encode(mf::Picture::OnChip(&colours), key_frame)?;
+            Ok(Encoded {
+                h264,
+                pictures,
+                convert: core::time::Duration::ZERO,
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (picture, key_frame);
+            Err(MediaError::Unavailable)
+        }
+    }
+
     /// Encodes one BGRA picture of [`Self::size`]. Returns the H.264 of the
     /// pictures finished so far, which can be none while the encoder is still
     /// working; what it finishes later comes with a later call. `key_frame`
@@ -284,7 +372,14 @@ impl VideoEncoder {
         }
         #[cfg(windows)]
         {
-            let (h264, pictures) = self.inner.encode(nv12, key_frame)?;
+            let on_chip = match &self.chip {
+                Some(chip) => Some(chip.colours_from(nv12, self.width, self.height)?),
+                None => None,
+            };
+            let picture = on_chip
+                .as_ref()
+                .map_or(mf::Picture::Bytes(nv12), mf::Picture::OnChip);
+            let (h264, pictures) = self.inner.encode(picture, key_frame)?;
             Ok(Encoded {
                 h264,
                 pictures,

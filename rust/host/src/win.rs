@@ -8,6 +8,7 @@
 #![allow(unsafe_code)]
 
 use core::ffi::c_void;
+use std::sync::Arc;
 
 use anyhow::Context as _;
 use windows::core::Interface as _;
@@ -15,8 +16,9 @@ use windows::Win32::Foundation::{HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BOX,
-    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE,
-    D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+    D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC,
+    D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED,
@@ -45,12 +47,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DrawIconEx, GetCursorInfo, GetForegroundWindow, GetIconInfo, GetSystemMetrics,
-    GetWindowThreadProcessId, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, ICONINFO, SM_CXSCREEN,
-    SM_CYSCREEN,
+    GetWindowThreadProcessId, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, HCURSOR, ICONINFO,
+    SM_CXSCREEN, SM_CYSCREEN,
 };
 
-use crate::frames::{Area, Frame, FrameSource, Grab, NewPicture};
+use crate::frames::{Area, Frame, FrameSource, Grab, NewPicture, NewShot, Shot};
 use crate::input::{Button, Input, InputSink};
+use rdpv_media::chip::{Chip, ChipPicture, PointerImage, Screen};
 
 /// Makes this program aware of Windows display scaling (125 %, 150 %, ...).
 ///
@@ -168,35 +171,43 @@ unsafe fn draw_cursor(dc: HDC, origin_x: i32, origin_y: i32) {
     // handle comes from Windows and is only drawn, not destroyed.
     unsafe {
         if GetCursorInfo(&mut ci).is_ok() && ci.flags == CURSOR_SHOWING {
-            // The pointer's tip (hotspot) is at the position, not its corner.
-            let mut info = ICONINFO::default();
-            let (hx, hy) = if GetIconInfo(ci.hCursor.into(), &mut info).is_ok() {
-                // GetIconInfo makes copies of the pointer's bitmaps; free them.
-                if !info.hbmMask.is_invalid() {
-                    let _ = DeleteObject(info.hbmMask.into());
-                }
-                if !info.hbmColor.is_invalid() {
-                    let _ = DeleteObject(info.hbmColor.into());
-                }
-                (
-                    i32::try_from(info.xHotspot).unwrap_or(0),
-                    i32::try_from(info.yHotspot).unwrap_or(0),
-                )
-            } else {
-                (0, 0)
-            };
-            let _ = DrawIconEx(
+            draw_shape(
                 dc,
-                ci.ptScreenPos.x - hx - origin_x,
-                ci.ptScreenPos.y - hy - origin_y,
-                ci.hCursor.into(),
-                0,
-                0,
-                0,
-                None,
-                DI_NORMAL,
+                ci.hCursor,
+                ci.ptScreenPos.x - origin_x,
+                ci.ptScreenPos.y - origin_y,
             );
         }
+    }
+}
+
+/// Draws a pointer picture with its tip at `(x, y)`.
+///
+/// # Safety
+/// `dc` must be a valid device context the caller may draw into. A pointer
+/// handle Windows does not know (any more) draws nothing.
+unsafe fn draw_shape(dc: HDC, shape: HCURSOR, x: i32, y: i32) {
+    // SAFETY (caller + here): the handle is only drawn, not destroyed; the
+    // bitmaps GetIconInfo makes are freed.
+    unsafe {
+        // The pointer's tip (hotspot) is at the position, not its corner.
+        let mut info = ICONINFO::default();
+        let (hx, hy) = if GetIconInfo(shape.into(), &mut info).is_ok() {
+            // GetIconInfo makes copies of the pointer's bitmaps; free them.
+            if !info.hbmMask.is_invalid() {
+                let _ = DeleteObject(info.hbmMask.into());
+            }
+            if !info.hbmColor.is_invalid() {
+                let _ = DeleteObject(info.hbmColor.into());
+            }
+            (
+                i32::try_from(info.xHotspot).unwrap_or(0),
+                i32::try_from(info.yHotspot).unwrap_or(0),
+            )
+        } else {
+            (0, 0)
+        };
+        let _ = DrawIconEx(dc, x - hx, y - hy, shape.into(), 0, 0, 0, None, DI_NORMAL);
     }
 }
 
@@ -523,11 +534,42 @@ fn draw_pointer_at(frame: &mut Frame, pointer: Option<PointerState>) {
     };
     let (bwu, bhu) = (bw as usize, bh as usize);
     let (lu, tu, fw) = (left as usize, top as usize, usize::from(frame.width));
+    on_canvas(
+        bw,
+        bh,
+        // SAFETY: `dc` is the canvas's own device context.
+        |dc| unsafe { draw_cursor(dc, left, top) },
+        |pixels| {
+            for row in 0..bhu {
+                let src = ((tu + row) * fw + lu) * 4;
+                pixels[row * bwu * 4..(row + 1) * bwu * 4]
+                    .copy_from_slice(&frame.bgra[src..src + bwu * 4]);
+            }
+        },
+    )
+    .into_iter()
+    .for_each(|pixels| {
+        for (row, line) in pixels.chunks_exact(bwu * 4).enumerate() {
+            let dst = ((tu + row) * fw + lu) * 4;
+            frame.bgra[dst..dst + bwu * 4].copy_from_slice(line);
+        }
+    });
+}
+
+/// Lets GDI draw on a small picture in memory: `fill` prepares its pixels
+/// (`w` x `h`, BGRA, rows packed), `draw` draws, and the result comes back.
+fn on_canvas(
+    w: i32,
+    h: i32,
+    draw: impl FnOnce(HDC),
+    fill: impl FnOnce(&mut [u8]),
+) -> Option<Vec<u8>> {
+    let len = usize::try_from(w).ok()? * usize::try_from(h).ok()? * 4;
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: u32::try_from(core::mem::size_of::<BITMAPINFOHEADER>()).unwrap_or(40),
-            biWidth: bw,
-            biHeight: -bh, // negative: rows from the top
+            biWidth: w,
+            biHeight: -h, // negative: rows from the top
             biPlanes: 1,
             biBitCount: 32,
             biCompression: BI_RGB.0,
@@ -535,15 +577,15 @@ fn draw_pointer_at(frame: &mut Frame, pointer: Option<PointerState>) {
         },
         ..Default::default()
     };
+    let mut out = None;
     // SAFETY: every handle made here is checked and released before the block
-    // ends. `bits` points to the DIB section's own bw × bh × 4 bytes (32-bit,
+    // ends. `bits` points to the DIB section's own w × h × 4 bytes (32-bit,
     // top-down, no row padding at 32 bits per pixel) and is only used while
-    // the DIB exists; the frame rows read and written lie inside the frame
-    // because the box was clamped to the frame size above.
+    // the DIB exists.
     unsafe {
         let screen = GetDC(None);
         if screen.is_invalid() {
-            return;
+            return None;
         }
         let mem = CreateCompatibleDC(Some(screen));
         let mut bits: *mut c_void = core::ptr::null_mut();
@@ -551,19 +593,10 @@ fn draw_pointer_at(frame: &mut Frame, pointer: Option<PointerState>) {
         if let Ok(dib) = dib {
             if !bits.is_null() {
                 let old = SelectObject(mem, dib.into());
-                let pixels = core::slice::from_raw_parts_mut(bits.cast::<u8>(), bwu * bhu * 4);
-                for row in 0..bhu {
-                    let src = ((tu + row) * fw + lu) * 4;
-                    pixels[row * bwu * 4..(row + 1) * bwu * 4]
-                        .copy_from_slice(&frame.bgra[src..src + bwu * 4]);
-                }
-                draw_cursor(mem, left, top);
+                fill(core::slice::from_raw_parts_mut(bits.cast::<u8>(), len));
+                draw(mem);
                 let _ = GdiFlush();
-                for row in 0..bhu {
-                    let dst = ((tu + row) * fw + lu) * 4;
-                    frame.bgra[dst..dst + bwu * 4]
-                        .copy_from_slice(&pixels[row * bwu * 4..(row + 1) * bwu * 4]);
-                }
+                out = Some(core::slice::from_raw_parts(bits.cast::<u8>(), len).to_vec());
                 SelectObject(mem, old);
             }
             let _ = DeleteObject(dib.into());
@@ -571,10 +604,52 @@ fn draw_pointer_at(frame: &mut Frame, pointer: Option<PointerState>) {
         let _ = DeleteDC(mem);
         ReleaseDC(None, screen);
     }
+    out
+}
+
+/// The pointer's picture on the graphics chip, kept while its shape and its
+/// place in the box around it stay the same.
+struct PointerOnChip {
+    image: PointerImage,
+    /// Shape, the pointer's place in the box, and the box's size.
+    key: (usize, i32, i32, i32, i32),
+    /// Programs can change a shape without a new handle: drawn anew after
+    /// [`POINTER_KEPT`].
+    made: std::time::Instant,
+}
+
+const POINTER_KEPT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The pointer `p` as Windows draws it on black and on white, for `screen`.
+fn pointer_on_chip(
+    screen: &Screen,
+    p: PointerState,
+    (left, top, bw, bh): (i32, i32, i32, i32),
+) -> Option<PointerOnChip> {
+    let (x, y) = (p.x - left, p.y - top);
+    let on = |shade: u8| {
+        on_canvas(
+            bw,
+            bh,
+            // SAFETY: `dc` is the canvas's own device context.
+            |dc| unsafe { draw_shape(dc, HCURSOR(p.shape as *mut c_void), x, y) },
+            |pixels| pixels.fill(shade),
+        )
+    };
+    let (w, h) = (u16::try_from(bw).ok()?, u16::try_from(bh).ok()?);
+    Some(PointerOnChip {
+        image: screen
+            .pointer_image(w, h, &on(0)?, &on(255)?)
+            .map_err(|e| tracing::debug!(error = %e, "pointer picture"))
+            .ok()?,
+        key: (p.shape, x, y, bw, bh),
+        made: std::time::Instant::now(),
+    })
 }
 
 /// One open "desktop duplication" of the main screen.
 struct Duplicator {
+    device: ID3D11Device,
     context: ID3D11DeviceContext,
     duplication: IDXGIOutputDuplication,
     staging: ID3D11Texture2D,
@@ -595,18 +670,24 @@ impl Duplicator {
         unsafe {
             let mut device: Option<ID3D11Device> = None;
             let mut context: Option<ID3D11DeviceContext> = None;
-            D3D11CreateDevice(
-                None::<&IDXGIAdapter>,
-                D3D_DRIVER_TYPE_HARDWARE,
-                HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                Some(&mut context),
-            )
-            .context("graphics device")?;
+            let mut open = |flags| {
+                D3D11CreateDevice(
+                    None::<&IDXGIAdapter>,
+                    D3D_DRIVER_TYPE_HARDWARE,
+                    HMODULE::default(),
+                    flags,
+                    None,
+                    D3D11_SDK_VERSION,
+                    Some(&mut device),
+                    None,
+                    Some(&mut context),
+                )
+            };
+            // With its video engine if it has one, so pictures can go straight
+            // to the encoder.
+            open(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT)
+                .or_else(|_| open(D3D11_CREATE_DEVICE_BGRA_SUPPORT))
+                .context("graphics device")?;
             let device = device.context("no graphics device")?;
             let context = context.context("no graphics device context")?;
             let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?;
@@ -653,6 +734,7 @@ impl Duplicator {
                 .CreateTexture2D(&texture, None, Some(&mut staging))
                 .context("copy texture")?;
             Ok(Self {
+                device,
                 context,
                 duplication,
                 staging: staging.context("no copy texture")?,
@@ -715,6 +797,45 @@ impl Duplicator {
         if result.is_err() {
             self.staging_full = false;
         }
+        // SAFETY: a frame was acquired above and is released exactly once.
+        let _ = unsafe { self.duplication.ReleaseFrame() };
+        result
+    }
+
+    /// Brings `screen` up to date with the newest screen picture without
+    /// waiting and without leaving the graphics chip. False: the desktop was
+    /// not redrawn. The outer error means this duplication can't be used any
+    /// more, the inner one that the chip can't do its part.
+    fn next_on_chip(
+        &mut self,
+        screen: &mut Screen,
+    ) -> anyhow::Result<Result<bool, rdpv_media::MediaError>> {
+        let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+        let mut resource: Option<IDXGIResource> = None;
+        // SAFETY: `info` and `resource` are locals the call fills in. It never
+        // waits (0 ms), so it can't keep the encoder from using the chip.
+        let acquired = unsafe {
+            self.duplication
+                .AcquireNextFrame(0, &mut info, &mut resource)
+        };
+        match acquired {
+            Ok(()) => {}
+            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(Ok(false)),
+            Err(e) => return Err(anyhow::Error::new(e).context("next screen picture")),
+        }
+        if info.LastPresentTime != 0 {
+            crate::frames::SCREEN_PICTURES
+                .fetch_add(info.AccumulatedFrames, std::sync::atomic::Ordering::Relaxed);
+        }
+        let result = if info.LastPresentTime == 0 && screen.filled() {
+            // Only the pointer moved.
+            Ok(Ok(false))
+        } else {
+            resource
+                .context("no screen picture")
+                .and_then(|r| r.cast::<ID3D11Texture2D>().context("screen picture"))
+                .map(|texture| screen.copy_from(&texture).map(|()| true))
+        };
         // SAFETY: a frame was acquired above and is released exactly once.
         let _ = unsafe { self.duplication.ReleaseFrame() };
         result
@@ -938,7 +1059,18 @@ pub struct GraphicsCapture {
     pointer: Option<PointerState>,
     /// Smoother capture: when to compare the whole picture next.
     full_check_at: Option<std::time::Instant>,
+    /// Pictures that stay on the graphics chip (see [`Self::next_on_chip`]):
+    /// the duplication's chip, ready for that work ...
+    chip: Option<Arc<Chip>>,
+    /// ... and the desktop on it. While this is there, `last` is not.
+    on_chip: Option<Screen>,
+    pointer_on_chip: Option<PointerOnChip>,
+    /// The chip can't do that work: not tried again.
+    chip_failed: bool,
 }
+
+/// How often [`GraphicsCapture::next_on_chip`] looks for a change.
+const CHIP_LOOK_EVERY: std::time::Duration = std::time::Duration::from_millis(2);
 
 impl GraphicsCapture {
     fn note(&mut self, e: &anyhow::Error) {
@@ -949,11 +1081,154 @@ impl GraphicsCapture {
         }
     }
 
+    /// Closes the duplication and forgets everything made from it.
+    fn close(&mut self) {
+        self.duplicator = None;
+        self.last = None;
+        self.chip = None;
+        self.on_chip = None;
+        self.pointer_on_chip = None;
+    }
+
+    /// Brings the desktop back into memory if it is only on the graphics
+    /// chip: the usual ways to capture continue from there.
+    fn leave_chip(&mut self) {
+        let Some(screen) = self.on_chip.take() else {
+            return;
+        };
+        self.last = None;
+        if let Some(d) = self.duplicator.as_mut() {
+            d.staging_full = false;
+            if screen.filled() {
+                self.last = screen.pixels().ok().map(|bgra| Frame {
+                    width: d.width,
+                    height: d.height,
+                    bgra,
+                });
+            }
+        }
+    }
+
+    /// The desktop on the graphics chip, brought there if it is in memory.
+    /// `None` when the chip can't be used that way.
+    fn enter_chip(&mut self) -> Option<()> {
+        if self.on_chip.is_some() {
+            return Some(());
+        }
+        let d = self.duplicator.as_ref().filter(|_| !self.chip_failed)?;
+        let start = || {
+            let chip = match &self.chip {
+                Some(chip) => Arc::clone(chip),
+                None => Chip::new(&d.device, &d.context)?,
+            };
+            let mut screen = Screen::new(&chip, d.width, d.height)?;
+            if let Some(last) = &self.last {
+                screen.upload(&last.bgra)?;
+            }
+            Ok::<_, rdpv_media::MediaError>((chip, screen))
+        };
+        match start() {
+            Ok((chip, screen)) => {
+                self.chip = Some(chip);
+                self.on_chip = Some(screen);
+                if let Some(last) = self.last.take() {
+                    crate::frames::recycle(last);
+                }
+                Some(())
+            }
+            Err(e) => {
+                self.chip_trouble(&e);
+                None
+            }
+        }
+    }
+
+    fn chip_trouble(&mut self, e: &rdpv_media::MediaError) {
+        tracing::info!(error = %e, "screen pictures can't stay on the graphics chip; they come through memory");
+        self.chip_failed = true;
+    }
+
+    /// The desktop with the pointer now, as a picture on the chip.
+    fn chip_picture(
+        &mut self,
+        pointer: Option<PointerState>,
+    ) -> Result<ChipPicture, rdpv_media::MediaError> {
+        let (Some(screen), Some(d)) = (self.on_chip.as_mut(), self.duplicator.as_ref()) else {
+            return Err(rdpv_media::MediaError::Unavailable);
+        };
+        let place =
+            pointer.and_then(|p| Some((p, pointer_box(p, d.width.into(), d.height.into())?)));
+        let Some((p, (left, top, bw, bh))) = place else {
+            return screen.picture(None);
+        };
+        let key = (p.shape, p.x - left, p.y - top, bw, bh);
+        let kept = self
+            .pointer_on_chip
+            .as_ref()
+            .is_some_and(|c| c.key == key && c.made.elapsed() < POINTER_KEPT);
+        if !kept {
+            self.pointer_on_chip = pointer_on_chip(screen, p, (left, top, bw, bh));
+        }
+        let image = self.pointer_on_chip.as_ref();
+        screen.picture(image.map(|c| (&c.image, left, top)))
+    }
+
+    /// [`FrameSource::next_shot`] with pictures that stay on the graphics
+    /// chip. `Ok(None)` inside: nothing changed. `None`: this can't be done
+    /// (now); the picture has to come the usual way.
+    fn next_on_chip(&mut self, wait: Option<std::time::Duration>) -> Option<Option<NewShot>> {
+        let started = std::time::Instant::now();
+        let until = started + wait.unwrap_or_default();
+        self.open_if_due(started);
+        self.enter_chip()?;
+        loop {
+            let looked = std::time::Instant::now();
+            let (d, screen) = (self.duplicator.as_mut()?, self.on_chip.as_mut()?);
+            let new = match d.next_on_chip(screen) {
+                Ok(Ok(new)) => new,
+                Ok(Err(e)) => {
+                    self.chip_trouble(&e);
+                    return None;
+                }
+                Err(e) => {
+                    self.note(&e);
+                    self.close();
+                    self.pointer = None;
+                    self.retry_at = Some(looked + std::time::Duration::from_secs(1));
+                    return None;
+                }
+            };
+            if !screen.filled() {
+                // No picture from the graphics chip yet.
+                return None;
+            }
+            let pointer = pointer_state();
+            if new || wait.is_none() || pointer != self.pointer {
+                match self.chip_picture(pointer) {
+                    Ok(picture) => {
+                        self.pointer = pointer;
+                        return Some(Some(NewShot {
+                            shot: Shot::Chip(picture),
+                            took: looked.elapsed(),
+                        }));
+                    }
+                    Err(e) => {
+                        self.chip_trouble(&e);
+                        return None;
+                    }
+                }
+            }
+            if looked >= until {
+                return Some(None);
+            }
+            std::thread::sleep(CHIP_LOOK_EVERY);
+        }
+    }
+
     /// Stops using the graphics chip until the next [`Self::capture`] (e.g.
     /// on the sign-in screen, where it isn't allowed).
     fn pause(&mut self) {
-        self.duplicator = None;
-        self.last = None;
+        self.close();
         self.retry_at = None;
         self.pointer = None;
         self.full_check_at = None;
@@ -967,8 +1242,8 @@ impl GraphicsCapture {
                     if self.last_error.take().is_some() || self.retry_at.is_none() {
                         tracing::info!("screen capture with the graphics chip");
                     }
+                    self.close();
                     self.duplicator = Some(d);
-                    self.last = None;
                 }
                 Err(e) => {
                     self.note(&e);
@@ -980,12 +1255,12 @@ impl GraphicsCapture {
 
     fn capture(&mut self, gdi: &mut ScreenCapture) -> anyhow::Result<Frame> {
         let now = std::time::Instant::now();
+        self.leave_chip();
         self.open_if_due(now);
         if let Some(d) = self.duplicator.as_mut() {
             if let Err(e) = d.grab_into(&mut self.last) {
                 self.note(&e);
-                self.duplicator = None;
-                self.last = None;
+                self.close();
                 self.retry_at = Some(now + std::time::Duration::from_secs(1));
             }
             if let Some(last) = &self.last {
@@ -1007,6 +1282,7 @@ impl GraphicsCapture {
         wait: std::time::Duration,
     ) -> anyhow::Result<Option<NewPicture>> {
         let until = std::time::Instant::now() + wait;
+        self.leave_chip();
         loop {
             let started = std::time::Instant::now();
             self.open_if_due(started);
@@ -1019,8 +1295,7 @@ impl GraphicsCapture {
                 Ok(areas) => areas.is_some(),
                 Err(e) => {
                     self.note(&e);
-                    self.duplicator = None;
-                    self.last = None;
+                    self.close();
                     self.pointer = None;
                     self.retry_at = Some(started + std::time::Duration::from_secs(1));
                     return gdi.capture_new(wait);
@@ -1056,6 +1331,7 @@ impl GraphicsCapture {
     /// [`Self::capture`].
     fn grab_smooth(&mut self, gdi: &mut ScreenCapture) -> anyhow::Result<Grab> {
         let now = std::time::Instant::now();
+        self.leave_chip();
         self.open_if_due(now);
         let Some(d) = self.duplicator.as_mut() else {
             self.pointer = None;
@@ -1070,8 +1346,7 @@ impl GraphicsCapture {
             Ok(None) => Some(Vec::new()),
             Err(e) => {
                 self.note(&e);
-                self.duplicator = None;
-                self.last = None;
+                self.close();
                 self.pointer = None;
                 self.full_check_at = None;
                 self.retry_at = Some(now + std::time::Duration::from_secs(1));
@@ -1174,6 +1449,35 @@ impl FrameSource for ServiceScreenCapture {
             }
             (None, _) => self.gdi.capture_new(wait),
         }
+    }
+
+    fn next_shot(
+        &mut self,
+        wait: Option<std::time::Duration>,
+        on_chip: bool,
+    ) -> anyhow::Result<Option<NewShot>> {
+        if on_chip {
+            if let Some(g) = self.graphics.as_mut() {
+                let desktop = crate::win_desktop::follow_input_desktop();
+                if desktop.is_ok_and(|name| name.eq_ignore_ascii_case("Default")) {
+                    if let Some(shot) = g.next_on_chip(wait) {
+                        return Ok(shot);
+                    }
+                }
+            }
+        }
+        if let Some(wait) = wait {
+            return Ok(self.capture_new(wait)?.map(|new| NewShot {
+                shot: Shot::Memory(new.frame),
+                took: new.took,
+            }));
+        }
+        let started = std::time::Instant::now();
+        let frame = self.capture()?;
+        Ok(Some(NewShot {
+            shot: Shot::Memory(frame),
+            took: started.elapsed(),
+        }))
     }
 
     fn grab(&mut self) -> anyhow::Result<Grab> {

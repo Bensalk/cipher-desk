@@ -14,7 +14,7 @@
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::frames::{Frame, NewPicture};
+use crate::frames::{Frame, NewShot, Shot};
 
 /// How long [`Ahead::take`] waits for the helper before the capture thread
 /// reads the screen itself.
@@ -65,7 +65,7 @@ impl Drop for Colours {
 /// What the helper found.
 pub(crate) struct Read {
     /// `None`: the screen did not change.
-    pub(crate) picture: anyhow::Result<Option<NewPicture>>,
+    pub(crate) picture: anyhow::Result<Option<NewShot>>,
     /// The same picture in the encoder's colours, when that was asked for.
     pub(crate) colours: Option<Colours>,
     /// When it was read.
@@ -78,6 +78,8 @@ struct Slot {
     wanted: bool,
     /// ... and also in the encoder's colours.
     with_colours: bool,
+    /// ... which may stay on the graphics chip.
+    on_chip: bool,
     /// The helper gave a picture before and it was used: the next one may
     /// wait for a change. Otherwise the capture thread has nothing to go on,
     /// or missed a picture, and needs the screen as it is now.
@@ -97,14 +99,15 @@ pub(crate) struct Ahead {
 impl Ahead {
     /// The helper's loop: gets one picture with `read` each time one is
     /// wanted, until [`Self::stop`]. `read` is told whether to wait for a
-    /// change (else the screen as it is now is needed) and returns `None`
+    /// change (else the screen as it is now is needed) and whether the
+    /// picture may stay on the graphics chip, and returns `None`
     /// when the screen source is gone; the helper then ends.
     pub(crate) fn run(
         &self,
-        mut read: impl FnMut(bool) -> Option<anyhow::Result<Option<NewPicture>>>,
+        mut read: impl FnMut(bool, bool) -> Option<anyhow::Result<Option<NewShot>>>,
     ) {
         loop {
-            let (with_colours, follows) = {
+            let (with_colours, on_chip, follows) = {
                 let Ok(mut s) = self.slot.lock() else {
                     return;
                 };
@@ -119,12 +122,20 @@ impl Ahead {
                 }
                 s.wanted = false;
                 s.reading = true;
-                (s.with_colours, s.follows)
+                (s.with_colours, s.on_chip, s.follows)
             };
-            let picture = read(follows);
+            let picture = read(follows, on_chip);
             let at = Instant::now();
             let colours = match &picture {
-                Some(Ok(Some(new))) if with_colours => Colours::of(&new.frame),
+                Some(Ok(Some(new))) if with_colours => match &new.shot {
+                    Shot::Memory(frame) => Colours::of(frame),
+                    // The chip starts on them now and the picture keeps them
+                    // (on an error the encoder asks again, and handles it).
+                    Shot::Chip(picture) => {
+                        let _ = picture.colours();
+                        None
+                    }
+                },
                 _ => None,
             };
             let Ok(mut s) = self.slot.lock() else {
@@ -153,11 +164,17 @@ impl Ahead {
     /// away. Waits for the helper when it has none yet. `None` when the
     /// helper stopped or took too long: the caller reads the screen itself.
     /// `with_colours`: pictures read from now on also come in the encoder's
-    /// colours.
-    pub(crate) fn take(&self, max_age: Duration, with_colours: bool) -> Option<Read> {
+    /// colours. `on_chip`: they may stay on the graphics chip.
+    pub(crate) fn take(
+        &self,
+        max_age: Duration,
+        with_colours: bool,
+        on_chip: bool,
+    ) -> Option<Read> {
         let deadline = Instant::now() + TAKE_WAIT;
         let mut s = self.slot.lock().ok()?;
         s.with_colours = with_colours;
+        s.on_chip = on_chip;
         loop {
             if s.stop {
                 return None;
@@ -205,20 +222,22 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU8, Ordering};
 
-    fn picture(v: u8) -> Option<anyhow::Result<Option<NewPicture>>> {
-        Some(Ok(Some(NewPicture {
-            frame: Frame {
+    fn picture(v: u8) -> Option<anyhow::Result<Option<NewShot>>> {
+        Some(Ok(Some(NewShot {
+            shot: Shot::Memory(Frame {
                 width: 2,
                 height: 1,
                 bgra: vec![v; 8],
-            },
+            }),
             took: Duration::ZERO,
         })))
     }
 
     /// The picture's number, or `None` when the screen did not change.
     fn number(read: Read) -> Option<u8> {
-        read.picture.unwrap().map(|p| p.frame.bgra[0])
+        read.picture
+            .unwrap()
+            .map(|p| p.shot.into_frame().unwrap().bgra[0])
     }
 
     const LONG: Duration = Duration::from_secs(5);
@@ -228,15 +247,15 @@ mod tests {
         let ahead = Ahead::default();
         let counter = AtomicU8::new(0);
         std::thread::scope(|scope| {
-            scope.spawn(|| ahead.run(|_| picture(counter.fetch_add(1, Ordering::SeqCst))));
-            assert_eq!(number(ahead.take(LONG, false).unwrap()), Some(0));
+            scope.spawn(|| ahead.run(|_, _| picture(counter.fetch_add(1, Ordering::SeqCst))));
+            assert_eq!(number(ahead.take(LONG, false, false).unwrap()), Some(0));
             // The helper reads the next one without being asked again.
             let start = Instant::now();
             while counter.load(Ordering::SeqCst) < 2 {
                 assert!(start.elapsed() < LONG);
                 std::thread::yield_now();
             }
-            assert_eq!(number(ahead.take(LONG, false).unwrap()), Some(1));
+            assert_eq!(number(ahead.take(LONG, false, false).unwrap()), Some(1));
             ahead.stop();
         });
     }
@@ -248,16 +267,16 @@ mod tests {
         let asked = Mutex::new(Vec::new());
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                ahead.run(|follows| {
+                ahead.run(|follows, _| {
                     asked.lock().unwrap().push(follows);
                     picture(counter.fetch_add(1, Ordering::SeqCst))
                 });
             });
-            let _ = ahead.take(LONG, false).unwrap();
+            let _ = ahead.take(LONG, false, false).unwrap();
             std::thread::sleep(Duration::from_millis(60));
             // The picture read ahead is now too old: a fresh one is read, and
             // whether or not the screen changed since, or that would be lost.
-            let fresh = ahead.take(Duration::from_millis(30), false).unwrap();
+            let fresh = ahead.take(Duration::from_millis(30), false, false).unwrap();
             assert!(number(fresh).unwrap() >= 2);
             ahead.stop();
         });
@@ -275,7 +294,7 @@ mod tests {
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 let mut given = 0;
-                ahead.run(|follows| {
+                ahead.run(|follows, _| {
                     let s = screen.lock().unwrap();
                     let s = if follows {
                         changed
@@ -292,7 +311,7 @@ mod tests {
                     picture(given)
                 });
             });
-            assert_eq!(number(ahead.take(LONG, false).unwrap()), Some(0));
+            assert_eq!(number(ahead.take(LONG, false, false).unwrap()), Some(0));
             scope.spawn(|| {
                 for n in 1..=10 {
                     std::thread::sleep(Duration::from_millis(70));
@@ -302,7 +321,7 @@ mod tests {
             });
             let (mut seen, mut unchanged, mut late) = (0, 0, Vec::new());
             while seen < 10 {
-                match number(ahead.take(LONG, false).unwrap()) {
+                match number(ahead.take(LONG, false, false).unwrap()) {
                     Some(n) => {
                         assert_eq!(n, seen + 1, "a change was lost");
                         seen = n;
@@ -323,8 +342,8 @@ mod tests {
     fn a_stopped_helper_gives_nothing() {
         let ahead = Ahead::default();
         std::thread::scope(|scope| {
-            scope.spawn(|| ahead.run(|_| None));
-            assert!(ahead.take(LONG, false).is_none());
+            scope.spawn(|| ahead.run(|_, _| None));
+            assert!(ahead.take(LONG, false, false).is_none());
         });
     }
 
@@ -332,8 +351,8 @@ mod tests {
     fn pausing_drops_the_picture_read_ahead() {
         let ahead = Ahead::default();
         std::thread::scope(|scope| {
-            scope.spawn(|| ahead.run(|_| picture(7)));
-            let _ = ahead.take(LONG, false).unwrap();
+            scope.spawn(|| ahead.run(|_, _| picture(7)));
+            let _ = ahead.take(LONG, false, false).unwrap();
             let start = Instant::now();
             while ahead.slot.lock().unwrap().picture.is_none() {
                 assert!(start.elapsed() < LONG);
@@ -353,11 +372,11 @@ mod tests {
         let ahead = Ahead::default();
         let counter = AtomicU8::new(0);
         std::thread::scope(|scope| {
-            scope.spawn(|| ahead.run(|_| picture(counter.fetch_add(40, Ordering::SeqCst))));
+            scope.spawn(|| ahead.run(|_, _| picture(counter.fetch_add(40, Ordering::SeqCst))));
             // Asked for before anything was read: every picture has them.
             for _ in 0..5 {
-                let read = ahead.take(LONG, true).unwrap();
-                let frame = read.picture.unwrap().unwrap().frame;
+                let read = ahead.take(LONG, true, false).unwrap();
+                let frame = read.picture.unwrap().unwrap().shot.into_frame().unwrap();
                 let colours = read.colours.as_ref().unwrap();
                 let mut expected = Vec::new();
                 assert!(rdpv_media::encoder_colours(
@@ -370,8 +389,8 @@ mod tests {
                 assert_eq!(colours.nv12, expected);
             }
             // Not asked for any more: after the one read already, none.
-            let _ = ahead.take(LONG, false).unwrap();
-            let plain = ahead.take(LONG, false).unwrap();
+            let _ = ahead.take(LONG, false, false).unwrap();
+            let plain = ahead.take(LONG, false, false).unwrap();
             assert!(plain.colours.is_none());
             ahead.stop();
         });
