@@ -135,7 +135,8 @@ computer itself.
   Pinch to zoom up to 4×; the zoom button shows the
   whole screen again.
 - **Phones and tablets** get a landscape desktop (up to 1920×1080); turn the device
-  sideways for the biggest view.
+  sideways for the biggest view. The picture is enlarged to fit the screen; the view
+  button in the top bar has the other sizes.
 - **Clipboard** (if allowed): icons in the title bar show the active direction. On
   Android, text you copy on the phone is sent when you return to the app or tap *Send
   clipboard*. Text copied on the remote computer appears in this device's clipboard too.
@@ -146,6 +147,9 @@ computer itself.
   tap its arrows button to fold it into a smaller chip (tap the chip to open it
   again). The X stops the copy in either direction; the half-copied file is
   deleted and files that already finished are kept.
+- **Files copied to an Android device** (Share screen) go to **Download/Cipher Desk**, where
+  the Files app shows them; the message has buttons to open or share them. A file with
+  the same name is never replaced: the new one gets a number.
 - **Network drops:** the app reconnects by itself (up to 3 tries) to the same computer
   with the same certificate. It never retries a wrong password.
 - **Idle:** sessions end after 30 minutes without input (change it in Settings).

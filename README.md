@@ -8,7 +8,7 @@
 <h4 align="center">A security-focused, open-source remote desktop app for Windows, Linux and Android: screen sharing, Remote Desktop (RDP) and VNC.</h4>
 
 <p align="center">
-  <a href="https://github.com/Bensalk/cipher-desk/releases"><img src="https://img.shields.io/badge/release-v1.2.54-00796B?style=flat-square" alt="Release v1.2.54"></a>
+  <a href="https://github.com/Bensalk/cipher-desk/releases"><img src="https://img.shields.io/badge/release-v1.2.55-00796B?style=flat-square" alt="Release v1.2.55"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android%2010%2B-00796B?style=flat-square" alt="Windows, Linux, Android 10+">
   <img src="https://img.shields.io/badge/Rust-1.97-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/Flutter-stable-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter">
@@ -42,14 +42,14 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 - **Secure connections only** – Network Level Authentication (NLA) and TLS 1.2 / 1.3. Older, unprotected connections are refused, not downgraded.
 - **Certificate check and pinning** – the first time, you compare the computer's fingerprint before anything is sent. If it ever changes, the connection is blocked before your password leaves the device.
 - **Saved passwords, safely** – optional, and only in Windows Credential Manager, the Linux keyring or the Android Keystore, confirmed with Windows Hello or your screen lock. Never in the app's files, exports or logs.
-- **Copy and paste files** (Share screen) – copy files in File Explorer with Ctrl+C on either computer, Ctrl+V in a folder on the other. Works both ways with the window minimised; folders and files of any size included. A progress bar (with a cancel button) shows while a file is arriving; received files are also saved to a *Received* folder.
+- **Copy and paste files** (Share screen) – copy files in File Explorer with Ctrl+C on either computer, Ctrl+V in a folder on the other. Works both ways with the window minimised; folders and files of any size included. A progress bar (with a cancel button) shows while a file is arriving; received files are also saved to a *Received* folder (on Android: *Download/Cipher Desk*).
 - **Send a file to the computer** (Private Remote Desktop) – drag a file onto the session or use the **Send file** button in the toolbar. One-way only, up to 256 MB, one file at a time, to a Windows host.
 - **Ask to connect** (Share screen, off by default) – connect without a password: a popup on the other computer shows who's asking, and the screen appears only after they click *Yes*. Tick *Always allow this device* to skip the popup next time. Connecting with the password still goes straight in. The always-on service accepts connections over Tailscale only unless you change it.
 - **Two-step verification** (Share screen) – add Google Authenticator to the shared computer's password door. Scan the QR code, enter a 6-digit code once, and the device is remembered for 30 days.
 - **Wrong-password protection that doesn't punish typos** (Share screen) – five wrong passwords in a row from one device locks out *that device* for 15 minutes; everyone else can still connect. A flood of wrong passwords from many different devices at once locks out everyone, as a separate safety net against a real attack.
 - **Exit, right from the tray icon** (Share screen) – stops sharing and removes the icon until you reopen Cipher Desk or restart. Reopening the app turns sharing back on with no prompt.
 - **Picture quality** per connection – *Best quality* (exact picture at all times), *Smooth* (Share screen; Windows and Android viewers: sharp text, and smooth video and scrolling, made by the graphics chip), *Balanced* (default; new Share screen connections start at Best quality) or *Speed* (least data). Change it live from the session toolbar; switches without disconnecting.
-- **View modes** – *Original size* (one remote pixel per screen pixel), *Shrink to fit* and *Stretch to fill*, switchable from the session toolbar.
+- **View modes** – *Original size* (one remote pixel per screen pixel), *Shrink to fit* (never enlarged), *Fit to screen* (as large as it goes; the default on phones and tablets) and *Stretch to fill*, switchable from the session toolbar.
 - **Online / offline dot** on each saved connection – a green dot means the computer answers right now, red means it doesn't. Checked every 15 seconds.
 - **Always-on sharing** – Share screen keeps working in the background as a Windows service, even when no one is signed in. Set it to start when Windows starts; approve trusted devices to connect without being asked each time.
 - **Clipboard sharing** – two-way text clipboard, on by default for new connections; turn it off in Settings or per connection, or limit it to one direction.
@@ -110,15 +110,15 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 
 ## Download
 
-Latest: **v1.2.54** – all files and checksums are on the [Releases page](https://github.com/Bensalk/cipher-desk/releases). Release notes are in [CHANGELOG.md](CHANGELOG.md).
+Latest: **v1.2.55** – all files and checksums are on the [Releases page](https://github.com/Bensalk/cipher-desk/releases). Release notes are in [CHANGELOG.md](CHANGELOG.md).
 
 | System | Download | |
 |---|---|---|
-| **Android 10+** | [cipher-desk-1.2.54-android.apk](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.54/cipher-desk-1.2.54-android.apk) | Allow installing from your browser or file manager when asked |
-| **Windows 10/11** (installer) | [cipher-desk-1.2.54-windows-x64.msi](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.54/cipher-desk-1.2.54-windows-x64.msi) | Installs for your user only; no administrator rights needed |
-| **Windows** (portable) | [cipher-desk-1.2.54-windows-x64-portable.zip](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.54/cipher-desk-1.2.54-windows-x64-portable.zip) | Unzip anywhere and run `cipher_desk.exe` |
-| **Debian / Ubuntu** | [cipher-desk_1.2.54_amd64.deb](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.54/cipher-desk_1.2.54_amd64.deb) | `sudo apt install ./cipher-desk_1.2.54_amd64.deb` |
-| **Other Linux** | [cipher-desk-1.2.54-x86_64.AppImage](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.54/cipher-desk-1.2.54-x86_64.AppImage) | Make it executable and run it |
+| **Android 10+** | [cipher-desk-1.2.55-android.apk](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.55/cipher-desk-1.2.55-android.apk) | Allow installing from your browser or file manager when asked |
+| **Windows 10/11** (installer) | [cipher-desk-1.2.55-windows-x64.msi](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.55/cipher-desk-1.2.55-windows-x64.msi) | Installs for your user only; no administrator rights needed |
+| **Windows** (portable) | [cipher-desk-1.2.55-windows-x64-portable.zip](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.55/cipher-desk-1.2.55-windows-x64-portable.zip) | Unzip anywhere and run `cipher_desk.exe` |
+| **Debian / Ubuntu** | [cipher-desk_1.2.55_amd64.deb](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.55/cipher-desk_1.2.55_amd64.deb) | `sudo apt install ./cipher-desk_1.2.55_amd64.deb` |
+| **Other Linux** | [cipher-desk-1.2.55-x86_64.AppImage](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.55/cipher-desk-1.2.55-x86_64.AppImage) | Make it executable and run it |
 
 - Check a download with `SHA256SUMS.txt` from the same release (`sha256sum -c --ignore-missing SHA256SUMS.txt`, or `Get-FileHash` on Windows).
 - The Windows files are not code-signed yet, so Windows SmartScreen may warn you: choose *More info → Run anyway* after checking the checksum.

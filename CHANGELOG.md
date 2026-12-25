@@ -2,6 +2,15 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.55 (25 Dec 2026) — test build
+
+### Changed (Android viewer)
+- **Files copied to a phone or tablet go to Download/Cipher Desk.** Before, they stayed in the app's private folder, where nothing could open them. The message now has buttons to open or share the file, and a file with the same name is never replaced. No extra permission is needed.
+- **The remote picture fills the screen.** The new view "Fit to screen" enlarges it evenly, without changing its shape, and is the default on phones and tablets.
+
+### Added
+- **"Fit to screen" in the view menu on Windows and Linux.** The default there stays "Shrink to fit", which never enlarges and so keeps text sharp.
+
 ## v1.2.54 (25 Dec 2026) — test build
 
 ### Fixed (Android viewer)

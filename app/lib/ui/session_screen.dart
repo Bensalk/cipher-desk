@@ -17,6 +17,7 @@ import '../platform/connection_info.dart';
 import '../platform/file_clipboard.dart';
 import '../platform/remote_clipboard.dart';
 import '../platform/secure_window.dart';
+import '../platform/received_files.dart';
 import '../platform/session_service.dart';
 import '../session/keyboard_layout.dart';
 import '../session/screen_stats.dart';
@@ -227,7 +228,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   Offset _pan = Offset.zero;
   // Stretch the remote picture to fill the window (ignores aspect ratio);
   // off = fit the whole screen with correct proportions.
-  _ViewMode _view = _ViewMode.shrink;
+  // Phones and tablets have so many small pixels that an unenlarged picture
+  // would fill only part of the screen.
+  _ViewMode _view = _isAndroid ? _ViewMode.fit : _ViewMode.shrink;
 
   /// Screen pixels per logical pixel, for "Original size" (one remote pixel
   /// on one screen pixel).
@@ -416,6 +419,58 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
               'Paste it there with Ctrl+V when it has arrived.'
           : 'Copying ${files.length} items to the remote computer. '
               'Paste them there with Ctrl+V when they have arrived.'),
+    ));
+  }
+
+  /// Files that arrived close together, now in Download/Cipher Desk.
+  final List<SavedFile> _savedFiles = [];
+
+  /// Android: the app's own folder can't be opened on the device, so a
+  /// received file goes on to Download/Cipher Desk, with buttons to open or
+  /// share it right away.
+  Future<void> _moveToDownloads(String path, String name) async {
+    final saved = await ReceivedFiles.save(path);
+    if (!mounted) return;
+    if (saved == null) {
+      _notice(SnackBar(
+        duration: const Duration(seconds: 10),
+        content: Text('Received "$name", but it could not be put into Download.'),
+        action: SnackBarAction(label: 'Share', onPressed: () => Share.shareXFiles([XFile(path)])),
+      ));
+      return;
+    }
+    final now = DateTime.now();
+    final last = _lastReceived;
+    if (last == null || now.difference(last) > const Duration(seconds: 5)) _savedFiles.clear();
+    _lastReceived = now;
+    _savedFiles.add(saved);
+    final files = List.of(_savedFiles);
+    final colour = Theme.of(context).colorScheme.inversePrimary;
+    Widget button(String key, String label, Future<bool> Function() run) => TextButton(
+          key: Key(key),
+          style: TextButton.styleFrom(foregroundColor: colour),
+          onPressed: () async {
+            if (await run() || !mounted) return;
+            _notice(const SnackBar(
+              content: Text('No app on this device can do that. The file is in Download/Cipher Desk.'),
+            ));
+          },
+          child: Text(label),
+        );
+    _notice(SnackBar(
+      duration: const Duration(seconds: 15),
+      content: Row(
+        children: [
+          Expanded(
+            child: Text(files.length == 1
+                ? 'Received "${saved.name}". It is in Download/Cipher Desk.'
+                : 'Received ${files.length} files. They are in Download/Cipher Desk.'),
+          ),
+          if (files.length == 1)
+            button('received-open', 'Open', () => ReceivedFiles.open(saved)),
+          button('received-share', 'Share', () => ReceivedFiles.share(files)),
+        ],
+      ),
     ));
   }
 
@@ -727,7 +782,13 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         if (_transferProgress != null) setState(() => _transferProgress = null);
         final name = u.text ?? 'a file';
         final path = u.label;
-        if (path != null && path.isNotEmpty) _putReceivedOnClipboard(path);
+        if (path != null && path.isNotEmpty) {
+          if (ReceivedFiles.supported) {
+            unawaited(_moveToDownloads(path, name));
+            return;
+          }
+          _putReceivedOnClipboard(path);
+        }
         _notice(SnackBar(
           duration: const Duration(seconds: 10),
           content: Text(FileClipboard.supported
@@ -1092,7 +1153,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       _ViewMode.original => 1 / _dpr,
       // The whole screen, but never enlarged (enlarging only blurs it).
       _ViewMode.shrink => math.min(fit, 1 / _dpr),
-      _ViewMode.stretch => fit,
+      _ViewMode.fit || _ViewMode.stretch => fit,
     };
   }
 
@@ -2308,23 +2369,27 @@ class _FingerprintCompare extends StatelessWidget {
 enum _ViewMode {
   original,
   shrink,
+  fit,
   stretch;
 
   String get label => switch (this) {
         _ViewMode.original => 'Original size',
         _ViewMode.shrink => 'Shrink to fit',
+        _ViewMode.fit => 'Fit to screen',
         _ViewMode.stretch => 'Stretch to fill',
       };
 
   String get description => switch (this) {
         _ViewMode.original => 'Sharpest: one remote pixel per screen pixel. Move the mouse to an edge to see more.',
         _ViewMode.shrink => 'The whole screen, never enlarged.',
-        _ViewMode.stretch => 'Fills the window.',
+        _ViewMode.fit => 'The whole screen, as large as it goes.',
+        _ViewMode.stretch => 'Fills everything; the shape can change.',
       };
 
   IconData get icon => switch (this) {
         _ViewMode.original => Icons.crop_original,
         _ViewMode.shrink => Icons.fit_screen_outlined,
+        _ViewMode.fit => Icons.zoom_out_map,
         _ViewMode.stretch => Icons.aspect_ratio_outlined,
       };
 }

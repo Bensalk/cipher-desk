@@ -4,7 +4,9 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:cipher_desk/main.dart';
+import 'package:cipher_desk/platform/received_files.dart';
 import 'package:cipher_desk/platform/session_service.dart';
 import 'package:cipher_desk/session/video_colours.dart';
 import 'package:cipher_desk/src/rust/api/errors.dart';
@@ -78,6 +80,38 @@ void main() {
       initLogging();
       final decoder = await videoDecoder();
       expect(decoder, isNotNull, reason: sessionLogExport(appVersion: 'test'));
+    });
+  }, skip: !Platform.isAndroid);
+
+  // Files copied from the remote computer must end up where people can open
+  // them; a second one with the same name must not replace the first.
+  testWidgets('received files go to Download', (tester) async {
+    await tester.runAsync(() async {
+      final dir = await getApplicationSupportDirectory();
+      // (A new name: Download keeps files of an earlier run.)
+      final name = 'cipher-desk-test-${DateTime.now().millisecondsSinceEpoch}.log';
+      final names = <String>[];
+      for (final folder in ['', 'folder/']) {
+        for (var i = 0; i < 2; i++) {
+          final file = File('${dir.path}/Received/$folder$name');
+          await file.create(recursive: true);
+          await file.writeAsString('test $i');
+          final saved = await ReceivedFiles.save(file.path);
+          expect(saved, isNotNull);
+          expect(await file.exists(), isFalse);
+          names.add(saved!.name);
+        }
+      }
+      expect(names[0], name);
+      expect(names[1], isNot(names[0]));
+      expect(names[2], names[0], reason: 'a folder keeps its own names');
+      // Nothing else of the app may leave that way.
+      final other = File('${dir.path}/not-received.txt');
+      await other.writeAsString('private');
+      expect(await ReceivedFiles.save(other.path), isNull);
+      expect(await ReceivedFiles.save('${dir.path}/Received/../not-received.txt'), isNull);
+      expect(await other.exists(), isTrue);
+      await other.delete();
     });
   }, skip: !Platform.isAndroid);
 

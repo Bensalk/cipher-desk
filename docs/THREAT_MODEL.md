@@ -124,6 +124,7 @@ connection outcomes (no content, no passwords) for the user's own reference.
 | R-15 | With the always-on service, files sent from the viewer are kept in `ProgramData\Cipher Desk\host-service\Received`, which every user of that computer may read (the signed-in person's own File Explorer has to read them to paste them) | They are deleted as soon as something else replaces them on the clipboard, and at the next connection; on a computer shared with people you don't trust, don't send private files to it |
 | R-16 | The connection library keeps every message a viewer sends while sign-in is finishing in memory, without a limit of its own | The sign-in must finish within 30 seconds, which caps how much can pile up; the viewer first needs the password or, with "Ask to connect" on, the public ask sign-in; the worst case is that sharing restarts. Fixing it needs a change in the upstream library |
 | R-17 | "Always allow this device" (ask to connect) recognises a device by its Tailscale address | Offered only for Tailscale addresses, which Tailscale ties to one device's keys; forgotten when "Ask to connect" is turned off |
+| R-18 | On Android, files copied from the remote computer are kept in `Download/Cipher Desk`, where other apps the person has allowed to see their files can read them | That is what makes them usable (the app's own folder can't be opened on the device). Only finished files from the Received folder go there, nothing is opened without a tap, and they stay until the person deletes them |
 
 ## 5a. Share screen (Cipher Desk Host) and VNC
 

@@ -20,6 +20,7 @@ import io.flutter.plugin.common.MethodChannel
 // biometric prompt used by the password vault.
 class MainActivity : FlutterFragmentActivity() {
     private lateinit var vault: PasswordVault
+    private var receivedFiles: ReceivedFiles? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,6 +78,33 @@ class MainActivity : FlutterFragmentActivity() {
                     null
                 },
             )
+        }
+
+        // Files copied from the remote computer: into Download/Cipher Desk.
+        val files = ReceivedFiles(this)
+        receivedFiles?.close()
+        receivedFiles = files
+        MethodChannel(messenger, "rdpv/received").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "save" -> {
+                    val path = call.argument<String>("path")
+                    if (path == null) {
+                        result.error("bad_args", "Expected a path", null)
+                    } else {
+                        files.save(path) { saved -> result.success(saved) }
+                    }
+                }
+                "open" -> result.success(
+                    files.open(call.argument<String>("uri").orEmpty(), call.argument<String>("type").orEmpty()),
+                )
+                "share" -> result.success(
+                    files.share(
+                        call.argument<List<String>>("uris").orEmpty(),
+                        call.argument<List<String>>("types").orEmpty(),
+                    ),
+                )
+                else -> result.notImplemented()
+            }
         }
 
         // Foreground service while a session is open (decision 8).
@@ -175,6 +203,7 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onDestroy() {
         // The Flutter engine (and the session) goes with the activity.
         SessionService.stop(this)
+        receivedFiles?.close()
         super.onDestroy()
     }
 
