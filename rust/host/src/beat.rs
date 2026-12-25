@@ -43,6 +43,11 @@ const WAITING_MS: f32 = 50.0;
 const HOLD: Duration = Duration::from_secs(30);
 /// ... when the viewer or the line could not: that seldom changes.
 const HOLD_VIEWER: Duration = Duration::from_secs(10 * 60);
+/// ... but if 60 had worked for [`PROVEN`] before, viewer and line can do it
+/// and only had a harder moment: tried again after this (doubling).
+const HOLD_PROVEN: Duration = Duration::from_secs(60);
+/// (On an old laptop 60 never lasted longer than 3 seconds.)
+const PROVEN: Duration = Duration::from_secs(10);
 const HOLD_MOST: Duration = Duration::from_secs(60 * 60);
 /// How often the log says why 60 is not used: the same reason, and another.
 const TELL_AGAIN: Duration = Duration::from_secs(60);
@@ -308,11 +313,16 @@ impl Beat {
     }
 
     fn did_not_work(&mut self, now: Instant, viewer: bool) {
-        if now.saturating_duration_since(self.since) >= WORKED {
+        let lasted = now.saturating_duration_since(self.since);
+        if lasted >= WORKED {
             self.hold = HOLD;
         }
         if viewer {
-            self.hold = self.hold.max(HOLD_VIEWER);
+            self.hold = if lasted >= PROVEN {
+                self.hold.clamp(HOLD_PROVEN, HOLD_VIEWER)
+            } else {
+                self.hold.max(HOLD_VIEWER)
+            };
         }
         self.not_before = Some(now + self.hold);
         self.hold = (self.hold * 2).min(HOLD_MOST);
@@ -450,6 +460,26 @@ mod tests {
                 assert!(w[2] - w[1] > (w[1] - w[0]) * 1.5, "{ups:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_viewer_that_could_do_60_for_a_while_gets_another_try_soon() {
+        // The tablet, 25 December: 17 s at 60, then a harder scene.
+        let mut b = Bench::new();
+        b.run(19, 60.0, 8.0, 200.0);
+        b.run(3, 60.0, 8.0, 45.0);
+        assert_eq!(b.kinds(), [Change::Up, Change::ViewerBehind]);
+        let failed = b.changes[1].0;
+        b.run(90, 60.0, 8.0, 200.0);
+        assert_eq!(b.kinds()[2..], [Change::Up]);
+        let again = b.changes[2].0 - failed;
+        assert!((60.0..=65.0).contains(&again), "{:?}", b.changes);
+        // It fails at once now: the usual long wait.
+        let mut b = Bench::new();
+        b.run(19, 60.0, 8.0, 200.0);
+        b.run(300, 60.0, 8.0, 45.0);
+        let ups = b.kinds().iter().filter(|c| **c == Change::Up).count();
+        assert_eq!(ups, 2, "{:?}", b.changes);
     }
 
     #[test]

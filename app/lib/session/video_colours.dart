@@ -6,10 +6,40 @@
 // picture is converted first and compared with the right answer. Only when
 // that matches does the session ask for unconverted pictures; otherwise the
 // processor converts them in Rust, as before.
+//
+// Some newer graphics chips keep every finished picture slightly compressed
+// (Flutter asks for it), whoever made its colours. A noisy test picture then
+// never comes back exactly. There the shader's picture is compared with the
+// processor's one after both went the same way.
 
 import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+
+/// How far apart two pictures are: the largest difference of a colour value
+/// (0 to 255) and the average one.
+class ColourDifference {
+  const ColourDifference(this.largest, this.average);
+
+  /// Between two pictures of the same size, colour value by colour value.
+  factory ColourDifference.between(Uint8List a, Uint8List b) {
+    if (a.isEmpty || a.length != b.length) return const ColourDifference(255, 255);
+    var largest = 0;
+    var sum = 0;
+    for (var i = 0; i < a.length; i++) {
+      final off = (a[i] - b[i]).abs();
+      if (off > largest) largest = off;
+      sum += off;
+    }
+    return ColourDifference(largest, sum / a.length);
+  }
+
+  final int largest;
+  final double average;
+
+  @override
+  String toString() => 'largest $largest, average ${average.toStringAsFixed(2)}';
+}
 
 /// Where a part of a video picture is in its block of bytes
 /// (the layout is described in rust/core/src/planes.rs).
@@ -54,17 +84,39 @@ class VideoColours {
   static Future<VideoColours?> _load() async {
     try {
       final colours = VideoColours._(await ui.FragmentProgram.fromAsset('shaders/video.frag'));
-      final off = await colours.largestError(_testPart, _testBytes());
-      if (off <= 1) {
-        note = 'graphics chip (check passed, largest difference $off)';
+      final bytes = _testBytes();
+      final right = rightColours(_testPart, bytes);
+      final shader = await colours._shaderPicture(_testPart, bytes);
+      final exact = ColourDifference.between(shader, right);
+      if (exact.largest <= 1) {
+        note = 'graphics chip (check passed, largest difference ${exact.largest})';
         return colours;
       }
-      note = 'processor (the graphics chip check was off by $off)';
+      final plain = await plainPicture(_testPart, right);
+      final storing = ColourDifference.between(plain, right);
+      final shaders = ColourDifference.between(shader, plain);
+      final numbers = 'shader against processor: $shaders; '
+          'keeping a picture: $storing; both: $exact';
+      if (goodEnough(storing: storing, shader: shaders)) {
+        note = 'graphics chip (check passed; this device keeps pictures slightly compressed; '
+            '$numbers)';
+        return colours;
+      }
+      note = 'processor (the graphics chip check was off; $numbers)';
     } catch (e) {
       note = 'processor (the graphics chip check failed: ${e.runtimeType})';
     }
     return null;
   }
+
+  /// Whether the shader can be trusted although its test picture did not come
+  /// back exactly. [storing]: what this device changes in a picture with the
+  /// processor's colours; [shader]: the shader's picture against that one.
+  /// The device itself must be the one that changes pictures, and the shader
+  /// must add next to nothing: one wrong row or column would already show in
+  /// the largest difference, slightly wrong colours in the average.
+  static bool goodEnough({required ColourDifference storing, required ColourDifference shader}) =>
+      storing.largest > 1 && shader.largest <= storing.largest && shader.average <= 0.5;
 
   /// Puts the bytes of [part] on the graphics chip.
   static Future<ui.Image> upload(VideoPlanes part, Uint8List bytes) {
@@ -98,28 +150,59 @@ class VideoColours {
 
   /// The largest difference (0 to 255) between the graphics chip's colours
   /// for [part] and the right ones.
-  Future<int> largestError(VideoPlanes part, Uint8List bytes) async {
+  Future<int> largestError(VideoPlanes part, Uint8List bytes) async => ColourDifference.between(
+        await _shaderPicture(part, bytes),
+        rightColours(part, bytes),
+      ).largest;
+
+  /// [part] in the shader's colours, drawn and read back (RGBA).
+  Future<Uint8List> _shaderPicture(VideoPlanes part, Uint8List bytes) async {
     final planes = await upload(part, bytes);
+    final drawn = await _drawn(part, (canvas) => draw(canvas, part, planes));
+    planes.dispose();
+    return drawn;
+  }
+
+  /// [part] in finished colours ([rgba]), drawn and read back the same way as
+  /// a session shows pictures the processor made.
+  static Future<Uint8List> plainPicture(VideoPlanes part, Uint8List rgba) async {
+    final done = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+        rgba, part.width, part.height, ui.PixelFormat.rgba8888, done.complete);
+    final image = await done.future;
+    final drawn = await _drawn(
+      part,
+      (canvas) => canvas.drawImage(
+        image,
+        ui.Offset(part.x.toDouble(), part.y.toDouble()),
+        ui.Paint()
+          ..blendMode = ui.BlendMode.src
+          ..filterQuality = ui.FilterQuality.none,
+      ),
+    );
+    image.dispose();
+    return drawn;
+  }
+
+  /// What [paint] draws at the place of [part], read back (RGBA). Empty when
+  /// the device doesn't give it back.
+  static Future<Uint8List> _drawn(VideoPlanes part, void Function(ui.Canvas) paint) async {
     final recorder = ui.PictureRecorder();
-    draw(ui.Canvas(recorder), part, planes);
+    paint(ui.Canvas(recorder));
     final picture = recorder.endRecording();
     final width = part.x + part.width;
     final image = picture.toImageSync(width, part.y + part.height);
     picture.dispose();
-    planes.dispose();
     final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
     image.dispose();
-    if (data == null) return 255;
-    final right = rightColours(part, bytes);
-    var largest = 0;
+    if (data == null) return Uint8List(0);
+    final out = Uint8List(part.width * part.height * 4);
     for (var y = 0; y < part.height; y++) {
-      for (var i = 0; i < part.width * 4; i++) {
-        final got = data.getUint8(((part.y + y) * width + part.x) * 4 + i);
-        final off = (got - right[y * part.width * 4 + i]).abs();
-        if (off > largest) largest = off;
-      }
+      final from = ((part.y + y) * width + part.x) * 4;
+      out.setRange(y * part.width * 4, (y + 1) * part.width * 4,
+          data.buffer.asUint8List(data.offsetInBytes + from, part.width * 4));
     }
-    return largest;
+    return out;
   }
 
   /// The screen colours (RGBA) of [part], worked out on the processor.

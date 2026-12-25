@@ -2,6 +2,14 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.54 (25 Dec 2026) — test build
+
+### Fixed (Android viewer)
+- **The device's graphics chip can make the colours of Smooth pictures on newer devices too.** Some of them keep every picture slightly compressed, and the check before the first use took that for wrong colours, so the processor had to do the work. The check now tells the two apart, and the Report Problem log gives its numbers.
+
+### Changed (host: needs Update on the sharing PC)
+- **60 pictures a second come back sooner.** Where they had worked for at least 10 seconds before a harder moment, they are tried again after a minute instead of ten. Viewers that never managed them keep the long wait.
+
 ## v1.2.53 (25 Dec 2026) — test build
 
 ### Added (Android viewer)
