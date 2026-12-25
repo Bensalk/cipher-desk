@@ -2,6 +2,12 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.53 (25 Dec 2026) — test build
+
+### Added (Android viewer)
+- **Smooth on Android phones and tablets.** The device's own graphics chip unpacks the video, as on Windows: sharp text, and smooth video and scrolling, with a Cipher Desk Share screen on the other side. Before it is used, the graphics chip has to show a small built-in test film correctly; a device that can't gets Best quality, as before. Settings says which one it is.
+- **The Report Problem log says how the device is connected** (Wi-Fi or mobile data, its speed and signal; never the network's name). This needs Android's "view network connections" permission, which Android grants without asking.
+
 ## v1.2.52 (25 Dec 2026) — test build
 
 ### Changed

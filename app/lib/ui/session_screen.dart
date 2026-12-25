@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../platform/app_window.dart';
+import '../platform/connection_info.dart';
 import '../platform/file_clipboard.dart';
 import '../platform/remote_clipboard.dart';
 import '../platform/secure_window.dart';
@@ -276,6 +277,13 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   final ScreenStats _screenStats = ScreenStats();
   final List<String> _screenLines = [];
 
+  /// Android: the kind of network, looked at every 30 s, for Report Problem.
+  final ConnectionLines _connection = ConnectionLines();
+  Timer? _connectionTimer;
+
+  Future<void> _noteConnection() async =>
+      _connection.note(DateTime.now(), await ConnectionInfo.read());
+
   void _noteScreen() {
     final now = DateTime.now();
     final line = _screenStats.summary(now);
@@ -505,6 +513,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   Future<void> _start() async {
     rust_log.sessionLogClear(); // fresh log for each connection attempt
     final pinsPath = widget.pinsPath;
+    if (_isAndroid) {
+      unawaited(_noteConnection());
+      _connectionTimer ??= Timer.periodic(const Duration(seconds: 30), (_) => _noteConnection());
+    }
     if (widget.profile.quality == PictureQuality.video) {
       _colours = await VideoColours.load();
     }
@@ -911,6 +923,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       if (!content.endsWith('\n')) content += '\n';
       content += 'Viewer: $hint\n';
     }
+    if (_connection.lines.isNotEmpty) {
+      if (!content.endsWith('\n')) content += '\n';
+      content += '\nConnection of this device (UTC):\n';
+      content += '${_connection.lines.join('\n')}\n';
+    }
     if (_diagLines.isNotEmpty) {
       if (!content.endsWith('\n')) content += '\n';
       content += '\nTouch and lock keys on this device (newest last):\n';
@@ -1036,6 +1053,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     WidgetsBinding.instance.removeObserver(this);
     WidgetsBinding.instance.removeTimingsCallback(_onFrameTimings);
     _clipTimer?.cancel();
+    _connectionTimer?.cancel();
     _backgroundTimer?.cancel();
     _receivedBatchTimer?.cancel();
     _sendWatch?.cancel();

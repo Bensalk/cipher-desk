@@ -16,3 +16,9 @@ String helloFromRust() => RustLib.instance.api.crateApiInfoHelloFromRust();
 /// Security defaults, as plain text lines for the About screen.
 List<String> securityDefaultsSummary() =>
     RustLib.instance.api.crateApiInfoSecurityDefaultsSummary();
+
+/// The graphics chip (on Android: its decoder) that shows the "Smooth" level
+/// here, or `None` when this device can't. The first call checks it with a
+/// small test film, so it can take a moment; it runs off the UI thread.
+Future<String?> videoDecoder() =>
+    RustLib.instance.api.crateApiInfoVideoDecoder();

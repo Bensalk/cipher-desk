@@ -238,7 +238,7 @@ class SettingsScreen extends StatelessWidget {
               },
             ),
           ),
-          _VideoSupportTile(windows: _isWindows),
+          _VideoSupportTile(windows: _isWindows, android: _isAndroid),
           ListTile(
             key: const Key('button-remove-passwords'),
             leading: const Icon(Icons.key_off_outlined),
@@ -544,9 +544,10 @@ class _ImportTextDialogState extends State<_ImportTextDialog> {
 /// What this device can do for the "Smooth" picture level: the graphics chip
 /// that shows video here and the ones that can send it (Share screen).
 class _VideoSupportTile extends StatefulWidget {
-  const _VideoSupportTile({required this.windows});
+  const _VideoSupportTile({required this.windows, required this.android});
 
   final bool windows;
+  final bool android;
 
   @override
   State<_VideoSupportTile> createState() => _VideoSupportTileState();
@@ -554,15 +555,35 @@ class _VideoSupportTile extends StatefulWidget {
 
 class _VideoSupportTileState extends State<_VideoSupportTile> {
   Future<VideoSupport?>? _info;
+  Future<String?>? _decoder;
 
   @override
   void initState() {
     super.initState();
     if (widget.windows) _info = HostService.videoInfo();
+    if (widget.android) _decoder = videoDecoder();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.android) {
+      return FutureBuilder<String?>(
+        future: _decoder,
+        builder: (context, snap) {
+          final name = snap.data;
+          return ListTile(
+            key: const Key('setting-video-support'),
+            leading: Icon(name != null ? Icons.videocam_outlined : Icons.videocam_off_outlined),
+            title: const Text('Smooth pictures on this device'),
+            subtitle: Text(snap.connectionState != ConnectionState.done
+                ? 'Checking the graphics chip…'
+                : name == null
+                    ? "This device's graphics chip can't do it; Smooth gives Best quality."
+                    : 'Showing: graphics chip ($name).'),
+          );
+        },
+      );
+    }
     if (!widget.windows) {
       return const ListTile(
         key: Key('setting-video-support'),

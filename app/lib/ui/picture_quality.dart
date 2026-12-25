@@ -3,8 +3,11 @@ import 'package:flutter/material.dart';
 
 import '../src/rust/api/session.dart' show PictureQuality;
 
-/// Whether this device can show the Smooth level's video (Windows for now).
-bool get smoothWorksHere => defaultTargetPlatform == TargetPlatform.windows;
+/// Whether this kind of device can show the Smooth level's video. (Whether its
+/// graphics chip really can is checked when connecting.)
+bool get smoothWorksHere =>
+    defaultTargetPlatform == TargetPlatform.windows ||
+    defaultTargetPlatform == TargetPlatform.android;
 
 const _smoothHere = 'Best for everyday use with Share screen. Sharp text, smooth video and '
     'scrolling. Uses the graphics chip.';

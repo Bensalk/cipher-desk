@@ -1,8 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Network access for RDP connections (S11). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Wi-Fi or mobile data, and the signal: one line in the Report Problem
+         log. Doesn't give the network's name or the location. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Decision 8: keep a session open for up to 5 minutes in the background,
-         with a visible notification (S11 allows this and only this). -->
+         with a visible notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

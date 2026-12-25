@@ -197,6 +197,38 @@ pub fn nv12_to_yuv420_at(
     Yuv420Frame::new(width, height, y, w, u, v, cw).ok()
 }
 
+/// As [`nv12_to_yuv420_at`] for pictures whose colours are two planes of
+/// half-width rows ("I420"): blue from byte `chroma_at`, then red. `rows`:
+/// rows of brightness kept, spare ones included.
+pub fn i420_to_yuv420_at(
+    data: &[u8],
+    width: u16,
+    height: u16,
+    stride: usize,
+    chroma_at: usize,
+    rows: usize,
+) -> Option<Yuv420Frame> {
+    let (w, h) = (usize::from(width), usize::from(height));
+    if w == 0 || h == 0 || stride < w || rows < h || chroma_at < stride.checked_mul(h)? {
+        return None;
+    }
+    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+    let chroma_stride = stride.div_ceil(2);
+    let plane = |from: usize, step: usize, wide: usize, high: usize| {
+        let mut out = Vec::with_capacity(wide * high);
+        for row in 0..high {
+            let start = from.checked_add(step.checked_mul(row)?)?;
+            out.extend_from_slice(data.get(start..start.checked_add(wide)?)?);
+        }
+        Some(out)
+    };
+    let red_at = chroma_at.checked_add(chroma_stride.checked_mul(rows.div_ceil(2))?)?;
+    let y = plane(0, stride, w, h)?;
+    let u = plane(chroma_at, chroma_stride, cw, ch)?;
+    let v = plane(red_at, chroma_stride, cw, ch)?;
+    Yuv420Frame::new(width, height, y, w, u, v, cw).ok()
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]

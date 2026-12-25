@@ -1,6 +1,6 @@
 [package]
 name = "rdpv-media"
-description = "Cipher Desk video level: H.264 encoding (Share screen host) and decoding (viewer) with the graphics chip, through Windows Media Foundation."
+description = "Cipher Desk video level: H.264 encoding (Share screen host) and decoding (viewer) with the graphics chip, through Windows Media Foundation or Android's MediaCodec."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -26,6 +26,10 @@ ironrdp-dvc = "0.10"
 # graphics chip, so the processor's H.264 encoder and decoder may stand in.
 # Never on in the app: video there is graphics chip only.
 test-without-graphics-chip = []
+
+# Android's MediaCodec, through safe wrappers (the system's own library).
+[target.'cfg(target_os = "android")'.dependencies]
+ndk = { version = "0.9", default-features = false, features = ["media", "api-level-29"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

@@ -28,6 +28,13 @@ pub fn security_defaults_summary() -> Vec<String> {
     ]
 }
 
+/// The graphics chip (on Android: its decoder) that shows the "Smooth" level
+/// here, or `None` when this device can't. The first call checks it with a
+/// small test film, so it can take a moment; it runs off the UI thread.
+pub fn video_decoder() -> Option<String> {
+    rdpv_core::session::video_decoder()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

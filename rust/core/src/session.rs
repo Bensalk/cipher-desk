@@ -406,6 +406,13 @@ fn video_wanted(quality: Quality) -> bool {
     matches!(quality, Quality::Video) && rdpv_media::decoding_available()
 }
 
+/// The graphics chip that shows video here, or `None` ("Smooth" then works
+/// like Best quality). The first call can take a moment.
+#[must_use]
+pub fn video_decoder() -> Option<String> {
+    rdpv_media::decoder_name()
+}
+
 /// How long the host has to start video before the viewer says it didn't.
 const VIDEO_START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 

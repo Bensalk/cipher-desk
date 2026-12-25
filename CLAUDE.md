@@ -87,7 +87,7 @@ Security-focused, open-source Remote Desktop (RDP) viewer by Bensal for Windows,
   5. Add `wire__crate__api__<module>__<fn>_impl` functions to `rust/bridge/src/frb_generated.rs` following the sync pattern.
   6. Add dispatch table entries (`funcId => wire__..._impl(...)`) in `rust/bridge/src/frb_generated.rs`.
 - `rust/bridge/src/frb_generated.rs` = generated code + one edit made by `scripts/patch-bridge.py` (byte lists written in one go, v1.2.41). CI regenerates, runs the script and rejects any other difference, so never hand-edit that file: change the script.
-- funcId values used: 1–53 (session/host/store/vault/info), 54–56 (log module: init_logging, session_log_export, session_log_clear). Next new module starts at 57.
+- funcId values used: 1–59 (the generator numbers them by name, so a new function moves later ones).
 
 ## Working style
 

@@ -122,7 +122,7 @@ computer itself.
   the names of copied files.
 - **Picture quality** (in the top bar, or when you edit a connection):
   *Best quality* shows the exact picture at all times, but video and scrolling can be jerky.
-  *Smooth* (Share screen, Windows viewers) has sharp text and smooth video and scrolling, made
+  *Smooth* (Share screen; Windows and Android viewers) has sharp text and smooth video and scrolling, made
   by the graphics chips; where that can't be used you get Best quality. *Balanced* is slightly
   softer and uses less data. *Speed* is for very slow connections.
 - **Touch screens:** tap to click, **double-tap to double-click** (open a file or folder),

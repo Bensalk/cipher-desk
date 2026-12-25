@@ -5,9 +5,11 @@
 //!
 //! - The Share screen host turns screen pictures into H.264 with
 //!   [`VideoEncoder`].
-//! - The Windows viewer plugs [`decoder`] into the graphics pipeline.
+//! - The Windows and Android viewers plug [`decoder`] into the graphics
+//!   pipeline.
 //!
-//! Only Windows' own encoders and decoders are used (no extra codec library).
+//! Only the system's own encoders and decoders are used (no extra codec
+//! library).
 //! On other systems nothing is available and both sides keep using the
 //! picture levels they always had.
 
@@ -15,6 +17,8 @@ pub mod cpu;
 pub mod device;
 pub mod yuv;
 
+#[cfg(target_os = "android")]
+mod android;
 #[cfg(windows)]
 pub mod chip;
 /// Other systems have no pictures that stay on the graphics chip.
@@ -23,6 +27,9 @@ pub mod chip;
 pub mod chip;
 #[cfg(windows)]
 mod mf;
+// Android's decoder needs it; the tests run everywhere.
+#[cfg(any(target_os = "android", test))]
+mod sps;
 
 use std::sync::Arc;
 
@@ -395,15 +402,20 @@ impl VideoEncoder {
     }
 }
 
-/// The graphics chip this computer decodes video with, or `None` when it
-/// can't (then the viewer does not ask for video). Checked once.
+/// The graphics chip this computer decodes video with (on Android the name of
+/// its decoder), or `None` when it can't (then the viewer does not ask for
+/// video). Checked once; that can take a moment.
 #[must_use]
 pub fn decoder_name() -> Option<String> {
     #[cfg(windows)]
     {
         mf::decoder_name()
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    {
+        android::decoder_name()
+    }
+    #[cfg(not(any(windows, target_os = "android")))]
     {
         None
     }
@@ -423,7 +435,11 @@ pub fn decoder() -> Option<Box<dyn H264Decoder>> {
     {
         Some(Box::new(mf::Decoder::default()))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    {
+        Some(Box::new(android::Decoder::default()))
+    }
+    #[cfg(not(any(windows, target_os = "android")))]
     {
         None
     }
@@ -471,9 +487,9 @@ mod tests {
         assert!(VideoEncoder::open(1, 100).is_err());
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "android")))]
     #[test]
-    fn nothing_is_available_off_windows() {
+    fn nothing_is_available_elsewhere() {
         assert!(encoders().is_empty());
         assert!(decoder().is_none());
         assert!(!decoding_available());

@@ -35,7 +35,7 @@ No critical or high-severity issue is open.
 | S8 | Signed releases, checksums, SBOM, `SECURITY.md` | 🟡 (Stage 10) | Release workflow: APK signature verified (never the debug key), Authenticode when a certificate is configured, `SHA256SUMS`, CycloneDX SBOM with local paths removed (SBOM tested here). Packages are built in CI only |
 | S9 | Linux files private (0600) in the user's folders | ✅ | `fsutil::files_are_private`; files in the XDG data folder chosen by `path_provider` (`~/.local/share/...`) |
 | S10 | Android `FLAG_SECURE` on by default | 🟡 | `MainActivity.kt`; needs a device |
-| S11 | Android: no backup/transfer; minimal permissions | ✅ (code) | `allowBackup=false`, extraction rules; permissions: network, foreground service (special use), notifications |
+| S11 | Android: no backup/transfer; minimal permissions | ✅ (code) | `allowBackup=false`, extraction rules; permissions: network, network state (Wi-Fi or mobile data, for the Report Problem log), foreground service (special use), notifications |
 | S12 | Signing key offline, separate from authentication | ✅ (code) | Signing only from environment or untracked `key.properties` (gitignored) |
 | S13 | Unattended: dedicated non-admin account; S5 and S7 on by default | ✅ | `docs/HOST_SETUP.md` §4; confirmation and 30-minute idle are the defaults |
 
@@ -90,7 +90,7 @@ the SA-5 independent review** before it ships in a release.
 |-------|--------|
 | clippy with `-D warnings` (project lints: no `unwrap`/`expect`/print/`dbg`) | ✅ clean |
 | clippy `pedantic` (review only) | Only style notes in our code; all 24 integer-cast warnings are in generated FFI glue (list lengths), not reachable with real data |
-| `unsafe` code | None in our crates (`forbid`); only the generated FFI module, the Host's Windows capture/input module and the Media Foundation video module (`rust/media/src/mf.rs`, with its Direct3D 11 device for decoding on the graphics chip, and `rust/media/src/chip.rs`, for the Host's screen pictures that stay on the graphics chip), explicitly allowed, each call with a SAFETY comment |
+| `unsafe` code | None in our crates (`forbid`); only the generated FFI module, the Host's Windows capture/input module and the Media Foundation video module (`rust/media/src/mf.rs`, with its Direct3D 11 device for decoding on the graphics chip, and `rust/media/src/chip.rs`, for the Host's screen pictures that stay on the graphics chip; Android's decoder, `rust/media/src/android.rs`, uses safe wrappers only), explicitly allowed, each call with a SAFETY comment |
 | cargo-deny (advisories, bans, licences, sources) | ✅ clean, no ignored advisories. RUSTSEC-2023-0071 (`rsa` timing attack) is fixed since v1.1.1: the sign-in libraries were moved to sspi 0.24 / picky 7.0.0-rc.31, which use the fixed rsa 0.10.0. Since v1.2.16 this comes from the published IronRDP releases (ironrdp-connector / ironrdp-acceptor 0.13), no patched copies |
 | OSV-Scanner | CI only (could not be installed here) |
 | CodeQL (Rust, Actions) | CI only |

@@ -5,6 +5,9 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiInfo
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
@@ -64,6 +67,18 @@ class MainActivity : FlutterFragmentActivity() {
             result.success(null)
         }
 
+        // The kind of network, for the Report Problem log.
+        MethodChannel(messenger, "rdpv/connection").setMethodCallHandler { call, result ->
+            if (call.method != "read") return@setMethodCallHandler result.notImplemented()
+            result.success(
+                try {
+                    connection()
+                } catch (e: SecurityException) {
+                    null
+                },
+            )
+        }
+
         // Foreground service while a session is open (decision 8).
         MethodChannel(messenger, "rdpv/session_service").setMethodCallHandler { call, result ->
             when (call.method) {
@@ -113,6 +128,33 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    /**
+     * "Wi-Fi, 866 Mbit/s, signal -58 dBm": the network under a private one
+     * (VPN), if there is one. Never its name: that would need the location
+     * permission, which this app does not ask for.
+     */
+    @Suppress("DEPRECATION") // allNetworks: a callback would be more than one line in a log needs.
+    private fun connection(): String? {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val all = cm.allNetworks.mapNotNull { cm.getNetworkCapabilities(it) }.filter {
+            it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        }
+        fun with(transport: Int) = all.firstOrNull { it.hasTransport(transport) }
+        with(NetworkCapabilities.TRANSPORT_ETHERNET)?.let { return "Ethernet" }
+        with(NetworkCapabilities.TRANSPORT_WIFI)?.let { wifi ->
+            var text = "Wi-Fi"
+            if (Build.VERSION.SDK_INT >= 31) {
+                val speed = (wifi.transportInfo as? WifiInfo)?.linkSpeed ?: 0
+                if (speed > 0) text += ", $speed Mbit/s"
+            }
+            val signal = wifi.signalStrength
+            if (signal in -120..-1) text += ", signal $signal dBm"
+            return text
+        }
+        return with(NetworkCapabilities.TRANSPORT_CELLULAR)?.let { "mobile data" }
     }
 
     /**

@@ -8,6 +8,8 @@ import 'package:cipher_desk/main.dart';
 import 'package:cipher_desk/platform/session_service.dart';
 import 'package:cipher_desk/session/video_colours.dart';
 import 'package:cipher_desk/src/rust/api/errors.dart';
+import 'package:cipher_desk/src/rust/api/info.dart';
+import 'package:cipher_desk/src/rust/api/log.dart';
 import 'package:cipher_desk/src/rust/frb_generated.dart';
 import 'package:cipher_desk/state/persistence.dart';
 import 'package:cipher_desk/state/profiles.dart';
@@ -69,8 +71,18 @@ void main() {
     return store;
   }
 
-  // Video is shown on Windows; Linux runs the same engine code. (Android has
-  // no video yet, and its emulator's graphics are not worth a verdict.)
+  // Android's own decoder must show the built-in test film correctly. (On the
+  // emulator the processor stands in for the graphics chip: debug builds only.)
+  testWidgets('this device decodes video', (tester) async {
+    await tester.runAsync(() async {
+      initLogging();
+      final decoder = await videoDecoder();
+      expect(decoder, isNotNull, reason: sessionLogExport(appVersion: 'test'));
+    });
+  }, skip: !Platform.isAndroid);
+
+  // Video is shown on Windows; Linux runs the same engine code. (The Android
+  // emulator's graphics are not worth a verdict.)
   testWidgets('the graphics chip makes the right video colours', (tester) async {
     await tester.runAsync(() async {
       final colours = await VideoColours.load();
