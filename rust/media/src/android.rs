@@ -73,6 +73,12 @@ pub(crate) fn decoder_name() -> Option<String> {
 
 /// Shows the film twice over (a decoder must also start afresh) and compares.
 fn check() -> Result<String, String> {
+    if PROCESSOR_MAY_STAND_IN {
+        let codec = MediaCodec::from_decoder_type(H264).ok_or("Android has no H.264 decoder")?;
+        if codec.name().is_ok_and(|n| is_the_processor(&n)) {
+            return check_the_processors();
+        }
+    }
     let mut decoder = Decoder::default();
     for _ in 0..2 {
         for (n, data) in film::pictures().iter().enumerate() {
@@ -336,86 +342,139 @@ impl Open {
         Err(last)
     }
 
+    /// One picture in, the same picture out.
     fn decode(&mut self, data: &[u8], times: &mut Times) -> Result<Yuv420Frame, String> {
-        let limit = if self.given == 0 {
+        let limit = Limit::new(if self.given == 0 {
             FIRST_PICTURE
         } else {
             ONE_PICTURE
-        };
-        let began = Instant::now();
-        let left = || limit.saturating_sub(began.elapsed());
-        let stamp = self.given * STEP_US;
+        });
+        let stamp = self.give(data, 0, &limit)?;
+        loop {
+            // (An older one that comes first was late, and is out of date.)
+            let (picture, of) = self.take(&limit, times)?;
+            if of == stamp {
+                return Ok(picture);
+            }
+        }
+    }
 
-        // 1. Give it the picture.
+    /// Hands over the data of one picture; returns its time stamp.
+    fn give(&mut self, data: &[u8], flags: u32, limit: &Limit) -> Result<u64, String> {
+        let stamp = self.given * STEP_US;
         let mut input = loop {
-            match self.codec.dequeue_input_buffer(left()) {
+            match self.codec.dequeue_input_buffer(limit.left()) {
                 Ok(DequeuedInputBufferResult::Buffer(b)) => break b,
                 Ok(DequeuedInputBufferResult::TryAgainLater) => {
-                    if left().is_zero() {
+                    if limit.left().is_zero() {
                         return Err("the decoder takes no pictures".into());
                     }
                 }
                 Err(e) => return Err(format!("input: {e:?}")),
             }
         };
-        let room = input.buffer_mut();
-        let Some(room) = room.get_mut(..data.len()) else {
+        let Some(room) = input.buffer_mut().get_mut(..data.len()) else {
             return Err(format!("a picture of {} bytes does not fit", data.len()));
         };
         for (to, from) in room.iter_mut().zip(data) {
             to.write(*from);
         }
         self.codec
-            .queue_input_buffer(input, 0, data.len(), stamp, 0)
+            .queue_input_buffer(input, 0, data.len(), stamp, flags)
             .map_err(|e| format!("input: {e:?}"))?;
         self.given += 1;
+        Ok(stamp)
+    }
 
-        // 2. Take out the same picture. (An older one that comes first was
-        // late, and is out of date by now.)
+    /// The next picture that comes out, and its time stamp.
+    fn take(&mut self, limit: &Limit, times: &mut Times) -> Result<(Yuv420Frame, u64), String> {
         loop {
-            match self.codec.dequeue_output_buffer(left()) {
+            match self.codec.dequeue_output_buffer(limit.left()) {
                 Ok(DequeuedOutputBufferInfoResult::Buffer(b)) => {
-                    times.waiting = began.elapsed();
-                    let is_it = u64::try_from(b.info().presentation_time_us()) == Ok(stamp);
-                    let picture = if is_it {
-                        let copying = Instant::now();
-                        let layout = match self.layout {
-                            Some(l) => l,
-                            None => layout(&b.format(), self.size)?,
-                        };
-                        self.layout = Some(layout);
-                        let info = b.info();
-                        let start = usize::try_from(info.offset()).unwrap_or(0);
-                        let len = usize::try_from(info.size()).unwrap_or(0);
-                        let bytes = b.buffer();
-                        // The last row may lack its padding, and some devices
-                        // count differently: all there is may be read.
-                        let bytes = bytes.get(start..).unwrap_or(&[]);
-                        let picture = read(bytes, self.size, layout)
-                            .ok_or_else(|| format!("unexpected picture: {len} bytes, {layout:?}"));
-                        times.copying = copying.elapsed();
-                        Some(picture)
-                    } else {
-                        None
+                    times.waiting = limit.began.elapsed();
+                    let copying = Instant::now();
+                    let layout = match self.layout {
+                        Some(l) => l,
+                        None => layout(&b.format(), self.size)?,
                     };
+                    self.layout = Some(layout);
+                    let info = b.info();
+                    let stamp = u64::try_from(info.presentation_time_us()).unwrap_or(u64::MAX);
+                    let start = usize::try_from(info.offset()).unwrap_or(0);
+                    let len = info.size();
+                    // The last row may lack its padding, and some devices
+                    // count differently: all there is may be read.
+                    let bytes = b.buffer().get(start..).unwrap_or(&[]);
+                    let picture = read(bytes, self.size, layout)
+                        .ok_or_else(|| format!("unexpected picture: {len} bytes, {layout:?}"));
+                    times.copying = copying.elapsed();
                     self.codec
                         .release_output_buffer(b, false)
                         .map_err(|e| format!("output: {e:?}"))?;
-                    if let Some(p) = picture {
-                        return p;
-                    }
+                    return picture.map(|p| (p, stamp));
                 }
                 Ok(DequeuedOutputBufferInfoResult::OutputFormatChanged) => self.layout = None,
                 Ok(DequeuedOutputBufferInfoResult::OutputBuffersChanged) => {}
                 Ok(DequeuedOutputBufferInfoResult::TryAgainLater) => {
-                    if left().is_zero() {
-                        return Err(format!("no picture within {} ms", limit.as_millis()));
+                    if limit.left().is_zero() {
+                        return Err(format!("no picture within {} ms", limit.most.as_millis()));
                     }
                 }
                 Err(e) => return Err(format!("output: {e:?}")),
             }
         }
     }
+}
+
+/// How long something may take.
+struct Limit {
+    began: Instant,
+    most: Duration,
+}
+
+impl Limit {
+    fn new(most: Duration) -> Self {
+        Self {
+            began: Instant::now(),
+            most,
+        }
+    }
+
+    fn left(&self) -> Duration {
+        self.most.saturating_sub(self.began.elapsed())
+    }
+}
+
+/// Debug builds on an emulator only: Android's processor decoder always gives
+/// a picture out one picture late, which a graphics chip must not. So the
+/// whole film goes in, then the "end of stream" mark; every picture must come
+/// out right. Checks everything but the delay.
+fn check_the_processors() -> Result<String, String> {
+    const END_OF_STREAM: u32 = 4;
+    let film = film::pictures();
+    let first = prepare(&film[0]);
+    let size = first.size.ok_or("the film has no size")?;
+    let mut open = Open::new(size, &first)?;
+    let limit = Limit::new(Duration::from_secs(10));
+    let mut out = Vec::new();
+    for (n, data) in film.iter().enumerate() {
+        let last = n + 1 == film.len();
+        let flags = if last { END_OF_STREAM } else { 0 };
+        open.give(&prepare(data).data, flags, &limit)?;
+        // What is ready goes out, or the decoder runs out of room.
+        let soon = Limit::new(Duration::from_millis(100));
+        out.extend(open.take(&soon, &mut Times::default()));
+    }
+    while out.len() < film.len() {
+        out.push(open.take(&limit, &mut Times::default())?);
+    }
+    for (n, (picture, stamp)) in out.iter().enumerate() {
+        if *stamp != n as u64 * STEP_US {
+            return Err(format!("picture {n} came out as {stamp}"));
+        }
+        film::check(picture, n)?;
+    }
+    Ok(open.name.clone())
 }
 
 /// Android's own decoders work on the processor.
