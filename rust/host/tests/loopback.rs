@@ -327,6 +327,60 @@ fn a_resolution_change_resizes_the_viewer() {
     s.disconnect();
 }
 
+/// Counts how often the Host lets go of the screen.
+struct LetsGo {
+    picture: SyntheticSource,
+    released: Arc<std::sync::atomic::AtomicU32>,
+}
+
+impl rdpv_host::FrameSource for LetsGo {
+    fn size(&mut self) -> (u16, u16) {
+        self.picture.size()
+    }
+    fn capture(&mut self) -> anyhow::Result<rdpv_host::Frame> {
+        self.picture.capture()
+    }
+    fn release(&mut self) {
+        self.released
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Windows gives a program the graphics chip's screen capture only once, so a
+/// viewer that left must not keep it from the next one (the service has two
+/// listeners, each with its own capture).
+#[test]
+fn the_screen_is_let_go_when_the_viewer_leaves() {
+    let released = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let count = || released.load(std::sync::atomic::Ordering::SeqCst);
+    let r = start_with(LetsGo {
+        picture: SyntheticSource::new(640, 480),
+        released: Arc::clone(&released),
+    });
+    for visit in 1..=2 {
+        let mut s = connect(params(r.port, &r.password, Some(r.fingerprint.clone())))
+            .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut seen = false;
+        while !seen && Instant::now() < deadline {
+            seen = s
+                .poll()
+                .0
+                .iter()
+                .any(|e| matches!(e, SessionEvent::Updated(_)));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(seen, "no picture on visit {visit}");
+        assert_eq!(count(), visit - 1, "let go while in use");
+        s.disconnect();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while count() < visit && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(count(), visit, "not let go after visit {visit}");
+    }
+}
+
 /// "Ask to connect" with a resolution change while the person at the computer
 /// is still deciding: the viewer was set up at the old size, so once allowed
 /// it must be told the new one (and not just be sent a bigger picture).

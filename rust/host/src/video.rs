@@ -393,6 +393,16 @@ const VERY_SLOW_MS: f32 = 1000.0;
 /// usual one times this, plus the margin.
 const SLOW_FACTOR: f32 = 2.0;
 const SLOW_MARGIN_MS: f32 = 60.0;
+/// Work per picture (ms) that shows this computer itself is overloaded: then
+/// answers come late whatever the line does. (Usually 5 to 30; 60 to 80 on an
+/// office computer that another program kept fully busy.)
+const HOST_BUSY_MS: f32 = 50.0;
+/// The line carries the rate when at least this share of it got through.
+const CARRIES_SHARE: f64 = 0.9;
+/// ... and has come to a halt below this share, with very slow answers.
+const HALTED_SHARE: f64 = 0.5;
+/// How much a new measurement counts in the averages of the two.
+const NEWEST_COUNTS: f32 = 0.3;
 
 /// Keeps the video's bits per second to what the line carries. When the round
 /// trip grows well past its usual value while the line is in full use
@@ -415,6 +425,10 @@ pub(crate) struct RateControl {
     calm_since: Instant,
     /// Bytes sent since the last check.
     sent: u64,
+    /// Work per picture here (ms) and bits per second that got through to
+    /// the viewer, both averaged over the last ones.
+    work_ms: Option<f32>,
+    delivered_bps: Option<f64>,
     /// Steps taken (for the timing summary).
     pub(crate) steps: u32,
 }
@@ -432,6 +446,8 @@ impl RateControl {
             last_down: None,
             calm_since: now,
             sent: 0,
+            work_ms: None,
+            delivered_bps: None,
             steps: 0,
         }
     }
@@ -476,6 +492,32 @@ impl RateControl {
     /// A picture of `bytes` went out.
     pub(crate) fn note_sent(&mut self, bytes: usize) {
         self.sent = self.sent.saturating_add(bytes as u64);
+    }
+
+    /// This computer worked `ms` on a picture (without waiting).
+    pub(crate) fn note_work(&mut self, ms: f32) {
+        let old = self.work_ms.unwrap_or(ms);
+        self.work_ms = Some(old + (ms - old) * NEWEST_COUNTS);
+    }
+
+    /// `bps` bits per second got through to the viewer lately.
+    pub(crate) fn note_delivered(&mut self, bps: f64) {
+        let old = self.delivered_bps.unwrap_or(bps);
+        self.delivered_bps = Some(old + (bps - old) * f64::from(NEWEST_COUNTS));
+    }
+
+    /// Slow answers that fewer bits would not make faster: the line carries
+    /// what it is given, or this computer is overloaded. Not so when hardly
+    /// anything gets through at all.
+    fn not_the_line(&self, round_trip: Option<f32>) -> bool {
+        let share = self
+            .delivered_bps
+            .map(|d| d / f64::from(self.bitrate.max(1)));
+        let halted = round_trip.is_some_and(|rtt| rtt > VERY_SLOW_MS)
+            && share.is_some_and(|s| s < HALTED_SHARE);
+        !halted
+            && (share.is_some_and(|s| s >= CARRIES_SHARE)
+                || self.work_ms.is_some_and(|ms| ms > HOST_BUSY_MS))
     }
 
     /// A picture was skipped because the viewer was behind.
@@ -533,7 +575,7 @@ impl RateControl {
         // floor (and kept it there) on lines with room to spare.
         if slow {
             self.calm_since = now;
-            if !line_full {
+            if !line_full || self.not_the_line(round_trip) {
                 return None;
             }
             if self
@@ -958,6 +1000,9 @@ impl VideoSender {
         if matches!(sent, Sent::Video) {
             let work = now.duration_since(began).saturating_sub(self.waited);
             self.beat.note_picture(work);
+            if let Some(rate) = self.rate.as_mut() {
+                rate.note_work(work.as_secs_f32() * 1000.0);
+            }
         }
         if let Some(change) = self.beat.look(now, SCREEN_PICTURES.load(Relaxed)) {
             tracing::info!("video: {}", change.text());
@@ -1033,6 +1078,9 @@ impl VideoSender {
                         self.beat.note_waiting(q);
                         self.stats.queue_sum += q;
                         self.stats.queue_checks += 1;
+                    }
+                    if let Some(rate) = self.rate.as_mut() {
+                        rate.note_delivered(state.delivered_bps);
                     }
                     self.stats.delivered_sum += state.delivered_bps;
                     self.stats.delivered_checks += 1;
@@ -1729,6 +1777,62 @@ mod tests {
         assert_eq!(rate.bitrate(), 11_000_000);
         // A very slow answer counts as a full line whatever was sent.
         assert_eq!(rate.update(at(13_000), Some(1500.0)), Some(7_700_000));
+    }
+
+    /// Plays 5 s log lines (round trip ms, KB/s sent, kbit/s that got
+    /// through, work ms per picture) and returns the lowest and last rate.
+    fn play(lines: &[(f32, usize, f64, f32)]) -> (u32, u32) {
+        let t0 = Instant::now();
+        let mut rate = RateControl::new(11_404_000, 500_000, 11_404_000, t0);
+        let _ = rate.update(t0, Some(8.0));
+        let mut lowest = rate.bitrate();
+        for (n, &(rtt, kb, kbps, work)) in (0_u32..).zip(lines) {
+            for look in 0..10 {
+                let now = t0 + RATE_CHECK_EVERY * (n * 10 + look + 1);
+                rate.note_sent(kb * 500);
+                rate.note_delivered(kbps * 1000.0);
+                for _ in 0..5 {
+                    rate.note_work(work);
+                }
+                let _ = rate.update(now, Some(rtt));
+                lowest = lowest.min(rate.bitrate());
+            }
+        }
+        (lowest, rate.bitrate())
+    }
+
+    #[test]
+    fn an_overloaded_host_does_not_blur_the_picture() {
+        // The office computer playing a video it is too slow for, on a line
+        // with room to spare (25 December, 05:38:14 to 05:40:44). The rate
+        // went down to 0.5 Mbit/s then.
+        let busy = [
+            (180.0, 1220, 9853.0, 32.0),
+            (613.0, 735, 4688.0, 89.0),
+            (415.0, 1243, 9878.0, 67.0),
+            (944.0, 995, 7953.0, 83.0),
+            (94.0, 1019, 8983.0, 72.0),
+            (137.0, 1560, 12431.0, 68.0),
+            (1021.0, 733, 4696.0, 83.0),
+            (298.0, 1196, 8546.0, 77.0),
+            (508.0, 542, 4694.0, 74.0),
+            (446.0, 682, 4645.0, 65.0),
+        ];
+        let (lowest, last) = play(&busy);
+        assert!(lowest >= 7_900_000, "{lowest}");
+        assert!(last >= 7_900_000, "{last}");
+    }
+
+    #[test]
+    fn a_full_or_halted_line_still_gets_fewer_bits() {
+        // A mobile line that came to a halt (24 December, 19:04:51 on) and a
+        // plain full one; the host has nothing else to do, or is busy too.
+        for work in [20.0, 80.0] {
+            let halted = [(3000.0, 60, 100.0, work); 4];
+            assert!(play(&halted).0 < 3_000_000, "{work}");
+        }
+        let full = [(400.0, 1000, 4900.0, 20.0); 4];
+        assert!(play(&full).0 < 6_000_000);
     }
 
     #[test]

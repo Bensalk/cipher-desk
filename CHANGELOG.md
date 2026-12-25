@@ -2,6 +2,16 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.51 (25 Dec 2026) — test build
+
+### Fixed (host: needs Update on the sharing PC)
+- **The fast screen capture is let go when a viewer disconnects.** After a connection through "Ask to connect", one with the password (or the other way round) got the slower capture until the service restarted, because Windows gives it to a program only once.
+- **The picture stays sharp when the sharing PC itself is overloaded.** Slow answers were taken for a full line, and the picture quality went down although the line had room.
+
+### Changed (host)
+- **The sharing PC's service goes before ordinary programs when that PC is fully busy**, so pictures, typing and the mouse wait less.
+- **60 pictures a second are tried only when the viewer is fast enough** (seen while it runs at 30), and not again soon after a viewer or line couldn't take them. Each try cost a slow viewer a short freeze.
+
 ## v1.2.50 (25 Dec 2026) — test build
 
 ### Added (host: needs Update on the sharing PC)

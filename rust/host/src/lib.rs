@@ -38,6 +38,7 @@ pub mod winsecret;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -303,6 +304,7 @@ where
     let peer = limiter::Peer::default();
     let display = ScreenDisplay {
         source: Arc::new(Mutex::new(source)),
+        captures: Arc::default(),
         events: events.clone(),
         require_approval: config.require_approval,
         approvals: Arc::new(tokio::sync::Mutex::new(approve_rx)),
@@ -409,6 +411,9 @@ where
 
 struct ScreenDisplay<S: FrameSource> {
     source: Arc<Mutex<S>>,
+    /// Counts the capture threads started, so only the last one lets go of
+    /// the screen when it ends.
+    captures: Arc<AtomicU32>,
     events: mpsc::Sender<HostEvent>,
     require_approval: bool,
     approvals: Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<bool>>>,
@@ -479,6 +484,8 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         }
         let (tx, rx) = tokio::sync::mpsc::channel::<DisplayUpdate>(16);
         let source = Arc::clone(&self.source);
+        let captures = Arc::clone(&self.captures);
+        let this = captures.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         let video = self.video.clone();
         // Start from the size the viewer has. If the screen is already
         // different, the first grab sends a resize.
@@ -490,7 +497,16 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         // itself when the session ends (the receiver is dropped).
         std::thread::Builder::new()
             .name("cipher-desk-capture".into())
-            .spawn(move || capture_loop(&source, &tx, size, video))
+            .spawn(move || {
+                capture_loop(&source, &tx, size, video);
+                // (A change of the screen's size starts a new thread while
+                // this one ends: the screen is in use then.)
+                if let Ok(mut s) = source.lock() {
+                    if captures.load(Ordering::SeqCst) == this {
+                        s.release();
+                    }
+                }
+            })
             .context("capture thread")?;
         Ok(Box::new(Updates { rx }))
     }
@@ -502,6 +518,8 @@ fn capture_loop<S: FrameSource + Send>(
     size: DesktopSize,
     video: video::VideoLink,
 ) {
+    #[cfg(windows)]
+    win::hurry_this_thread();
     // While video runs, a helper reads the next screen picture while the
     // last one is being encoded.
     let ahead = ahead::Ahead::default();
@@ -509,6 +527,8 @@ fn capture_loop<S: FrameSource + Send>(
         let helper = std::thread::Builder::new()
             .name("cipher-desk-capture-ahead".into())
             .spawn_scoped(scope, || {
+                #[cfg(windows)]
+                win::hurry_this_thread();
                 ahead.run(|follows, on_chip| {
                     let mut s = source.lock().ok()?;
                     Some(s.next_shot(follows.then_some(CAPTURE_INTERVAL), on_chip))

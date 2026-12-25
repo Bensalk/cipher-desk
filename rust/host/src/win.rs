@@ -33,7 +33,10 @@ use windows::Win32::Graphics::Gdi::{
     GdiFlush, GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
     CAPTUREBLT, DIB_RGB_COLORS, HDC, SRCCOPY,
 };
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentProcess, GetCurrentThread, GetCurrentThreadId, SetPriorityClass,
+    SetThreadPriority, ABOVE_NORMAL_PRIORITY_CLASS, THREAD_PRIORITY_HIGHEST,
+};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -71,6 +74,28 @@ pub fn make_dpi_aware() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
 }
+
+/// Lets this program go before ordinary ones when the computer is fully busy
+/// (it needs little, but needs it in time: input, pictures, answers to the
+/// viewer). For the background service. True when Windows agreed.
+pub fn go_before_other_programs() -> bool {
+    // SAFETY: a plain Win32 call on this process's own pseudo handle.
+    unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS).is_ok() }
+}
+
+/// The same for the calling thread, among this program's own: reading the
+/// screen must not wait behind other work. Harmless if Windows refuses.
+pub(crate) fn hurry_this_thread() {
+    // SAFETY: a plain Win32 call on this thread's own pseudo handle.
+    let done = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+    if let Err(e) = done {
+        tracing::debug!(error = %e, "thread priority not changed");
+    }
+}
+
+/// Priority of our small jobs on the graphics chip among those of other
+/// programs (-7 to 7, usually 0).
+const CHIP_PRIORITY: i32 = 5;
 
 fn screen_size() -> (i32, i32) {
     // SAFETY: GetSystemMetrics only reads system values.
@@ -690,7 +715,12 @@ impl Duplicator {
                 .context("graphics device")?;
             let device = device.context("no graphics device")?;
             let context = context.context("no graphics device context")?;
-            let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?;
+            let on_dxgi = device.cast::<IDXGIDevice>()?;
+            // Only a wish: a driver may refuse it.
+            if let Err(e) = on_dxgi.SetGPUThreadPriority(CHIP_PRIORITY) {
+                tracing::debug!(error = %e, "graphics chip priority not changed");
+            }
+            let adapter = on_dxgi.GetAdapter()?;
             let mut index = 0;
             let output = loop {
                 let output = adapter
@@ -1415,6 +1445,12 @@ impl FrameSource for ServiceScreenCapture {
     fn size(&mut self) -> (u16, u16) {
         let _ = crate::win_desktop::follow_input_desktop();
         self.gdi.size()
+    }
+
+    fn release(&mut self) {
+        if let Some(g) = self.graphics.as_mut() {
+            g.pause();
+        }
     }
 
     fn capture(&mut self) -> anyhow::Result<Frame> {

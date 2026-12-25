@@ -29,6 +29,10 @@ const FULL_USUAL: f64 = 25.0;
 /// Longest work per picture (ms) with which trying makes sense. A bit more
 /// than 60 a second allow: graphics chips get faster with more to do.
 const WORK_TO_TRY_MS: f64 = 20.0;
+/// Longest wait on the way (ms), at 30 a second, with which trying makes
+/// sense: a viewer that needs longer for each picture can't show 60. An old
+/// laptop had 20 to 70 here, and every try cost it a short freeze.
+const WAITING_TO_TRY_MS: f32 = 16.0;
 /// Share of the screen's pictures that must go out at 60.
 const KEEPS_UP: f64 = 0.8;
 /// Pictures skipped in one look, and waiting on the way, that show the viewer
@@ -37,7 +41,9 @@ const SKIPPED: u32 = 2;
 const WAITING_MS: f32 = 50.0;
 /// After 60 did not work: how long until it is tried again (doubling).
 const HOLD: Duration = Duration::from_secs(30);
-const HOLD_MOST: Duration = Duration::from_secs(8 * 60);
+/// ... when the viewer or the line could not: that seldom changes.
+const HOLD_VIEWER: Duration = Duration::from_secs(10 * 60);
+const HOLD_MOST: Duration = Duration::from_secs(60 * 60);
 /// 60 worked this long: the next time it doesn't is a new story.
 const WORKED: Duration = Duration::from_secs(60);
 
@@ -81,6 +87,8 @@ pub(crate) struct Beat {
     work: Duration,
     skipped: u32,
     waiting_ms: Option<f32>,
+    /// The last wait known.
+    last_waiting_ms: Option<f32>,
     good: u32,
     bad: u32,
     slower: u32,
@@ -99,6 +107,7 @@ impl Beat {
             work: Duration::ZERO,
             skipped: 0,
             waiting_ms: None,
+            last_waiting_ms: None,
             good: 0,
             bad: 0,
             slower: 0,
@@ -135,6 +144,7 @@ impl Beat {
     /// How long pictures wait on their way, beyond the line's own time.
     pub(crate) fn note_waiting(&mut self, ms: f32) {
         self.waiting_ms = Some(ms);
+        self.last_waiting_ms = Some(ms);
     }
 
     /// Looks at how things go, every [`LOOK_EVERY`]. `screen`: the running
@@ -159,7 +169,9 @@ impl Beat {
                 && sent >= FULL_USUAL
                 && work_ms <= WORK_TO_TRY_MS
                 && skipped == 0
-                && !waiting
+                && self
+                    .last_waiting_ms
+                    .is_some_and(|ms| ms <= WAITING_TO_TRY_MS)
                 && self.not_before.is_none_or(|t| now >= t);
             self.good = if good { self.good + 1 } else { 0 };
             if self.good < GOOD_LOOKS {
@@ -192,7 +204,7 @@ impl Beat {
         if self.bad < BAD_LOOKS {
             return None;
         }
-        self.did_not_work(now);
+        self.did_not_work(now, viewer_behind);
         Some(if viewer_behind {
             Change::ViewerBehind
         } else {
@@ -204,15 +216,18 @@ impl Beat {
     /// less sharp ones do. True when that was still possible.
     pub(crate) fn give_way(&mut self, now: Instant) -> bool {
         if self.fast {
-            self.did_not_work(now);
+            self.did_not_work(now, true);
             return true;
         }
         false
     }
 
-    fn did_not_work(&mut self, now: Instant) {
+    fn did_not_work(&mut self, now: Instant, viewer: bool) {
         if now.saturating_duration_since(self.since) >= WORKED {
             self.hold = HOLD;
+        }
+        if viewer {
+            self.hold = self.hold.max(HOLD_VIEWER);
         }
         self.not_before = Some(now + self.hold);
         self.hold = (self.hold * 2).min(HOLD_MOST);
@@ -239,6 +254,8 @@ mod tests {
         screen: u32,
         changes: Vec<(f64, Change)>,
         start: Instant,
+        /// Waiting on the way (ms); 0: the test says it itself.
+        waits: f32,
     }
 
     impl Bench {
@@ -250,6 +267,7 @@ mod tests {
                 screen: u32::MAX - 100,
                 changes: Vec::new(),
                 start,
+                waits: 8.0,
             }
         }
 
@@ -258,6 +276,9 @@ mod tests {
         /// a second.
         fn run(&mut self, secs: u32, shown: f64, work_ms: f64, takes: f64) -> &mut Self {
             for _ in 0..secs * 2 {
+                if self.waits > 0.0 {
+                    self.beat.note_waiting(self.waits);
+                }
                 self.now += LOOK_EVERY;
                 self.screen = self.screen.wrapping_add((shown / 2.0) as u32);
                 let pace = if self.beat.fast() { 60.0 } else { 30.0 };
@@ -324,21 +345,22 @@ mod tests {
             (8.0, 45.0, Change::ViewerBehind),
         ] {
             let mut b = Bench::new();
-            b.run(600, 60.0, work, takes);
+            b.run(3 * 3600, 60.0, work, takes);
             let ups: Vec<f64> = b
                 .changes
                 .iter()
                 .filter(|c| c.1 == Change::Up)
                 .map(|c| c.0)
                 .collect();
-            assert!((2..=6).contains(&ups.len()), "{:?}", b.changes);
+            // (After 0, 10, 30 and 70 minutes, then every hour.)
+            assert!((4..=6).contains(&ups.len()), "{:?}", b.changes);
             for pair in b.changes.chunks(2) {
                 let [up, down] = pair else { continue };
                 assert_eq!((up.1, down.1), (Change::Up, why));
                 assert!(down.0 - up.0 <= 2.0, "{:?}", b.changes);
             }
             // Ever longer in between.
-            for w in ups.windows(3) {
+            for w in ups[..4].windows(3) {
                 assert!(w[2] - w[1] > (w[1] - w[0]) * 1.5, "{ups:?}");
             }
         }
@@ -359,6 +381,7 @@ mod tests {
         let mut b = Bench::new();
         b.run(4, 60.0, 8.0, 200.0);
         assert!(b.beat.fast());
+        b.waits = 0.0;
         for _ in 0..2 {
             b.beat.note_waiting(120.0);
             b.run(1, 60.0, 8.0, 200.0);
@@ -388,6 +411,25 @@ mod tests {
         // Not tried again right away.
         b.run(20, 60.0, 8.0, 200.0);
         assert!(!b.beat.fast());
+    }
+
+    #[test]
+    fn a_viewer_that_needs_long_for_a_picture_is_never_tried() {
+        // The old laptop: its waits every 5 s at 30 a second, 25 December.
+        let mut b = Bench::new();
+        for ms in [
+            43.0, 101.0, 78.0, 100.0, 78.0, 104.0, 74.0, 58.0, 65.0, 38.0, 24.0, 56.0, 81.0, 39.0,
+            41.0, 29.0, 30.0, 40.0, 70.0, 83.0, 68.0, 30.0, 34.0,
+        ] {
+            b.waits = ms;
+            b.run(5, 60.0, 7.0, 200.0);
+        }
+        assert_eq!(b.kinds(), []);
+        // Nothing known about the viewer: not tried either.
+        let mut b = Bench::new();
+        b.waits = 0.0;
+        b.run(30, 60.0, 7.0, 200.0);
+        assert_eq!(b.kinds(), []);
     }
 
     #[test]

@@ -232,6 +232,10 @@ pub trait FrameSource: Send {
             took: started.elapsed(),
         }))
     }
+    /// The viewer has left: lets go of what other programs, or another
+    /// listener of this one, may need (Windows gives a program the graphics
+    /// chip's screen capture only once). The next capture gets it back.
+    fn release(&mut self) {}
     /// The newest picture, and where it changed when the source can tell.
     /// May wait a little for the screen to change. Default: a full capture.
     fn grab(&mut self) -> anyhow::Result<Grab> {

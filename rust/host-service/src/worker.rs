@@ -51,6 +51,7 @@ fn who_is(address: &str) -> String {
 pub fn run() -> anyhow::Result<()> {
     // Real screen pixels at any Windows display scale (picture and clicks).
     rdpv_host::win::make_dpi_aware();
+    let first = rdpv_host::win::go_before_other_programs();
     let data_dir = crate::config::data_dir()?;
     // Never work relative to the system folder the service started in.
     std::env::set_current_dir(&data_dir).context("enter the service folder")?;
@@ -65,6 +66,7 @@ pub fn run() -> anyhow::Result<()> {
         encoder = settings.video_encoder.as_deref().unwrap_or("automatic"),
         "video: encoder choice"
     );
+    tracing::info!(first, "goes before ordinary programs on a busy computer");
 
     // The tray icon (running as the signed-in person) reads the files copied
     // here for us, and copied files are opened with that person's rights.
