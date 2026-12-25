@@ -498,6 +498,12 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         std::thread::Builder::new()
             .name("cipher-desk-capture".into())
             .spawn(move || {
+                // For the log: this device (once per viewer), and its
+                // connection for as long as the viewer is here.
+                if !restarted {
+                    about_this_device();
+                }
+                let _line = rdpv_core::line::watch(None);
                 capture_loop(&source, &tx, size, video);
                 // (A change of the screen's size starts a new thread while
                 // this one ends: the screen is in use then.)
@@ -509,6 +515,21 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
             })
             .context("capture thread")?;
         Ok(Box::new(Updates { rx }))
+    }
+}
+
+/// Writes what this device is to the log, beside the session (some of it can
+/// take a moment to read).
+fn about_this_device() {
+    let spawned = std::thread::Builder::new()
+        .name("cipher-desk-about".into())
+        .spawn(|| {
+            for line in rdpv_core::line::about("sharing") {
+                tracing::info!("{line}");
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::debug!(error = %e, "device details not read");
     }
 }
 

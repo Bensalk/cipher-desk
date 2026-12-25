@@ -35,5 +35,18 @@ if awk '/^\[dev-dependencies\]/{d=1;next} /^\[/{d=0} !d && /test-without-graphic
   echo "policy: the test-only video feature must stay in the Host's [dev-dependencies]." >&2
   fail=1
 fi
+# Logs get attached to public problem reports: names and paths of files are not
+# logged (counts and sizes are fine). Addresses and user folders are taken out
+# of every line by rust/core/src/private.rs.
+if grep -rnE --include='*.rs' '(^|[(,])[[:space:]]*[?%](paths?|names?|file_name|files|host|username)[[:space:]]*,' \
+     rust/core/src rust/host/src rust/host-service/src rust/bridge/src rust/media/src 2>/dev/null; then
+  echo "policy: file names, paths, hosts and user names must not be logged." >&2
+  fail=1
+fi
+if grep -rn --include='*.rs' 'with_writer(' rust/host-service/src rust/bridge/src/api/*.rs \
+     | grep -v 'private::Scrubbed'; then
+  echo "policy: every log must be written through rdpv_core::private::Scrubbed." >&2
+  fail=1
+fi
 [ "$fail" -eq 0 ] && echo "policy: OK"
 exit "$fail"

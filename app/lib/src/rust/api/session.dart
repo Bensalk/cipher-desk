@@ -159,7 +159,7 @@ enum PictureQuality {
   /// Least data and quickest response on slow links.
   speed,
 
-  /// Video (test): for now the same as Best.
+  /// "Smooth": video made by the graphics chips (Share screen).
   video,
 }
 

@@ -45,11 +45,11 @@ class HostServiceStatus {
   /// Windows says what changed instead of the whole screen being compared.
   final bool smooth;
 
-  /// The graphics chip video encoders this PC has ("Video" picture level),
+  /// The graphics chip video encoders this PC has ("Smooth" picture level),
   /// best first. Empty: this PC can't send video (it uses Best instead).
   final List<String> videoEncoders;
 
-  /// The encoder chosen for the "Video" level; null chooses automatically.
+  /// The encoder chosen for the "Smooth" level; null chooses automatically.
   final String? videoEncoder;
 
   /// The installed service is older than this app (or in an unsafe place):
@@ -71,7 +71,7 @@ String displayVideoName(String name) => name
     .replaceAll('Â©', '©')
     .replaceAll('â„¢', '™');
 
-/// What this PC can do for the "Video" picture level.
+/// What this PC can do for the "Smooth" picture level.
 class VideoSupport {
   const VideoSupport({required this.decoder, required this.encoders});
 
@@ -207,7 +207,7 @@ class HostService {
     return t.isEmpty || t == 'auto' ? null : t;
   }
 
-  /// This PC and the "Video" picture level (Settings page): the graphics chip
+  /// This PC and the "Smooth" picture level (Settings page): the graphics chip
   /// it shows video with (null: it can't, so Video works like Best here) and
   /// the graphics chip encoders it can send video with. No admin prompt.
   static Future<VideoSupport?> videoInfo() async {
@@ -326,7 +326,7 @@ class HostService {
     await _readResult();
   }
 
-  /// The encoder for the "Video" level: `number` is its place in
+  /// The encoder for the "Smooth" level: `number` is its place in
   /// [HostServiceStatus.videoEncoders] counted from 1; null is automatic
   /// (restarts sharing).
   static Future<void> setVideoEncoder(int? number) async {

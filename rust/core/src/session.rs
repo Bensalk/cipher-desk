@@ -198,6 +198,8 @@ pub struct Session {
     video: Option<VideoWatch>,
     /// Where this device's time goes per video picture (timing summary).
     loop_stats: LoopStats,
+    /// Writes changes of this device's connection to the log.
+    _line: crate::line::Watch,
 }
 
 /// Where the viewer's time goes while video plays, for a summary line in
@@ -273,6 +275,9 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         second_factor,
     } = params;
 
+    // The log: about this device on top, and never the other one's name.
+    crate::private::hide_host(&endpoint.host);
+    crate::session_log::set_about(crate::line::about("viewing"));
     let addr = resolve(&endpoint).map_err(ConnectFailure::Failed)?;
     let tcp = TcpStream::connect_timeout(&addr, connect_timeout)
         .map_err(|e| ConnectFailure::Failed(classify_io(&e)))?;
@@ -391,6 +396,7 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         slow_notes: (None, 0),
         loop_stats: LoopStats::default(),
         video,
+        _line: crate::line::watch(Some(addr.ip())),
     })
 }
 
@@ -976,11 +982,7 @@ impl Session {
     }
 
     pub fn send_files(&mut self, paths: Vec<PathBuf>) -> Result<(), ConnectionError> {
-        tracing::info!(
-            count = paths.len(),
-            ?paths,
-            "send_files: viewer→host file copy"
-        );
+        tracing::info!(count = paths.len(), "send_files: viewer→host file copy");
         let descriptors = {
             let Some(clip) = self.clip.as_mut() else {
                 tracing::info!("send_files: no clip state, skipping");
@@ -1055,10 +1057,10 @@ impl Session {
                             .file_name()
                             .map(|n| n.to_string_lossy().into_owned())
                             .unwrap_or_default();
-                        tracing::info!(%name, "clip: FileReceived event");
+                        tracing::info!("clip: a received file or folder is ready");
                         events.push(SessionEvent::FileReceived { name, path });
                     } else {
-                        tracing::warn!(?path, "clip: received file path does not exist");
+                        tracing::warn!("clip: a received file does not exist");
                     }
                 }
                 Ok(())
@@ -1263,7 +1265,7 @@ impl Session {
                     tracing::info!(
                         file_count = files.len(),
                         ?clip_data_id,
-                        receive_dir = ?clip.receive_dir,
+                        can_receive = clip.receive_dir.is_some(),
                         host_to_local = policy.host_to_local,
                         "clip: got FileList from host"
                     );
@@ -2025,7 +2027,7 @@ mod tests {
         assert_eq!(offers(Quality::Best), (true, true, 32));
         assert_eq!(offers(Quality::Balanced), (false, true, 32));
         assert_eq!(offers(Quality::Speed), (false, true, 16));
-        // Video (test) asks the host for exactly what Best asks for, for now.
+        // Smooth asks the host for exactly what Best asks for.
         assert_eq!(offers(Quality::Video), offers(Quality::Best));
     }
 

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["rust/core", "rust/bridge", "rust/host", "rust/host-service", "rust/media"]
 
 [workspace.package]
-version = "1.2.51"
+version = "1.2.52"
 edition = "2021"
 license = "Apache-2.0"
 rust-version = "1.97"

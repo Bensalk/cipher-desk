@@ -116,7 +116,15 @@ computer itself.
   Home, End, Page Up and Page Down.
 - **Report Problem** (the bug button, while connected: at the top on Windows and
   Linux, and at the end of the keys bar in full screen everywhere): saves a log of
-  this session to send to the developer. Never contains passwords or typed text.
+  this session to send to the developer. It says what kind of device and network
+  connection was used (processor, graphics chip, Wi-Fi signal and the like). Never contains
+  passwords, typed or copied text, network addresses, the Wi-Fi's name, your user name or
+  the names of copied files.
+- **Picture quality** (in the top bar, or when you edit a connection):
+  *Best quality* shows the exact picture at all times, but video and scrolling can be jerky.
+  *Smooth* (Share screen, Windows viewers) has sharp text and smooth video and scrolling, made
+  by the graphics chips; where that can't be used you get Best quality. *Balanced* is slightly
+  softer and uses less data. *Speed* is for very slow connections.
 - **Touch screens:** tap to click, **double-tap to double-click** (open a file or folder),
   long-press to right-click, drag to drag, and move **two fingers up or down to scroll**.
   While you touch, a small Windows-style pointer shows exactly where your finger is (its

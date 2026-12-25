@@ -25,11 +25,13 @@
 pub mod clipboard;
 pub mod fsutil;
 pub mod input;
+pub mod line;
 pub mod logging;
 pub mod pins;
 pub mod planes;
 pub mod policy;
 pub mod portable;
+pub mod private;
 pub mod profiles;
 pub mod second_factor;
 pub mod secret;

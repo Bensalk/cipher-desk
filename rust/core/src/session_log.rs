@@ -12,6 +12,9 @@
 //!   [`crate::secret::SecretString`] which redacts on `Display`/`Debug`),
 //! - pixel / RGBA data is never logged (it is sent as bytes, not events).
 //!
+//! Network addresses, device names, the user's name in folder paths and the
+//! names of files are kept out too ([`crate::private`]).
+//!
 //! The exported text is plain UTF-8, safe to share.
 
 use std::fmt::Write as FmtWrite;
@@ -82,6 +85,16 @@ pub fn clear() {
     }
 }
 
+/// Lines about this device, shown above the log (see [`crate::line`]).
+static ABOUT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Sets the lines about this device.
+pub fn set_about(lines: Vec<String>) {
+    if let Ok(mut about) = ABOUT.lock() {
+        *about = lines;
+    }
+}
+
 /// Export the buffer as a plain-text log string ready to save to a file.
 /// `app_version` is included in the header (e.g. `"0.3.5"`).
 pub fn export(app_version: &str) -> String {
@@ -92,6 +105,11 @@ pub fn export(app_version: &str) -> String {
 
     let mut out = String::with_capacity(entries.len() * 80 + 256);
     let _ = writeln!(out, "Cipher Desk v{app_version} — session log");
+    if let Ok(about) = ABOUT.lock() {
+        for line in about.iter() {
+            let _ = writeln!(out, "{line}");
+        }
+    }
     let _ = writeln!(out, "Lines: {}", entries.len());
     let _ = writeln!(out, "{}", "-".repeat(60));
 
@@ -132,6 +150,18 @@ pub fn export(app_version: &str) -> String {
     out
 }
 
+/// The message without private things (see [`crate::private`]).
+fn clean(target: &str, message: String) -> String {
+    // The clipboard library's lines need its name to be recognised.
+    if target.starts_with("ironrdp_cliprdr") {
+        let whole = crate::private::scrub(&format!("ironrdp_cliprdr: {message}"));
+        return whole
+            .strip_prefix("ironrdp_cliprdr: ")
+            .map_or(whole.clone(), str::to_owned);
+    }
+    crate::private::scrub(&message)
+}
+
 /// The tracing [`Layer`] that feeds [`BUFFER`].
 pub struct SessionLog;
 
@@ -159,7 +189,7 @@ impl<S: Subscriber> Layer<S> for SessionLog {
             ms,
             level: *meta.level(),
             target: target.to_owned(),
-            message: visitor.buf,
+            message: clean(target, visitor.buf),
         };
 
         if let Ok(mut buf) = BUFFER.lock() {
@@ -181,5 +211,15 @@ mod tests {
         let out = export("0.3.5");
         assert!(out.contains("Cipher Desk v0.3.5"));
         assert!(out.contains("no events recorded"));
+    }
+
+    #[test]
+    fn messages_are_cleaned() {
+        let m = clean("rdpv_core::session", "peer=192.0.2.77:3389".into());
+        assert!(!m.contains("192.0.2.77"), "{m}");
+        assert_eq!(
+            clean("ironrdp_cliprdr", "Skipping file name=salary.xlsx".into()),
+            "Skipping file"
+        );
     }
 }

@@ -21,7 +21,11 @@ pub fn init_logging() {
     // EnvFilter as a global layer + fmt layer + SessionLog ring-buffer.
     let _ = tracing_subscriber::registry()
         .with(rdpv_core::logging::env_filter("info"))
-        .with(tracing_subscriber::fmt::layer().with_ansi(false))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(|| rdpv_core::private::Scrubbed(std::io::stdout())),
+        )
         .with(rdpv_core::session_log::SessionLog)
         .try_init();
 }

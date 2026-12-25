@@ -1007,6 +1007,9 @@ impl VideoSender {
         if let Some(change) = self.beat.look(now, SCREEN_PICTURES.load(Relaxed)) {
             tracing::info!("video: {}", change.text());
         }
+        if let Some(why) = self.beat.why_not_60(now) {
+            tracing::info!("video: {why}");
+        }
         sent
     }
 

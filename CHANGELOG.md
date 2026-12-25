@@ -2,6 +2,16 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.52 (25 Dec 2026) — test build
+
+### Changed
+- **"Video (test)" is now called "Smooth"**, and every picture quality level says in one line what it is for. Saved connections keep their choice.
+- **Private things stay out of the logs.** Network addresses show as "device 1", "device 2", your user name in folder paths as "(user)", and copied files only as a number and size. This holds for the Report Problem log and for the sharing PC's logs from now on; older log files are not changed.
+
+### Added
+- **The logs say what they come from**: processor, graphics chips, memory, screens, Windows version, and the connection (Ethernet or Wi-Fi, its speed and signal, and whether Tailscale is direct or relayed). Never the Wi-Fi's name or your location.
+- **The sharing PC's log says why 60 pictures a second are not used** when the screen shows that many (needs Update on the sharing PC).
+
 ## v1.2.51 (25 Dec 2026) — test build
 
 ### Fixed (host: needs Update on the sharing PC)

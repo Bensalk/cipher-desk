@@ -374,7 +374,7 @@ fn init_host_log(data_dir: &str) {
     let _ = tracing_subscriber::fmt()
         .with_ansi(false)
         .with_env_filter(rdpv_core::logging::env_filter("info"))
-        .with_writer(move || writer.clone())
+        .with_writer(move || rdpv_core::private::Scrubbed(writer.clone()))
         .try_init();
     tracing::info!("share screen started");
 }

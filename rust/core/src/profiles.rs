@@ -45,8 +45,8 @@ pub enum Quality {
     Balanced,
     /// Least data and quickest response on slow links; softer picture.
     Speed,
-    /// Video (test): shown between Best and Balanced. For now it behaves exactly
-    /// like [`Quality::Best`]; the graphics-chip video path comes in later steps.
+    /// "Smooth" in the app: like [`Quality::Best`], and moving pictures come
+    /// as video made and shown by the graphics chips (Share screen).
     Video,
 }
 

@@ -211,7 +211,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   RdpConnectionState _state = RdpConnectionState.connecting;
   String _statusLabel = 'Connecting…';
-  // "Video" level only: what video is doing ("Video: on, graphics chip (…)").
+  // "Smooth" level only: what video is doing ("Smooth: on, graphics chip (…)").
   String? _videoNote;
   ErrorInfo? _error;
   bool _ended = false;
@@ -596,7 +596,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   void _onUpdate(SessionUpdate u) {
     switch (u.kind) {
       case UpdateKind.status when u.label == null && u.text != null:
-        // "Video" level status line; the connection state is unchanged.
+        // "Smooth" level status line; the connection state is unchanged.
         setState(() => _videoNote = u.text);
       case UpdateKind.status:
         setState(() {
@@ -1505,11 +1505,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   // ---------------------------------------------------------------- UI
 
-  /// "Video" level: is video on, and on which graphics chip (full text on hover
+  /// "Smooth" level: is video on, and on which graphics chip (full text on hover
   /// or long press).
   Widget _videoIndicator(String note) {
-    final on = note.startsWith('Video: on');
-    final starting = note.startsWith('Video: starting');
+    final on = note.startsWith('Smooth: on');
+    final starting = note.startsWith('Smooth: starting');
     return Tooltip(
       key: const Key('video-indicator'),
       message: note,
@@ -1521,7 +1521,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           children: [
             Icon(on ? Icons.videocam : Icons.videocam_off_outlined, size: 20),
             const SizedBox(width: 4),
-            Text(on ? 'GPU video' : (starting ? 'Video…' : 'Video off')),
+            Text(on ? 'Smooth' : (starting ? 'Smooth…' : 'Smooth off')),
           ],
         ),
       ),

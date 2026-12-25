@@ -44,6 +44,9 @@ const HOLD: Duration = Duration::from_secs(30);
 /// ... when the viewer or the line could not: that seldom changes.
 const HOLD_VIEWER: Duration = Duration::from_secs(10 * 60);
 const HOLD_MOST: Duration = Duration::from_secs(60 * 60);
+/// How often the log says why 60 is not used: the same reason, and another.
+const TELL_AGAIN: Duration = Duration::from_secs(60);
+const TELL_OTHER: Duration = Duration::from_secs(10);
 /// 60 worked this long: the next time it doesn't is a new story.
 const WORKED: Duration = Duration::from_secs(60);
 
@@ -94,6 +97,42 @@ pub(crate) struct Beat {
     slower: u32,
     hold: Duration,
     not_before: Option<Instant>,
+    /// Why 60 is not used although the screen shows that many: what was in
+    /// the way at how many looks in a row, and what the log said last.
+    obstacle: Option<(Obstacle, u32)>,
+    told: Option<(Obstacle, Instant)>,
+}
+
+/// What keeps the pace at 30 while the screen shows 60.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Obstacle {
+    /// Too much work per picture (ms), or too few pictures made.
+    Host(u32),
+    /// Pictures had to be skipped: the viewer or the line was behind.
+    Behind,
+    /// Pictures wait too long on their way (ms).
+    Waiting(u32),
+    /// No confirmations from the viewer yet.
+    Unknown,
+    /// 60 did not work a while ago.
+    Tried,
+}
+
+impl Obstacle {
+    /// The same kind of reason (whatever the number).
+    fn is_like(self, other: Self) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    }
+
+    fn text(self) -> String {
+        match self {
+            Self::Host(ms) => format!("this computer is too busy ({ms} ms work per picture, or too few pictures made)"),
+            Self::Behind => "the viewer or the line was behind and pictures were skipped".to_owned(),
+            Self::Waiting(ms) => format!("pictures wait {ms} ms on their way to the viewer (up to {WAITING_TO_TRY_MS:.0} ms is fast enough)"),
+            Self::Unknown => "the viewer has not said yet how fast it is".to_owned(),
+            Self::Tried => "it did not work a while ago; tried again later".to_owned(),
+        }
+    }
 }
 
 impl Beat {
@@ -113,6 +152,8 @@ impl Beat {
             slower: 0,
             hold: HOLD,
             not_before: None,
+            obstacle: None,
+            told: None,
         }
     }
 
@@ -165,14 +206,17 @@ impl Beat {
         let waiting = self.waiting_ms.take().is_some_and(|ms| ms > WAITING_MS);
 
         if !self.fast {
-            let good = shown >= SCREEN_FAST
-                && sent >= FULL_USUAL
-                && work_ms <= WORK_TO_TRY_MS
-                && skipped == 0
-                && self
-                    .last_waiting_ms
-                    .is_some_and(|ms| ms <= WAITING_TO_TRY_MS)
-                && self.not_before.is_none_or(|t| now >= t);
+            let good = shown >= SCREEN_FAST && {
+                let obstacle = self.in_the_way(now, sent, work_ms, skipped);
+                self.obstacle = obstacle.map(|o| match self.obstacle {
+                    Some((before, looks)) if before.is_like(o) => (o, looks + 1),
+                    _ => (o, 1),
+                });
+                obstacle.is_none()
+            };
+            if shown < SCREEN_FAST {
+                self.obstacle = None;
+            }
             self.good = if good { self.good + 1 } else { 0 };
             if self.good < GOOD_LOOKS {
                 return None;
@@ -212,6 +256,47 @@ impl Beat {
         })
     }
 
+    /// What speaks against trying 60 now; `None`: nothing.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn in_the_way(&self, now: Instant, sent: f64, work_ms: f64, skipped: u32) -> Option<Obstacle> {
+        if self.not_before.is_some_and(|t| now < t) {
+            return Some(Obstacle::Tried);
+        }
+        if work_ms > WORK_TO_TRY_MS {
+            return Some(Obstacle::Host(work_ms.round() as u32));
+        }
+        if skipped > 0 {
+            return Some(Obstacle::Behind);
+        }
+        if sent < FULL_USUAL {
+            return Some(Obstacle::Host(work_ms.round() as u32));
+        }
+        match self.last_waiting_ms {
+            None => Some(Obstacle::Unknown),
+            Some(ms) if ms > WAITING_TO_TRY_MS => Some(Obstacle::Waiting(ms.round() as u32)),
+            Some(_) => None,
+        }
+    }
+
+    /// For the log: why the screen's 60 pictures a second go out as 30. Said
+    /// once when a reason has held for a few looks, and again when it is
+    /// another one, or a minute later.
+    pub(crate) fn why_not_60(&mut self, now: Instant) -> Option<String> {
+        let (obstacle, looks) = self.obstacle.filter(|_| !self.fast)?;
+        let told = self.told.is_some_and(|(o, at)| {
+            let ago = now.saturating_duration_since(at);
+            ago < TELL_AGAIN && (o.is_like(obstacle) || ago < TELL_OTHER)
+        });
+        if looks < GOOD_LOOKS || told {
+            return None;
+        }
+        self.told = Some((obstacle, now));
+        Some(format!(
+            "stays at 30 pictures a second although the screen shows 60: {}",
+            obstacle.text()
+        ))
+    }
+
     /// The line is full: at 60 pictures a second, fewer pictures help before
     /// less sharp ones do. True when that was still possible.
     pub(crate) fn give_way(&mut self, now: Instant) -> bool {
@@ -238,6 +323,7 @@ impl Beat {
         self.fast = fast;
         self.since = now;
         (self.good, self.bad, self.slower) = (0, 0, 0);
+        self.obstacle = None;
     }
 }
 
@@ -437,5 +523,40 @@ mod tests {
         let mut b = Bench::new();
         b.run(60, 2.0, 8.0, 200.0);
         assert_eq!(b.kinds(), []);
+        assert_eq!(b.beat.why_not_60(b.now), None);
+    }
+
+    #[test]
+    fn the_log_says_why_60_is_not_used() {
+        // A viewer that needs long.
+        let mut b = Bench::new();
+        b.waits = 34.0;
+        b.run(5, 60.0, 7.0, 200.0);
+        let why = b.beat.why_not_60(b.now).unwrap();
+        assert!(why.contains("wait 34 ms on their way"), "{why}");
+        // Not again right away, but a minute later.
+        b.run(5, 60.0, 7.0, 200.0);
+        assert_eq!(b.beat.why_not_60(b.now), None);
+        b.run(60, 60.0, 7.0, 200.0);
+        assert!(b.beat.why_not_60(b.now).is_some());
+        // Another reason: said sooner.
+        b.run(11, 60.0, 40.0, 200.0);
+        let why = b.beat.why_not_60(b.now).unwrap();
+        assert!(why.contains("too busy (40 ms"), "{why}");
+
+        // A 30 a second video: nothing to explain.
+        let mut b = Bench::new();
+        b.run(20, 30.0, 7.0, 200.0);
+        assert_eq!(b.beat.why_not_60(b.now), None);
+
+        // 60 works: nothing to explain. Then it fails: said as well.
+        let mut b = Bench::new();
+        b.run(5, 60.0, 8.0, 200.0);
+        assert!(b.beat.fast());
+        assert_eq!(b.beat.why_not_60(b.now), None);
+        b.run(8, 60.0, 8.0, 45.0);
+        assert!(!b.beat.fast());
+        let why = b.beat.why_not_60(b.now).unwrap();
+        assert!(why.contains("did not work a while ago"), "{why}");
     }
 }

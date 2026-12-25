@@ -198,6 +198,6 @@ fn init_file_logging(which: &str) {
     let _ = tracing_subscriber::fmt()
         .with_ansi(false)
         .with_max_level(tracing::Level::INFO)
-        .with_writer(move || writer.clone())
+        .with_writer(move || rdpv_core::private::Scrubbed(writer.clone()))
         .try_init();
 }

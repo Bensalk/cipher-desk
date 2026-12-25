@@ -541,7 +541,7 @@ class _ImportTextDialogState extends State<_ImportTextDialog> {
   }
 }
 
-/// What this device can do for the "Video" picture level: the graphics chip
+/// What this device can do for the "Smooth" picture level: the graphics chip
 /// that shows video here and the ones that can send it (Share screen).
 class _VideoSupportTile extends StatefulWidget {
   const _VideoSupportTile({required this.windows});
@@ -567,8 +567,8 @@ class _VideoSupportTileState extends State<_VideoSupportTile> {
       return const ListTile(
         key: Key('setting-video-support'),
         leading: Icon(Icons.videocam_off_outlined),
-        title: Text('Video level on this device'),
-        subtitle: Text('Not available here yet: choosing Video gives Best quality.'),
+        title: Text('Smooth pictures on this device'),
+        subtitle: Text('Not available here yet: choosing Smooth gives Best quality.'),
       );
     }
     return FutureBuilder<VideoSupport?>(
@@ -582,18 +582,18 @@ class _VideoSupportTileState extends State<_VideoSupportTile> {
           text = 'Could not check (the Share screen program is missing).';
         } else {
           final show = info.decoder == null
-              ? 'Showing video: no graphics chip can do it here; Video gives Best quality.'
-              : 'Showing video: graphics chip (${displayVideoName(info.decoder!)}).';
+              ? 'Showing: no graphics chip can do it here; Smooth gives Best quality.'
+              : 'Showing: graphics chip (${displayVideoName(info.decoder!)}).';
           final send = info.encoders.isEmpty
-              ? 'Sending video (Share screen): no graphics chip encoder; viewers get Best quality.'
-              : 'Sending video (Share screen): ${info.encoders.map(displayVideoName).join(', ')}.';
+              ? 'Sending (Share screen): no graphics chip encoder; viewers get Best quality.'
+              : 'Sending (Share screen): ${info.encoders.map(displayVideoName).join(', ')}.';
           text = '$show\n$send';
         }
         final on = info?.decoder != null;
         return ListTile(
           key: const Key('setting-video-support'),
           leading: Icon(on ? Icons.videocam_outlined : Icons.videocam_off_outlined),
-          title: const Text('Video level on this device'),
+          title: const Text('Smooth pictures on this device'),
           subtitle: Text(text),
         );
       },

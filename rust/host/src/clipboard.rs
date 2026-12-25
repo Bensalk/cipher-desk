@@ -396,7 +396,6 @@ fn offer_copied_files(inner: &Inner, refresh: bool) -> bool {
     };
     tracing::info!(
         count = paths.len(),
-        ?paths,
         "host clip: CF_HDROP files found on clipboard"
     );
     // Files we received from the viewer and put there ourselves: not a new

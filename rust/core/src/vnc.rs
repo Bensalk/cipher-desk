@@ -119,6 +119,8 @@ pub struct VncSession {
 /// Opens a VNC connection. Refuses addresses outside the own network or
 /// Tailscale before connecting.
 pub fn connect_vnc(params: VncParams) -> Result<VncSession, ConnectionError> {
+    crate::private::hide_host(&params.endpoint.host);
+    crate::session_log::set_about(crate::line::about("viewing"));
     let addr = private_target(&params.endpoint)?;
     let timeout = params.connect_timeout;
     let password = params.password;

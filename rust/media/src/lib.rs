@@ -12,6 +12,7 @@
 //! picture levels they always had.
 
 pub mod cpu;
+pub mod device;
 pub mod yuv;
 
 #[cfg(windows)]

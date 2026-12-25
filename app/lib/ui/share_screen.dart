@@ -168,7 +168,7 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
     _snack(widget.share.isOn ? 'Saved. Stop and start sharing to use the new settings.' : 'Saved');
   }
 
-  /// "Video" picture level: which graphics chip makes the video here.
+  /// "Smooth" picture level: which graphics chip makes the video here.
   Widget _videoEncoderTile() {
     final encoders = _service.videoEncoders;
     final chosen = _service.videoEncoder;
@@ -179,7 +179,7 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
         leading: Icon(Icons.videocam_off_outlined),
         title: Text('Video encoder'),
         subtitle: Text('This PC has no graphics chip that makes video. Viewers who '
-            'choose the Video level get Best quality instead.'),
+            'choose Smooth get Best quality instead.'),
       );
     }
     // A chosen encoder that is no longer on this PC shows as automatic.
@@ -192,7 +192,7 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('For viewers who choose the Video level. Graphics chip only: '
+          const Text('For viewers who choose Smooth. Graphics chip only: '
               'if it can\'t be used, they get Best quality.'),
           DropdownButton<String?>(
             key: const Key('service-video-encoder-choice'),
