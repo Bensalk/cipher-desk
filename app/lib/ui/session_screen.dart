@@ -696,6 +696,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   Future<void> _start() async {
     rust_log.sessionLogClear(); // fresh log for each connection attempt
+    SessionService.keepScreenOn(this, on: true);
     final pinsPath = widget.pinsPath;
     if (_isAndroid) {
       unawaited(_noteConnection());
@@ -1057,6 +1058,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _backgroundTimer?.cancel();
     _perSecondTimer?.cancel();
     if (_serviceStarted) SessionService.stop();
+    SessionService.keepScreenOn(this, on: false);
     if (_ended) return;
     widget.onOutcome?.call(error?.id ?? (_wasConnected ? 'connected' : 'cancelled'));
     final hint = _trackLockout(error);
@@ -1266,6 +1268,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _spotTimer?.cancel();
     RemoteShapeCursor.onScreenSpeed(null);
     if (_serviceStarted) SessionService.stop();
+    SessionService.keepScreenOn(this, on: false);
     if (!_ended) {
       // Leaving the screen ends the session; record it before the stream is cancelled.
       // Deferred: listeners must not rebuild widgets while the tree is locked.

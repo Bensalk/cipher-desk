@@ -314,4 +314,19 @@ void main() {
     await mouse.removePointer();
     await close(t);
   });
+
+  testWidgets('the screen is kept on from connecting until the end', (t) async {
+    final asked = <Object?>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('rdpv/session_service'),
+      (call) async {
+        if (call.method == 'keepScreenOn') asked.add(call.arguments);
+        return null;
+      },
+    );
+    await open(t);
+    expect(asked, [true]);
+    await close(t);
+    expect(asked, [true, false]);
+  });
 }

@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.60 (26 Dec 2026) — test build
+
+### Fixed
+- **Android: the screen stays on during a session**, from the moment you connect until it ends, whatever the device's own time limit is. If a device still turns it off, Report Problem now shows it.
+
 ## v1.2.59 (26 Dec 2026) — test build
 
 ### Changed

@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.PersistableBundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -36,6 +37,13 @@ import kotlin.math.roundToInt
 class MainActivity : FlutterFragmentActivity() {
     private lateinit var vault: PasswordVault
     private var receivedFiles: ReceivedFiles? = null
+
+    /**
+     * Watching a video or reading is no touch: the screen stays on from
+     * connecting until the session ends, while the app is in front.
+     */
+    private var keepScreenOn = false
+    private var lastInputAt = 0L
 
     /** A session is open: mouse movements are wanted at once. */
     private var inSession = false
@@ -164,9 +172,6 @@ class MainActivity : FlutterFragmentActivity() {
                 "start" -> {
                     askForNotificationsOnce()
                     inSession = true
-                    // Watching a video or reading is no touch: the screen
-                    // stays on while a session is open and the app in front.
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     try {
                         SessionService.start(this)
                         result.success(true)
@@ -183,8 +188,13 @@ class MainActivity : FlutterFragmentActivity() {
                     inSession = false
                     mouseMovementsAtOnce(false)
                     fullSpeed(false)
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     SessionService.stop(this)
+                    result.success(null)
+                }
+                "keepScreenOn" -> {
+                    keepScreenOn = call.arguments == true
+                    lastInputAt = SystemClock.uptimeMillis()
+                    applyKeepScreenOn()
                     result.success(null)
                 }
                 else -> result.notImplemented()
@@ -215,6 +225,41 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    /** Asked for in both ways Android knows: on the window and on the view. */
+    private fun applyKeepScreenOn() {
+        if (keepScreenOn) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        flutterView()?.keepScreenOn = keepScreenOn
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && keepScreenOn) applyKeepScreenOn()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        lastInputAt = SystemClock.uptimeMillis()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val power = getSystemService(PowerManager::class.java)
+        if (!keepScreenOn || power == null || power.isInteractive) return
+        // For the Report Problem log: this must not happen by itself.
+        val flag = window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0
+        val seconds = (SystemClock.uptimeMillis() - lastInputAt) / 1000
+        pointerChannel?.invokeMethod(
+            "screenSpeed",
+            "the screen went off during the session, $seconds s after the last input " +
+                "(asked to stay on: window ${if (flag) "yes" else "no"}, " +
+                "view ${if (flutterView()?.keepScreenOn == true) "yes" else "no"})",
+        )
     }
 
     private fun pointerIcon(call: MethodCall): PointerIcon? {

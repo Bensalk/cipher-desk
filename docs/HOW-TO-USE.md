@@ -157,7 +157,7 @@ computer itself.
 - **Network drops:** the app reconnects by itself (up to 3 tries) to the same computer
   with the same certificate. It never retries a wrong password.
 - **Idle:** sessions end after 30 minutes without input (change it in Settings).
-- **Android:** the screen stays on while a session is open in front of you. A notification shows while a session is open. If you leave the app for
+- **Android:** the screen stays on from connecting until the session ends, while the app is in front. A notification shows while a session is open. If you leave the app for
   5 minutes, the session ends; tap **Reconnect** when you come back.
 
 <p align="center"><img src="screenshots/desktop-session.png" width="640" alt="A remote session with the key bar"></p>

@@ -21,6 +21,23 @@ class SessionService {
     }
   }
 
+  /// Whose session keeps the screen on, so that an older session's page,
+  /// closed late, can't switch it off for a newer one.
+  static Object? _screenOwner;
+
+  /// Keeps the screen on for [owner]'s session (from connecting on), or lets
+  /// the device's own time limit apply again.
+  static Future<void> keepScreenOn(Object owner, {required bool on}) async {
+    if (!isAndroid) return;
+    if (!on && !identical(_screenOwner, owner)) return;
+    _screenOwner = on ? owner : null;
+    try {
+      await _channel.invokeMethod<void>('keepScreenOn', on);
+    } on PlatformException {
+      // Then the device's own time limit applies.
+    }
+  }
+
   static Future<void> stop() async {
     if (!isAndroid) return;
     try {
