@@ -329,4 +329,21 @@ void main() {
     await close(t);
     expect(asked, [true, false]);
   });
+
+  testWidgets('the mouse of the other computer: drawn on its way, exact at the end', (t) async {
+    final s = await open(t);
+    for (var x = 330; x <= 420; x += 10) {
+      s.updates.add(update(UpdateKind.pointerAt, x: x, y: 100));
+      await t.pump(const Duration(milliseconds: 8));
+      expect(drawn, findsOneWidget);
+    }
+    await settle(t);
+    expectPointerAt(t, 420, 100);
+    // Then touch: at once at the touched place.
+    await t.tapAt(at(t, 100, 300));
+    await t.pump();
+    expectPointerAt(t, 100, 300);
+    expect(s.sent, ['button 0 down 100,300', 'button 0 up 100,300']);
+    await close(t);
+  });
 }

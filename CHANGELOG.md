@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.61 (27 Dec 2026) — test build
+
+### Fixed
+- **The pointer moves smoothly when someone uses the mouse at the shared computer itself.** Since v1.2.58 its places were shown in bunches, about 18 times a second, so it jerked; now each one is shown at once and the pointer glides between them. Only the viewing device needs this version.
+
 ## v1.2.60 (26 Dec 2026) — test build
 
 ### Fixed

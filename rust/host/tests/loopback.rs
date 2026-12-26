@@ -1584,3 +1584,46 @@ fn only_viewers_that_draw_the_pointer_get_it_beside_the_picture() {
     assert!(!draws_pointer("rdpv", 0));
     assert!(!draws_pointer("PC", 22631));
 }
+
+#[test]
+fn every_place_of_the_hosts_own_mouse_is_shown_at_once() {
+    let pointer = Arc::new(Mutex::new(rdpv_host::pointer::PointerNow {
+        x: 0,
+        y: 0,
+        shape: Some(1),
+    }));
+    let r = start_with(WithPointer {
+        picture: SyntheticSource::new(640, 480),
+        pointer: Arc::clone(&pointer),
+        in_picture: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+    });
+    let mut s = connect(params(r.port, &r.password, Some(r.fingerprint.clone())))
+        .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
+    // Someone at the host moves the mouse for two seconds.
+    let mover = std::thread::spawn(move || {
+        for x in 0..400 {
+            pointer.lock().expect("pointer").x = x * 5;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let (mut places, mut last) = (0, 0);
+    while last != 399 * 5 {
+        assert!(Instant::now() < deadline, "stopped at {last}");
+        let now: Vec<u16> = s
+            .poll()
+            .0
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::PointerAt { x, .. } => Some(*x),
+                _ => None,
+            })
+            .collect();
+        assert!(now.len() <= 1, "handed over in a bunch: {now:?}");
+        places += now.len();
+        last = now.last().copied().unwrap_or(last);
+    }
+    mover.join().expect("mover");
+    assert!(places > 20, "only {places} places");
+    s.disconnect();
+}

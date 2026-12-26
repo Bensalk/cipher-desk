@@ -8,6 +8,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -162,6 +163,39 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// The remote computer's own pointer (see remote_pointer.dart).
   final RemotePointer _remotePointer = RemotePointer();
 
+  /// The way of the drawn pointer while someone moves the remote mouse, and
+  /// a signal for each new place: only the pointer is drawn again then.
+  final PointerGlide _glide = PointerGlide();
+  final ValueNotifier<int> _placeCame = ValueNotifier(0);
+  int _placesNow = 0;
+  Duration? _placesSince;
+
+  /// The remote computer moved its pointer.
+  void _onPointerAt(int x, int y) {
+    final before = _remotePointer.drawAt;
+    _remotePointer.movedThere(x, y);
+    final now = _clock.elapsed;
+    if (before == null) {
+      _glide.jump(x, y);
+      setState(() {}); // it was not drawn until now
+    } else {
+      _glide.moved(x, y, now);
+    }
+    _placeCame.value++;
+    // For the Report Problem log.
+    _placesNow++;
+    final since = _placesSince ??= now;
+    final took = now - since;
+    if (took >= const Duration(seconds: 5)) {
+      if (_placesNow > 50) {
+        _diag('the mouse of the other computer: ${(_placesNow * 1000 / took.inMilliseconds).round()} '
+            'places a second came');
+      }
+      _placesNow = 0;
+      _placesSince = now;
+    }
+  }
+
   /// Its picture, for drawing it here (touch, or a system without its own
   /// pointers in any shape).
   ui.Image? _pointerImage;
@@ -216,6 +250,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   void _pointerMoved((int, int) to, {required bool mouse}) {
     final before = _remotePointer.drawAt;
     _remotePointer.movedHere(to.$1, to.$2, mouse: mouse);
+    _glide.jump(to.$1, to.$2);
     if (_drawsPointer && before != _remotePointer.drawAt) setState(() {});
   }
 
@@ -849,7 +884,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       case UpdateKind.pointer:
         _onPointer(u);
       case UpdateKind.pointerAt:
-        setState(() => _remotePointer.movedThere(u.x, u.y));
+        _onPointerAt(u.x, u.y);
       case UpdateKind.ended:
         _onEnded(u.error);
       case UpdateKind.remoteClipboard:
@@ -1282,6 +1317,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _image?.dispose();
     _pointerImage?.dispose();
     _mouseAt.dispose();
+    _placeCame.dispose();
     _focus.dispose();
     _kbFocus.dispose();
     _kbText.dispose();
@@ -2103,7 +2139,16 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             ),
             // The remote pointer, while no mouse here shows it.
             if (_drawsPointer && at != null)
-              _pointerPicture(Offset(o.dx + at.x * sx, o.dy + at.y * sy), sx, sy),
+              Positioned.fill(
+                child: _Gliding(
+                  signal: _placeCame,
+                  still: () => !_glide.going,
+                  builder: () {
+                    final p = _glide.at(_clock.elapsed);
+                    return _pointerPicture(Offset(o.dx + p.x * sx, o.dy + p.y * sy), sx, sy);
+                  },
+                ),
+              ),
             // For a real mouse where the system can't show the shape itself.
             if (_remotePointer.look == PointerLook.picture)
               ValueListenableBuilder<Offset?>(
@@ -2418,6 +2463,62 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 }
 
 enum _TwoFinger { undecided, zoom, scroll }
+
+/// Draws the remote pointer again with every picture of this screen while it
+/// is on its way, and nothing else.
+class _Gliding extends StatefulWidget {
+  const _Gliding({required this.signal, required this.still, required this.builder});
+
+  /// Changes with every new place.
+  final Listenable signal;
+
+  /// Whether the pointer has arrived.
+  final bool Function() still;
+
+  /// The pointer where it belongs now.
+  final Widget Function() builder;
+
+  @override
+  State<_Gliding> createState() => _GlidingState();
+}
+
+class _GlidingState extends State<_Gliding> with SingleTickerProviderStateMixin {
+  late final Ticker _ticker = createTicker((_) {
+    // One more time when it has arrived, exactly at its place.
+    setState(() {});
+    if (widget.still()) _ticker.stop();
+  });
+
+  @override
+  void initState() {
+    super.initState();
+    widget.signal.addListener(_moved);
+  }
+
+  @override
+  void didUpdateWidget(_Gliding old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.signal, widget.signal)) {
+      old.signal.removeListener(_moved);
+      widget.signal.addListener(_moved);
+    }
+  }
+
+  void _moved() {
+    if (!_ticker.isActive) _ticker.start();
+  }
+
+  @override
+  void dispose() {
+    widget.signal.removeListener(_moved);
+    _ticker.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      IgnorePointer(child: RepaintBoundary(child: Stack(children: [widget.builder()])));
+}
 
 /// Draws the remote pointer's picture into its place.
 class _PointerPainter extends CustomPainter {

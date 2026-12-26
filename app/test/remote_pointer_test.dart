@@ -87,4 +87,55 @@ void main() {
     expect(s.premultiplied(), [100, 50, 25, 128]);
     expect(s.bgra(), [50, 100, 200, 128]);
   });
+
+  group('gliding', () {
+    Duration ms(num v) => Duration(microseconds: (v * 1000).round());
+
+    test('the first place and one after a rest at once, always the exact end', () {
+      final g = PointerGlide()..moved(100, 50, ms(0));
+      expect(g.going, isFalse);
+      expect(g.at(ms(0)), (x: 100.0, y: 50.0));
+      g.moved(140, 10, ms(8));
+      expect(g.going, isTrue);
+      final half = g.at(ms(16));
+      expect(half.x, inExclusiveRange(100, 140));
+      expect(half.y, inExclusiveRange(10, 50));
+      expect(g.at(ms(60)), (x: 140.0, y: 10.0));
+      expect(g.going, isFalse);
+      g.moved(5, 5, ms(500));
+      expect(g.at(ms(500)), (x: 5.0, y: 5.0));
+    });
+
+    test('places that come unevenly give even steps on a 120 Hz screen', () {
+      const late = [0, 9, 2, 14, 3, 11, 0, 6];
+      final arrivals = <(double, int)>[];
+      var last = 0.0;
+      for (var n = 0; n < 400; n++) {
+        final t = n * 8.0 + late[n % 8];
+        if (t > last) last = t;
+        arrivals.add((last, n * 24));
+      }
+      double uneven(bool glides) {
+        final g = PointerGlide();
+        var next = 0;
+        var raw = 0.0, before = 0.0;
+        final steps = <double>[];
+        for (var t = 0.0; t < 3000; t += 8.333) {
+          while (next < arrivals.length && arrivals[next].$1 <= t) {
+            g.moved(arrivals[next].$2, 0, ms(arrivals[next].$1));
+            raw = arrivals[next].$2.toDouble();
+            next++;
+          }
+          final x = glides ? g.at(ms(t)).x : raw;
+          if (t > 200) steps.add(x - before);
+          before = x;
+        }
+        final mean = steps.reduce((a, b) => a + b) / steps.length;
+        final sum = steps.fold<double>(0, (a, s) => a + (s - mean) * (s - mean));
+        return sum / steps.length / (mean * mean);
+      }
+
+      expect(uneven(true), lessThan(uneven(false) / 4));
+    });
+  });
 }

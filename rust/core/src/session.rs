@@ -914,6 +914,12 @@ impl Session {
                 caught_up = true;
                 break;
             }
+            // Someone moved the mouse at the remote computer: shown at once.
+            // Its places arrive every few milliseconds, so waiting for a quiet
+            // moment would show them in bunches and the pointer would jerk.
+            if matches!(events.last(), Some(SessionEvent::PointerAt { .. })) {
+                break;
+            }
             // The mouse moved or a key was pressed: that goes out first.
             if self.framed.get_inner().0.sock.take_woken() {
                 break;

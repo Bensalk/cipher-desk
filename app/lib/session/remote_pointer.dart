@@ -173,3 +173,69 @@ class RemotePointer {
   RemotePoint? get drawAt =>
       _mouse || _look == PointerLook.unknown || _look == PointerLook.hidden ? null : _at;
 }
+
+/// Lets the drawn pointer glide between the places the remote computer sends.
+/// They come about 120 times a second and unevenly over Wi-Fi; drawn as they
+/// come, the pointer would jump.
+class PointerGlide {
+  /// After a rest this long it goes to a new place at once.
+  static const _rest = Duration(milliseconds: 80);
+
+  /// A way takes twice the usual time between two places, so one that comes
+  /// late leaves no stop, within these limits (ms).
+  static const _shortest = 8.0;
+  static const _longest = 32.0;
+
+  double _fromX = 0, _fromY = 0;
+  double _toX = 0, _toY = 0;
+  double _atX = 0, _atY = 0;
+  Duration _began = Duration.zero;
+  double _takes = 0;
+  double _usual = 8;
+  Duration? _last;
+
+  /// Whether there is still some way to go.
+  bool get going => _takes > 0;
+
+  /// The remote computer moved the pointer to ([x], [y]).
+  void moved(int x, int y, Duration now) {
+    final since = _last == null ? null : now - _last!;
+    _last = now;
+    if (since == null || since > _rest) {
+      _usual = 8;
+      jump(x, y);
+      return;
+    }
+    _usual += (since.inMicroseconds / 1000 - _usual) * 0.1;
+    at(now); // from where it is now
+    _fromX = _atX;
+    _fromY = _atY;
+    _toX = x.toDouble();
+    _toY = y.toDouble();
+    _began = now;
+    _takes = (_usual * 2).clamp(_shortest, _longest);
+  }
+
+  /// To ([x], [y]) at once.
+  void jump(int x, int y) {
+    _atX = _toX = x.toDouble();
+    _atY = _toY = y.toDouble();
+    _takes = 0;
+  }
+
+  /// Where the pointer belongs at [now].
+  ({double x, double y}) at(Duration now) {
+    if (_takes > 0) {
+      final part = (now - _began).inMicroseconds / 1000 / _takes;
+      if (part >= 1) {
+        _atX = _toX;
+        _atY = _toY;
+        _takes = 0;
+      } else if (part > 0) {
+        _atX = _fromX + (_toX - _fromX) * part;
+        _atY = _fromY + (_toY - _fromY) * part;
+      }
+    }
+    return (x: _atX, y: _atY);
+  }
+}
