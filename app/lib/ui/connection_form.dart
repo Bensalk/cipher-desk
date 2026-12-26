@@ -188,11 +188,9 @@ class _ConnectionFormScreenState extends State<ConnectionFormScreen> {
                           m == ConnectionMethod.shareScreen) {
                         _clipboard = ClipboardMode.both;
                       }
-                      // New Share screen connections start at Best quality
-                      // (exact pixels; smooth with Cipher Desk Host).
                       if (widget.existing == null && !_qualityTouched) {
                         _quality = m == ConnectionMethod.shareScreen
-                            ? PictureQuality.best
+                            ? shareScreenQuality
                             : PictureQuality.balanced;
                       }
                     });

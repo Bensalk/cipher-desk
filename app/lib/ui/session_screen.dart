@@ -215,6 +215,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   String _statusLabel = 'Connecting…';
   // "Smooth" level only: what video is doing ("Smooth: on, graphics chip (…)").
   String? _videoNote;
+
+  /// Pictures that reached the screen in the last second.
+  final ValueNotifier<int> _perSecond = ValueNotifier(0);
+  int _shownNow = 0;
+  Timer? _perSecondTimer;
   ErrorInfo? _error;
   bool _ended = false;
   bool _wasConnected = false;
@@ -687,6 +692,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           _wasConnected = true;
           _locks.reset(); // new (or reconnected) session: sync before the first key
           _connectedAt ??= DateTime.now();
+          _perSecondTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+            _perSecond.value = _shownNow;
+            _shownNow = 0;
+          });
           if (!_serviceStarted) {
             _serviceStarted = true;
             SessionService.start();
@@ -904,6 +913,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       return;
     }
     _screenStats.shown(DateTime.now(), started.elapsed, whole: whole);
+    _shownNow++;
     _noteScreen();
     final old = _image;
     setState(() => _image = img);
@@ -916,6 +926,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _heldModifiers.clear();
     _clipTimer?.cancel();
     _backgroundTimer?.cancel();
+    _perSecondTimer?.cancel();
     if (_serviceStarted) SessionService.stop();
     if (_ended) return;
     widget.onOutcome?.call(error?.id ?? (_wasConnected ? 'connected' : 'cancelled'));
@@ -1117,6 +1128,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _connectionTimer?.cancel();
     _backgroundTimer?.cancel();
     _receivedBatchTimer?.cancel();
+    _perSecondTimer?.cancel();
+    _perSecond.dispose();
     _sendWatch?.cancel();
     _spotTimer?.cancel();
     if (_serviceStarted) SessionService.stop();
@@ -1589,21 +1602,32 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   Widget _videoIndicator(String note) {
     final on = note.startsWith('Smooth: on');
     final starting = note.startsWith('Smooth: starting');
-    return Tooltip(
-      key: const Key('video-indicator'),
-      message: note,
-      triggerMode: TooltipTriggerMode.tap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(on ? Icons.videocam : Icons.videocam_off_outlined, size: 20),
-            const SizedBox(width: 4),
-            Text(on ? 'Smooth' : (starting ? 'Smooth…' : 'Smooth off')),
-          ],
-        ),
-      ),
+    // The numbers have room in the bar on tablets and computers; elsewhere a
+    // tap shows them.
+    final wide = MediaQuery.sizeOf(context).width >= 1100;
+    return ValueListenableBuilder<int>(
+      valueListenable: _perSecond,
+      builder: (_, perSecond, _) {
+        final now = '$_width × $_height, $perSecond pictures per second';
+        return Tooltip(
+          key: const Key('video-indicator'),
+          message: on ? '$note\nNow: $now (fewer when little moves)' : note,
+          triggerMode: TooltipTriggerMode.tap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(on ? Icons.videocam : Icons.videocam_off_outlined, size: 20),
+                const SizedBox(width: 4),
+                Text(on
+                    ? (wide ? 'Smooth $_width × $_height, $perSecond/s' : 'Smooth')
+                    : (starting ? 'Smooth…' : 'Smooth off')),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1839,6 +1863,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _refocus();
   }
 
+  /// The default comes first.
+  static List<_ViewMode> get _viewOrder => _isAndroid
+      ? const [_ViewMode.fit, _ViewMode.shrink, _ViewMode.original, _ViewMode.stretch]
+      : const [_ViewMode.shrink, _ViewMode.fit, _ViewMode.original, _ViewMode.stretch];
+
   Widget _viewMenu() => PopupMenuButton<_ViewMode>(
         key: const Key('button-view-mode'),
         tooltip: 'View: ${_view.label}',
@@ -1851,7 +1880,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           _refocus();
         }),
         itemBuilder: (_) => [
-          for (final v in _ViewMode.values)
+          for (final v in _viewOrder)
             CheckedPopupMenuItem(
               value: v,
               checked: v == _view,

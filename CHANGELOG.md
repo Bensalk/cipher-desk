@@ -2,6 +2,21 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.56 (26 Dec 2026) — test build
+
+### Added
+- **See what you get:** with Smooth, the top bar shows the picture's size and the pictures per second (on phones: tap *Smooth*).
+
+### Changed
+- **Smooth is first in the quality list, and new Share screen connections start with it** (Windows and Android; saved connections keep their level).
+- The view menu starts with the default view.
+- **Android: the screen stays on** while a session is open and the app is in front.
+- **60 pictures a second are used more often** (host: needs Update on the sharing PC): short network hiccups no longer end them, they come back sooner, and fast viewers get a try at larger sizes such as 2K too.
+
+### Fixed
+- At 60 pictures a second, two that arrived close together were shown as one.
+- After a passing trouble with the graphics driver, the sharing PC goes back to the fast way of making video instead of staying with the slower one.
+
 ## v1.2.55 (25 Dec 2026) — test build
 
 ### Changed (Android viewer)

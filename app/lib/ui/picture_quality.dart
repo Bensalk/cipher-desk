@@ -15,12 +15,18 @@ const _smoothElsewhere = 'Not available on this device yet: works like Best qual
 
 /// The order the levels are listed in. (In the code and in saved connections
 /// Smooth is called `video`.)
-const pictureQualityOrder = [
-  PictureQuality.best,
-  PictureQuality.video,
-  PictureQuality.balanced,
-  PictureQuality.speed,
-];
+List<PictureQuality> get pictureQualityOrder => [
+      if (smoothWorksHere) PictureQuality.video,
+      PictureQuality.best,
+      if (!smoothWorksHere) PictureQuality.video,
+      PictureQuality.balanced,
+      PictureQuality.speed,
+    ];
+
+/// What a new Share screen connection starts with. (Smooth falls back to
+/// Best quality by itself where either side can't do it.)
+PictureQuality get shareScreenQuality =>
+    smoothWorksHere ? PictureQuality.video : PictureQuality.best;
 
 /// Names and help for the picture quality setting.
 extension PictureQualityText on PictureQuality {

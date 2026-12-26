@@ -261,6 +261,67 @@ const SPEED_OVER: Duration = Duration::from_secs(2);
 /// No speed is given for a shorter stretch than this.
 const SPEED_AFTER: Duration = Duration::from_secs(1);
 
+/// So many pictures without trouble: the way that never leaves the graphics
+/// chip works on this computer.
+const CHIP_WORKED: u32 = 300;
+/// After trouble there: how long until it is tried again (doubling).
+const CHIP_REST: Duration = Duration::from_secs(30);
+const CHIP_REST_MOST: Duration = Duration::from_secs(30 * 60);
+
+/// Whether pictures go from the screen to the encoder inside the graphics
+/// chip, or through memory because that did not work.
+#[derive(Debug)]
+struct ChipWay {
+    refused: bool,
+    /// Pictures that went that way since it was last refused.
+    pictures: u32,
+    /// When it is tried again, and how long the rest after that is.
+    again: Option<Instant>,
+    rest: Duration,
+}
+
+impl Default for ChipWay {
+    fn default() -> Self {
+        Self {
+            refused: false,
+            pictures: 0,
+            again: None,
+            rest: CHIP_REST,
+        }
+    }
+}
+
+impl ChipWay {
+    fn worked(&mut self) {
+        self.pictures = self.pictures.saturating_add(1);
+    }
+
+    /// Pictures come through memory from now on. Where the direct way had
+    /// worked for a while this is a passing trouble (a driver that starts
+    /// anew, for example): it is tried again later.
+    fn refuse(&mut self, now: Instant) {
+        if self.refused {
+            return;
+        }
+        self.refused = true;
+        if self.pictures >= CHIP_WORKED {
+            self.again = Some(now + self.rest);
+            self.rest = (self.rest * 2).min(CHIP_REST_MOST);
+        }
+        self.pictures = 0;
+    }
+
+    /// True once when the time for another try has come.
+    fn try_again(&mut self, now: Instant) -> bool {
+        if self.again.is_none_or(|at| now < at) {
+            return false;
+        }
+        self.again = None;
+        self.refused = false;
+        true
+    }
+}
+
 /// Pictures the viewer confirms per second, lately.
 #[derive(Debug, Default)]
 pub(crate) struct PictureRate {
@@ -752,7 +813,7 @@ pub(crate) struct VideoSender {
     last: Option<Shot>,
     /// Pictures can't go from the screen to the encoder inside the graphics
     /// chip on this computer: they come through memory.
-    chip_refused: bool,
+    chip_way: ChipWay,
     /// What the viewer has of the screen, square by square.
     tiles: Tiles,
     /// When a picture last went out as H.264.
@@ -797,7 +858,7 @@ impl VideoSender {
             fell_back: false,
             pending: None,
             last: None,
-            chip_refused: false,
+            chip_way: ChipWay::default(),
             tiles: Tiles::new(0, 0, Instant::now()),
             video_at: None,
             colours: None,
@@ -836,7 +897,7 @@ impl VideoSender {
 
     /// True when the next pictures may stay on the graphics chip.
     pub(crate) fn wants_chip(&self) -> bool {
-        self.active() && !self.chip_refused
+        self.active() && !self.chip_way.refused
     }
 
     fn video_plays(&self) -> bool {
@@ -914,7 +975,7 @@ impl VideoSender {
                     Ok(changed) => return changed,
                     Err(e) => {
                         tracing::info!(error = %e, "video: the graphics chip could not compare; pictures come through memory");
-                        self.chip_refused = true;
+                        self.chip_way.refuse(Instant::now());
                     }
                 }
             }
@@ -940,7 +1001,7 @@ impl VideoSender {
         let Some(encoder) = self.encoder.as_mut() else {
             return Some((shot, Err(rdpv_media::MediaError::Unavailable)));
         };
-        if let (Shot::Chip(picture), false) = (&shot, self.chip_refused) {
+        if let (Shot::Chip(picture), false) = (&shot, self.chip_way.refused) {
             let there = |e: &rdpv_media::VideoEncoder| {
                 e.chip().is_some_and(|c| Arc::ptr_eq(c, picture.chip()))
             };
@@ -957,11 +1018,12 @@ impl VideoSender {
             match ready.and_then(|()| encoder.encode_on_chip(picture, key_frame)) {
                 Ok(encoded) => {
                     self.stats.on_chip += 1;
+                    self.chip_way.worked();
                     return Some((shot, Ok(encoded)));
                 }
                 Err(e) => {
                     tracing::info!(error = %e, "video: pictures can't stay on the graphics chip; they come through memory");
-                    self.chip_refused = true;
+                    self.chip_way.refuse(Instant::now());
                 }
             }
         }
@@ -974,12 +1036,12 @@ impl VideoSender {
             None => encoder.encode(&frame.bgra, key_frame),
         };
         let mut encoded = None;
-        if !(self.chip_refused && encoder.chip().is_some()) {
+        if !(self.chip_way.refused && encoder.chip().is_some()) {
             encoded = Some(from_memory(encoder, key_frame));
         }
         // An encoder that was fed on the chip starts again the usual way.
         if encoder.chip().is_some() && !matches!(encoded, Some(Ok(_))) {
-            self.chip_refused = true;
+            self.chip_way.refuse(Instant::now());
             self.outstanding = 0;
             encoded = Some(
                 encoder
@@ -995,6 +1057,9 @@ impl VideoSender {
     pub(crate) fn send(&mut self, shot: Shot, tries: u32) -> Sent {
         self.waited = Duration::ZERO;
         let began = Instant::now();
+        if self.chip_way.try_again(began) {
+            tracing::info!("video: trying again to keep pictures on the graphics chip");
+        }
         let sent = self.send_now(shot, tries);
         let now = Instant::now();
         if matches!(sent, Sent::Video) {
@@ -1225,7 +1290,7 @@ impl VideoSender {
             // The encoder keeps everything to itself. Fed through memory it
             // may still work; otherwise it is not usable.
             if let Some(encoder) = self.encoder.as_mut().filter(|e| e.chip().is_some()) {
-                self.chip_refused = true;
+                self.chip_way.refuse(Instant::now());
                 self.outstanding = 0;
                 if encoder.leave_chip().is_ok() {
                     tracing::info!(
@@ -1711,6 +1776,31 @@ mod tests {
             rate.update(now, Some(rtt));
         }
         assert_eq!(rate.line_round_trip(), Some(35.0));
+    }
+
+    #[test]
+    fn the_graphics_chips_own_way_comes_back_after_passing_trouble() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        // Never worked here: not tried again.
+        let mut way = ChipWay::default();
+        way.worked();
+        way.refuse(t0);
+        assert!(way.refused && !way.try_again(at(100_000)));
+        // Worked for a while: tried again, and later each time.
+        let mut way = ChipWay::default();
+        (0..CHIP_WORKED).for_each(|_| way.worked());
+        way.refuse(t0);
+        way.refuse(at(10)); // the same trouble
+        assert!(!way.try_again(at(29)) && way.refused);
+        assert!(way.try_again(at(30)) && !way.refused);
+        assert!(!way.try_again(at(31)));
+        (0..CHIP_WORKED).for_each(|_| way.worked());
+        way.refuse(at(100));
+        assert!(!way.try_again(at(159)) && way.try_again(at(160)));
+        // It fails right away then: that was the last try.
+        way.refuse(at(161));
+        assert!(!way.try_again(at(100_000)));
     }
 
     #[test]

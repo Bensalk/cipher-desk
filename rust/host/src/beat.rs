@@ -18,6 +18,9 @@ const LOOK_EVERY: Duration = Duration::from_millis(500);
 const GOOD_LOOKS: u32 = 4;
 /// ... and left after this many bad ones (good ones count against them).
 const BAD_LOOKS: u32 = 2;
+/// ... or this many once 60 has worked for [`PROVEN`]: a short hiccup of the
+/// line is no reason to leave it.
+const BAD_LOOKS_PROVEN: u32 = 4;
 /// New pictures a second on the screen that make 60 worthwhile, and below
 /// which it no longer is.
 const SCREEN_FAST: f64 = 45.0;
@@ -33,19 +36,28 @@ const WORK_TO_TRY_MS: f64 = 20.0;
 /// sense: a viewer that needs longer for each picture can't show 60. An old
 /// laptop had 20 to 70 here, and every try cost it a short freeze.
 const WAITING_TO_TRY_MS: f32 = 16.0;
+/// ... but waits at 30 say little about 60: graphics chips save power while
+/// they have little to do. A tablet waited 18 to 23 ms at 30 and 12 at 60.
+/// So a viewer that did 60 before in this connection may wait this long,
+const WAITING_PROVEN_MS: f32 = 30.0;
+/// and one whose usual wait (over about [`USUAL_LOOKS`] looks) stays below
+/// this gets a try as well. (The old laptop's never came below 30.)
+const WAITING_USUAL_MS: f32 = 23.0;
+const USUAL_LOOKS: u32 = 20;
+/// Pictures skipped in a look that don't speak against such a try.
+const SKIPPED_TO_TRY: u32 = 1;
 /// Share of the screen's pictures that must go out at 60.
 const KEEPS_UP: f64 = 0.8;
-/// Pictures skipped in one look, and waiting on the way, that show the viewer
-/// or the line is behind.
-const SKIPPED: u32 = 2;
+/// Pictures skipped in one look (of about 30), and waiting on the way, that
+/// show the viewer or the line is behind.
+const SKIPPED: u32 = 4;
 const WAITING_MS: f32 = 50.0;
 /// After 60 did not work: how long until it is tried again (doubling).
 const HOLD: Duration = Duration::from_secs(30);
 /// ... when the viewer or the line could not: that seldom changes.
 const HOLD_VIEWER: Duration = Duration::from_secs(10 * 60);
-/// ... but if 60 had worked for [`PROVEN`] before, viewer and line can do it
-/// and only had a harder moment: tried again after this (doubling).
-const HOLD_PROVEN: Duration = Duration::from_secs(60);
+/// ... unless 60 had worked for this long before: then viewer and line can do
+/// it and only had a harder moment.
 /// (On an old laptop 60 never lasted longer than 3 seconds.)
 const PROVEN: Duration = Duration::from_secs(10);
 const HOLD_MOST: Duration = Duration::from_secs(60 * 60);
@@ -53,7 +65,7 @@ const HOLD_MOST: Duration = Duration::from_secs(60 * 60);
 const TELL_AGAIN: Duration = Duration::from_secs(60);
 const TELL_OTHER: Duration = Duration::from_secs(10);
 /// 60 worked this long: the next time it doesn't is a new story.
-const WORKED: Duration = Duration::from_secs(60);
+const WORKED: Duration = Duration::from_secs(30);
 
 /// Why the pace changed, for the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +109,10 @@ pub(crate) struct Beat {
     waiting_ms: Option<f32>,
     /// The last wait known.
     last_waiting_ms: Option<f32>,
+    /// The usual wait at 30, and over how many looks it is known.
+    usual_waiting: (f32, u32),
+    /// 60 worked for [`PROVEN`] in this connection.
+    proven: bool,
     good: u32,
     bad: u32,
     slower: u32,
@@ -152,6 +168,8 @@ impl Beat {
             skipped: 0,
             waiting_ms: None,
             last_waiting_ms: None,
+            usual_waiting: (0.0, 0),
+            proven: false,
             good: 0,
             bad: 0,
             slower: 0,
@@ -208,9 +226,15 @@ impl Beat {
         let work_ms =
             std::mem::take(&mut self.work).as_secs_f64() * 1000.0 / f64::from(pictures.max(1));
         let skipped = std::mem::take(&mut self.skipped);
-        let waiting = self.waiting_ms.take().is_some_and(|ms| ms > WAITING_MS);
+        let waited = self.waiting_ms.take();
+        let waiting = waited.is_some_and(|ms| ms > WAITING_MS);
 
         if !self.fast {
+            if let Some(ms) = waited {
+                let (usual, looks) = self.usual_waiting;
+                let looks = (looks + 1).min(USUAL_LOOKS);
+                self.usual_waiting = (usual + (ms - usual) / looks as f32, looks);
+            }
             let good = shown >= SCREEN_FAST && {
                 let obstacle = self.in_the_way(now, sent, work_ms, skipped);
                 self.obstacle = obstacle.map(|o| match self.obstacle {
@@ -234,6 +258,8 @@ impl Beat {
         if now.saturating_duration_since(self.since) < LOOK_EVERY * 2 {
             return None;
         }
+        let lasted = now.saturating_duration_since(self.since);
+        self.proven |= lasted >= PROVEN;
         self.slower = if shown < SCREEN_USUAL {
             self.slower + 1
         } else {
@@ -250,7 +276,12 @@ impl Beat {
             return None;
         }
         self.bad += 1;
-        if self.bad < BAD_LOOKS {
+        let patience = if lasted >= PROVEN {
+            BAD_LOOKS_PROVEN
+        } else {
+            BAD_LOOKS
+        };
+        if self.bad < patience {
             return None;
         }
         self.did_not_work(now, viewer_behind);
@@ -270,7 +301,9 @@ impl Beat {
         if work_ms > WORK_TO_TRY_MS {
             return Some(Obstacle::Host(work_ms.round() as u32));
         }
-        if skipped > 0 {
+        let (usual, looks) = self.usual_waiting;
+        let steady = looks >= USUAL_LOOKS && usual <= WAITING_USUAL_MS;
+        if skipped > u32::from(self.proven || steady) * SKIPPED_TO_TRY {
             return Some(Obstacle::Behind);
         }
         if sent < FULL_USUAL {
@@ -278,8 +311,14 @@ impl Beat {
         }
         match self.last_waiting_ms {
             None => Some(Obstacle::Unknown),
-            Some(ms) if ms > WAITING_TO_TRY_MS => Some(Obstacle::Waiting(ms.round() as u32)),
-            Some(_) => None,
+            Some(ms)
+                if ms <= WAITING_TO_TRY_MS
+                    || steady
+                    || (self.proven && ms <= WAITING_PROVEN_MS) =>
+            {
+                None
+            }
+            Some(ms) => Some(Obstacle::Waiting(ms.round() as u32)),
         }
     }
 
@@ -318,8 +357,8 @@ impl Beat {
             self.hold = HOLD;
         }
         if viewer {
-            self.hold = if lasted >= PROVEN {
-                self.hold.clamp(HOLD_PROVEN, HOLD_VIEWER)
+            self.hold = if self.proven || lasted >= PROVEN {
+                self.hold.min(HOLD_VIEWER)
             } else {
                 self.hold.max(HOLD_VIEWER)
             };
@@ -473,13 +512,53 @@ mod tests {
         b.run(90, 60.0, 8.0, 200.0);
         assert_eq!(b.kinds()[2..], [Change::Up]);
         let again = b.changes[2].0 - failed;
-        assert!((60.0..=65.0).contains(&again), "{:?}", b.changes);
-        // It fails at once now: the usual long wait.
+        assert!((30.0..=35.0).contains(&again), "{:?}", b.changes);
+        // It fails at once from now on: ever longer in between.
         let mut b = Bench::new();
         b.run(19, 60.0, 8.0, 200.0);
-        b.run(300, 60.0, 8.0, 45.0);
+        b.run(3600, 60.0, 8.0, 45.0);
         let ups = b.kinds().iter().filter(|c| **c == Change::Up).count();
-        assert_eq!(ups, 2, "{:?}", b.changes);
+        assert!((6..=11).contains(&ups), "{:?}", b.changes);
+    }
+
+    #[test]
+    fn a_short_hiccup_does_not_end_60_that_works() {
+        let mut b = Bench::new();
+        b.run(15, 60.0, 8.0, 200.0);
+        // Two or three pictures lost here and there, 26 December.
+        for _ in 0..20 {
+            b.beat.note_skipped();
+            b.beat.note_skipped();
+            b.beat.note_skipped();
+            b.run(1, 60.0, 8.0, 200.0);
+        }
+        // A second in which hardly anything gets through.
+        b.run(1, 60.0, 8.0, 20.0);
+        b.run(20, 60.0, 8.0, 200.0);
+        assert_eq!(b.kinds(), [Change::Up]);
+        // A line that stays bad ends it.
+        b.run(4, 60.0, 8.0, 40.0);
+        assert_eq!(b.kinds(), [Change::Up, Change::ViewerBehind]);
+    }
+
+    #[test]
+    fn a_tablet_that_waits_longer_at_30_than_at_60_gets_its_tries() {
+        // 2K on 26 December: its waits every 5 s at 30 a second.
+        let mut b = Bench::new();
+        for ms in [
+            24.0, 31.0, 30.0, 27.0, 20.0, 24.0, 22.0, 22.0, 25.0, 22.0, 25.0, 21.0, 20.0, 22.0,
+            24.0, 19.0, 18.0, 17.0,
+        ] {
+            b.waits = ms;
+            b.run(5, 60.0, 10.0, 200.0);
+        }
+        assert_eq!(b.kinds(), [Change::Up]);
+        // 60 worked, the video paused, and the waits are longer again.
+        b.run(20, 5.0, 10.0, 200.0);
+        assert!(!b.beat.fast());
+        b.waits = 28.0;
+        b.run(3, 60.0, 10.0, 200.0);
+        assert!(b.beat.fast(), "{:?}", b.changes);
     }
 
     #[test]

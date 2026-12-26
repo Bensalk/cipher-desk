@@ -123,7 +123,8 @@ computer itself.
 - **Picture quality** (in the top bar, or when you edit a connection):
   *Best quality* shows the exact picture at all times, but video and scrolling can be jerky.
   *Smooth* (Share screen; Windows and Android viewers) has sharp text and smooth video and scrolling, made
-  by the graphics chips; where that can't be used you get Best quality. *Balanced* is slightly
+  by the graphics chips; where that can't be used you get Best quality. Tap *Smooth* in the top bar to see the picture's size and
+  how many pictures a second arrive right now. *Balanced* is slightly
   softer and uses less data. *Speed* is for very slow connections.
 - **Touch screens:** tap to click, **double-tap to double-click** (open a file or folder),
   long-press to right-click, drag to drag, and move **two fingers up or down to scroll**.
@@ -153,7 +154,7 @@ computer itself.
 - **Network drops:** the app reconnects by itself (up to 3 tries) to the same computer
   with the same certificate. It never retries a wrong password.
 - **Idle:** sessions end after 30 minutes without input (change it in Settings).
-- **Android:** a notification shows while a session is open. If you leave the app for
+- **Android:** the screen stays on while a session is open in front of you. A notification shows while a session is open. If you leave the app for
   5 minutes, the session ends; tap **Reconnect** when you come back.
 
 <p align="center"><img src="screenshots/desktop-session.png" width="640" alt="A remote session with the key bar"></p>

@@ -112,6 +112,9 @@ class MainActivity : FlutterFragmentActivity() {
             when (call.method) {
                 "start" -> {
                     askForNotificationsOnce()
+                    // Watching a video or reading is no touch: the screen
+                    // stays on while a session is open and the app in front.
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     try {
                         SessionService.start(this)
                         result.success(true)
@@ -125,6 +128,7 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }
                 "stop" -> {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     SessionService.stop(this)
                     result.success(null)
                 }
