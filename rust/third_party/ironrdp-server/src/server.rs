@@ -1561,6 +1561,11 @@ impl RdpServer {
             self.static_channels = channels;
         }
         if !result.reactivation {
+            // Cipher Desk: tells the display which client this is.
+            self.display
+                .lock()
+                .await
+                .client_is(&result.client_name, result.client_build);
             for (_type_id, channel, channel_id) in self.static_channels.iter_mut() {
                 debug!(?channel, ?channel_id, "Start");
                 let Some(channel_id) = channel_id else {

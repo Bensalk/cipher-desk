@@ -57,6 +57,11 @@ impl UpdateFragmenter {
 
     fn encode_next(&mut self, dst: &mut [u8]) -> Option<(usize, usize)> {
         match self.data.len() - self.position {
+            // Cipher Desk: these two have no data, but must be sent.
+            0 if self.index == 0 && matches!(self.code, UpdateCode::HiddenPointer | UpdateCode::DefaultPointer) => self
+                .encode_fastpath(Fragmentation::Single, &[], dst)
+                .map(|written| (0, written)),
+
             0 => None,
 
             1..=MAX_FASTPATH_UPDATE_SIZE => {

@@ -262,7 +262,7 @@ impl ShareHost {
         };
         match rdpv_host::start(
             config,
-            rdpv_host::win::ScreenCapture,
+            rdpv_host::win::ScreenCapture::default(),
             rdpv_host::win::SendInputSink,
             tx,
         ) {

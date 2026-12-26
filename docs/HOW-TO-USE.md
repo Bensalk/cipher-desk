@@ -135,6 +135,9 @@ computer itself.
   already shows its own pointer where you touch, so you do not see two).
   Pinch to zoom up to 4×; the zoom button shows the
   whole screen again.
+- **Mouse** (also one connected to a tablet): your own pointer takes the shape of the other
+  computer's, so you see one pointer that moves without delay. With *Share this screen* both
+  sides need version 1.2.58 or newer for this; otherwise the picture shows a second pointer.
 - **Phones and tablets** get a landscape desktop (up to 1920×1080); turn the device
   sideways for the biggest view. The picture is enlarged to fit the screen; the view
   button in the top bar has the other sizes.

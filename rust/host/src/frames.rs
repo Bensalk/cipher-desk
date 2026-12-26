@@ -236,6 +236,15 @@ pub trait FrameSource: Send {
     /// listener of this one, may need (Windows gives a program the graphics
     /// chip's screen capture only once). The next capture gets it back.
     fn release(&mut self) {}
+    /// Reads the mouse pointer for a viewer that draws it itself. `None`:
+    /// this source can't (the default).
+    fn pointer(&self) -> Option<Box<dyn crate::pointer::PointerSource>> {
+        None
+    }
+    /// Whether pictures show the pointer (they do until told otherwise).
+    fn pointer_in_picture(&mut self, shown: bool) {
+        let _ = shown;
+    }
     /// The newest picture, and where it changed when the source can tell.
     /// May wait a little for the screen to change. Default: a full capture.
     fn grab(&mut self) -> anyhow::Result<Grab> {

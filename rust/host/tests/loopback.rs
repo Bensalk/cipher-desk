@@ -1450,3 +1450,137 @@ fn mouse_movements_do_not_wait_for_the_next_picture() {
     let (before, now) = (mouse_delay(false), mouse_delay(true));
     assert!(now < before / 2.0, "{now:.1} ms, was {before:.1} ms");
 }
+
+/// A still picture with a mouse pointer the test moves and reshapes.
+struct WithPointer {
+    picture: SyntheticSource,
+    pointer: Arc<Mutex<rdpv_host::pointer::PointerNow>>,
+    in_picture: Arc<std::sync::atomic::AtomicBool>,
+}
+
+struct TestPointer(Arc<Mutex<rdpv_host::pointer::PointerNow>>);
+
+impl rdpv_host::pointer::PointerSource for TestPointer {
+    fn now(&mut self) -> Option<rdpv_host::pointer::PointerNow> {
+        self.0.lock().ok().map(|p| *p)
+    }
+    fn picture(&mut self, shape: usize) -> Option<rdpv_host::pointer::PointerPicture> {
+        // 96 x 96 pixels (sent in several pieces), the first row blue.
+        let shade = u8::try_from(shape).ok()?;
+        let mut bgra = [10, 20, shade, 128].repeat(96 * 96);
+        for px in bgra[..96 * 4].chunks_exact_mut(4) {
+            px.copy_from_slice(&[255, 0, 0, 255]);
+        }
+        (shape != 99).then_some(rdpv_host::pointer::PointerPicture {
+            width: 96,
+            height: 96,
+            hot_x: 5,
+            hot_y: 6,
+            bgra,
+        })
+    }
+}
+
+impl rdpv_host::FrameSource for WithPointer {
+    fn size(&mut self) -> (u16, u16) {
+        self.picture.size()
+    }
+    fn capture(&mut self) -> anyhow::Result<rdpv_host::Frame> {
+        self.picture.capture()
+    }
+    fn pointer(&self) -> Option<Box<dyn rdpv_host::pointer::PointerSource>> {
+        Some(Box::new(TestPointer(Arc::clone(&self.pointer))))
+    }
+    fn pointer_in_picture(&mut self, shown: bool) {
+        self.in_picture
+            .store(shown, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn the_viewer_gets_the_pointer_beside_the_picture() {
+    use rdpv_core::session::PointerShape;
+    let pointer = Arc::new(Mutex::new(rdpv_host::pointer::PointerNow {
+        x: 30,
+        y: 40,
+        shape: Some(1),
+    }));
+    let in_picture = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let r = start_with(WithPointer {
+        picture: SyntheticSource::new(640, 480),
+        pointer: Arc::clone(&pointer),
+        in_picture: Arc::clone(&in_picture),
+    });
+    let mut s = connect(params(r.port, &r.password, Some(r.fingerprint.clone())))
+        .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
+    let wait_for = |s: &mut rdpv_core::session::Session, what: &str, n: usize| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut got = Vec::new();
+        while got.len() < n {
+            assert!(Instant::now() < deadline, "{what}: only {got:?}");
+            got.extend(s.poll().0.into_iter().filter(|e| {
+                matches!(e, SessionEvent::Pointer(_) | SessionEvent::PointerAt { .. })
+            }));
+        }
+        got
+    };
+    let set = |x, y, shape| {
+        *pointer.lock().expect("pointer") = rdpv_host::pointer::PointerNow { x, y, shape };
+    };
+
+    let first = wait_for(&mut s, "start", 2);
+    assert!(!in_picture.load(std::sync::atomic::Ordering::SeqCst));
+    let [SessionEvent::Pointer(PointerShape::Picture {
+        width: 96,
+        height: 96,
+        hot_x: 5,
+        hot_y: 6,
+        rgba,
+    }), SessionEvent::PointerAt { x: 30, y: 40 }] = first.as_slice()
+    else {
+        panic!("start: {first:?}");
+    };
+    assert_eq!(rgba[..4], [0, 0, 255, 255], "the first row is on top");
+    assert_eq!(rgba[96 * 4..96 * 4 + 4], [1, 20, 10, 128]);
+
+    // Moved by the viewer: not told back. Then by someone else.
+    s.send_input(vec![InputEvent::MouseMove { x: 200, y: 100 }])
+        .expect("send input");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !r
+        .inputs
+        .lock()
+        .expect("inputs")
+        .contains(&Input::MoveTo { x: 200, y: 100 })
+    {
+        assert!(Instant::now() < deadline, "movement lost");
+        let _ = s.poll();
+    }
+    set(200, 100, Some(1));
+    std::thread::sleep(Duration::from_millis(400));
+    set(300, 100, Some(1));
+    assert_eq!(
+        wait_for(&mut s, "moved", 1),
+        [SessionEvent::PointerAt { x: 300, y: 100 }]
+    );
+    set(300, 100, None);
+    assert_eq!(
+        wait_for(&mut s, "hidden", 1),
+        [SessionEvent::Pointer(PointerShape::Hidden)]
+    );
+    set(300, 100, Some(99));
+    assert_eq!(
+        wait_for(&mut s, "no picture", 1),
+        [SessionEvent::Pointer(PointerShape::Usual)]
+    );
+    s.disconnect();
+}
+
+#[test]
+fn only_viewers_that_draw_the_pointer_get_it_beside_the_picture() {
+    use rdpv_core::session::draws_pointer;
+    assert!(draws_pointer("rdpv", 1258));
+    // Older versions, and other programs.
+    assert!(!draws_pointer("rdpv", 0));
+    assert!(!draws_pointer("PC", 22631));
+}

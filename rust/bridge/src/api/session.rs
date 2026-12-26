@@ -18,8 +18,8 @@ use rdpv_core::pins::PinStore;
 use rdpv_core::policy::{ClipboardDirection, SecurityDefaults};
 use rdpv_core::secret::SecretString;
 use rdpv_core::session::{
-    connect, ConnectFailure, ConnectParams, InputEvent, PointerButton, Region, ScreenPixels,
-    Session, SessionEvent,
+    connect, ConnectFailure, ConnectParams, InputEvent, PointerButton, PointerShape, Region,
+    ScreenPixels, Session, SessionEvent,
 };
 use rdpv_core::status::ConnectionError;
 use rdpv_core::vnc::{connect_vnc, VncParams, VncSession};
@@ -65,6 +65,12 @@ pub enum UpdateKind {
     /// holds them as described in `rust/core/src/planes.rs`. Only sent when
     /// the session was started with `chip_colours`.
     VideoFrame,
+    /// The remote mouse pointer's shape: `rgba` (`width` x `height`, not
+    /// premultiplied) with its tip at `x`, `y`. Without `rgba`: `label`
+    /// "hidden", or "usual" for this device's own arrow.
+    Pointer,
+    /// The remote computer moved its mouse pointer to `x`, `y`.
+    PointerAt,
 }
 
 /// Something the UI should show. Only the fields named for its `kind` are set.
@@ -120,6 +126,34 @@ impl SessionUpdate {
             text: Some(name),
             label: Some(path),
             ..Self::new(UpdateKind::FileReceived)
+        }
+    }
+
+    fn pointer(shape: PointerShape) -> Self {
+        let new = Self::new(UpdateKind::Pointer);
+        match shape {
+            PointerShape::Hidden => Self {
+                label: Some("hidden".to_owned()),
+                ..new
+            },
+            PointerShape::Usual => Self {
+                label: Some("usual".to_owned()),
+                ..new
+            },
+            PointerShape::Picture {
+                width,
+                height,
+                hot_x,
+                hot_y,
+                rgba,
+            } => Self {
+                x: hot_x,
+                y: hot_y,
+                width,
+                height,
+                rgba,
+                ..new
+            },
         }
     }
 
@@ -1385,6 +1419,16 @@ fn drive_loop(
                         name,
                         path.to_string_lossy().into_owned(),
                     ));
+                }
+                SessionEvent::Pointer(shape) => {
+                    send(SessionUpdate::pointer(shape));
+                }
+                SessionEvent::PointerAt { x, y } => {
+                    send(SessionUpdate {
+                        x,
+                        y,
+                        ..SessionUpdate::new(UpdateKind::PointerAt)
+                    });
                 }
                 SessionEvent::Ended(None) => return Drive::Ended(None),
                 SessionEvent::Ended(Some(err)) => return ended(err),

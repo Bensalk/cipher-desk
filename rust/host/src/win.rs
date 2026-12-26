@@ -50,12 +50,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DrawIconEx, GetCursorInfo, GetForegroundWindow, GetIconInfo, GetSystemMetrics,
-    GetWindowThreadProcessId, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, HCURSOR, ICONINFO,
-    SM_CXSCREEN, SM_CYSCREEN,
+    GetWindowThreadProcessId, LoadCursorW, CURSORINFO, CURSOR_SHOWING, CURSOR_SUPPRESSED,
+    DI_NORMAL, HCURSOR, ICONINFO, IDC_ARROW, SM_CXSCREEN, SM_CYSCREEN, SM_MOUSEPRESENT,
 };
 
 use crate::frames::{Area, Frame, FrameSource, Grab, NewPicture, NewShot, Shot};
 use crate::input::{Button, Input, InputSink};
+use crate::pointer::{PointerNow, PointerPicture, PointerSource};
 use rdpv_media::chip::{Chip, ChipPicture, PointerImage, Screen};
 
 /// Makes this program aware of Windows display scaling (125 %, 150 %, ...).
@@ -105,7 +106,10 @@ fn screen_size() -> (i32, i32) {
 /// Captures the main screen with GDI (works on every Windows version, also in
 /// a Remote Desktop session and without a graphics driver).
 #[derive(Default)]
-pub struct ScreenCapture;
+pub struct ScreenCapture {
+    /// Leaves the pointer out (the viewer draws it itself).
+    no_pointer: bool,
+}
 
 impl FrameSource for ScreenCapture {
     fn size(&mut self) -> (u16, u16) {
@@ -136,7 +140,7 @@ impl FrameSource for ScreenCapture {
             let bitmap = CreateCompatibleBitmap(screen, w, h);
             let old = SelectObject(mem, bitmap.into());
             let blit = BitBlt(mem, 0, 0, w, h, Some(screen), 0, 0, SRCCOPY | CAPTUREBLT);
-            if blit.is_ok() {
+            if blit.is_ok() && !self.no_pointer {
                 draw_cursor(mem, 0, 0);
             }
             let mut info = BITMAPINFO {
@@ -178,6 +182,90 @@ impl FrameSource for ScreenCapture {
             height,
             bgra,
         })
+    }
+
+    fn pointer(&self) -> Option<Box<dyn PointerSource>> {
+        Some(Box::new(ScreenPointer::default()))
+    }
+
+    fn pointer_in_picture(&mut self, shown: bool) {
+        self.no_pointer = !shown;
+    }
+}
+
+/// Reads the mouse pointer for a viewer that draws it itself.
+#[derive(Default)]
+struct ScreenPointer {
+    /// Follows the input desktop (the background service: sign-in screen).
+    follow: bool,
+    followed: Option<std::time::Instant>,
+}
+
+/// How often [`ScreenPointer`] looks for a change of the input desktop.
+const FOLLOW_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// [`ScreenPointer`] draws the pointer on a square this large, its tip in the
+/// middle.
+const POINTER_CANVAS: usize = 2 * crate::pointer::LARGEST as usize;
+
+impl PointerSource for ScreenPointer {
+    fn now(&mut self) -> Option<PointerNow> {
+        if self.follow && self.followed.is_none_or(|t| t.elapsed() >= FOLLOW_EVERY) {
+            let _ = crate::win_desktop::follow_input_desktop();
+            self.followed = Some(std::time::Instant::now());
+        }
+        let mut ci = CURSORINFO {
+            cbSize: u32::try_from(core::mem::size_of::<CURSORINFO>()).unwrap_or(0),
+            ..Default::default()
+        };
+        // SAFETY: `ci` is a correctly sized CURSORINFO that Windows fills in.
+        if unsafe { GetCursorInfo(&mut ci) }.is_err() {
+            // Another desktop is in front: follow it at once.
+            self.followed = None;
+            return None;
+        }
+        let showing = ci.flags == CURSOR_SHOWING;
+        // Windows also hides the pointer where no mouse is plugged in, or
+        // after a touch at the computer. The viewer's mouse needs it.
+        // SAFETY: GetSystemMetrics only reads system values.
+        let no_mouse = || unsafe { GetSystemMetrics(SM_MOUSEPRESENT) } == 0;
+        let shape = if showing || ci.flags == CURSOR_SUPPRESSED || no_mouse() {
+            if ci.hCursor.is_invalid() {
+                // SAFETY: a system pointer; it is shared and never freed.
+                unsafe { LoadCursorW(None, IDC_ARROW) }.ok()
+            } else {
+                Some(ci.hCursor)
+            }
+        } else {
+            None
+        };
+        Some(PointerNow {
+            x: ci.ptScreenPos.x,
+            y: ci.ptScreenPos.y,
+            // A name for the shape; Windows checks it wherever it is used.
+            shape: shape.map(|s| s.0 as usize),
+        })
+    }
+
+    fn picture(&mut self, shape: usize) -> Option<PointerPicture> {
+        let size = i32::try_from(POINTER_CANVAS).ok()?;
+        let on = |shade: u8| {
+            on_canvas(
+                size,
+                size,
+                // SAFETY: `dc` is the canvas's own device context.
+                |dc| unsafe {
+                    draw_shape(dc, HCURSOR(shape as *mut c_void), size / 2, size / 2);
+                },
+                |pixels| pixels.fill(shade),
+            )
+        };
+        crate::pointer::from_black_and_white(
+            &on(0)?,
+            &on(255)?,
+            POINTER_CANVAS,
+            (POINTER_CANVAS / 2, POINTER_CANVAS / 2),
+        )
     }
 }
 
@@ -520,6 +608,15 @@ fn pointer_state() -> Option<PointerState> {
         // Only compared, never used as a handle.
         shape: ci.hCursor.0 as usize,
     })
+}
+
+/// [`pointer_state`], or nothing for a viewer that draws the pointer itself.
+fn pointer_unless(left_out: bool) -> Option<PointerState> {
+    if left_out {
+        None
+    } else {
+        pointer_state()
+    }
 }
 
 /// The square `(left, top, width, height)` the pointer is drawn into, inside
@@ -1097,6 +1194,8 @@ pub struct GraphicsCapture {
     pointer_on_chip: Option<PointerOnChip>,
     /// The chip can't do that work: not tried again.
     chip_failed: bool,
+    /// Leaves the pointer out (the viewer draws it itself).
+    no_pointer: bool,
 }
 
 /// How often [`GraphicsCapture::next_on_chip`] looks for a change.
@@ -1232,7 +1331,7 @@ impl GraphicsCapture {
                 // No picture from the graphics chip yet.
                 return None;
             }
-            let pointer = pointer_state();
+            let pointer = pointer_unless(self.no_pointer);
             if new || wait.is_none() || pointer != self.pointer {
                 match self.chip_picture(pointer) {
                     Ok(picture) => {
@@ -1295,7 +1394,7 @@ impl GraphicsCapture {
             }
             if let Some(last) = &self.last {
                 let mut frame = last.reuse_copy();
-                self.pointer = pointer_state();
+                self.pointer = pointer_unless(self.no_pointer);
                 draw_pointer_at(&mut frame, self.pointer);
                 return Ok(frame);
             }
@@ -1336,7 +1435,7 @@ impl GraphicsCapture {
                 // No picture from the graphics chip yet.
                 return gdi.capture_new(wait);
             };
-            let pointer = pointer_state();
+            let pointer = pointer_unless(self.no_pointer);
             if new || pointer != self.pointer {
                 let mut frame = last.reuse_copy();
                 draw_pointer_at(&mut frame, pointer);
@@ -1393,7 +1492,7 @@ impl GraphicsCapture {
                 areas: None,
             });
         };
-        let pointer = pointer_state();
+        let pointer = pointer_unless(self.no_pointer);
         let full_check = self.full_check_at.is_none_or(|t| now >= t);
         let nothing_new = areas.as_ref().is_some_and(Vec::is_empty);
         if nothing_new && pointer == self.pointer && !full_check {
@@ -1434,7 +1533,7 @@ pub struct ServiceScreenCapture {
 impl ServiceScreenCapture {
     pub fn new(graphics: bool, smooth: bool) -> Self {
         Self {
-            gdi: ScreenCapture,
+            gdi: ScreenCapture::default(),
             graphics: graphics.then(GraphicsCapture::default),
             smooth: graphics && smooth,
         }
@@ -1450,6 +1549,20 @@ impl FrameSource for ServiceScreenCapture {
     fn release(&mut self) {
         if let Some(g) = self.graphics.as_mut() {
             g.pause();
+        }
+    }
+
+    fn pointer(&self) -> Option<Box<dyn PointerSource>> {
+        Some(Box::new(ScreenPointer {
+            follow: true,
+            followed: None,
+        }))
+    }
+
+    fn pointer_in_picture(&mut self, shown: bool) {
+        self.gdi.pointer_in_picture(shown);
+        if let Some(g) = self.graphics.as_mut() {
+            g.no_pointer = !shown;
         }
     }
 
@@ -1609,6 +1722,19 @@ fn service_input_loop(rx: &std::sync::mpsc::Receiver<Input>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_arrow_becomes_a_picture() {
+        // SAFETY: a system pointer; it is shared and never freed.
+        let arrow = unsafe { LoadCursorW(None, IDC_ARROW) }.map(|c| c.0 as usize);
+        let picture = arrow
+            .ok()
+            .and_then(|a| ScreenPointer::default().picture(a))
+            .unwrap_or_else(|| panic!("no picture"));
+        assert!(picture.width >= 8 && picture.height >= 12, "{picture:?}");
+        assert!(picture.hot_x < 8 && picture.hot_y < 8, "{picture:?}");
+        assert!(picture.bgra.chunks_exact(4).any(|p| p[3] == 255));
+    }
 
     // Verifies the INPUT structures we build are well-formed enough that
     // Windows accepts them (SendInput returns the number inserted). This runs

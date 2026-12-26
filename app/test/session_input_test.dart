@@ -1,0 +1,316 @@
+// What the session screen sends for each touch gesture, the built-in keyboard
+// and a real mouse, against a stand-in for the Rust side that writes it down.
+
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:cipher_desk/platform/pointer_shapes.dart';
+import 'package:cipher_desk/src/rust/api/session.dart';
+import 'package:cipher_desk/src/rust/api/store.dart' show ConnectionMethod;
+import 'package:cipher_desk/src/rust/frb_generated.dart';
+import 'package:cipher_desk/state/profiles.dart';
+import 'package:cipher_desk/ui/session_screen.dart';
+
+class FakeSession implements RdpSession {
+  final updates = StreamController<SessionUpdate>();
+  final List<String> sent = [];
+
+  @override
+  void mouseMove({required int x, required int y}) => sent.add('move $x,$y');
+
+  @override
+  void mouseButton({
+    required int x,
+    required int y,
+    required int button,
+    required bool down,
+  }) =>
+      sent.add('button $button ${down ? 'down' : 'up'} $x,$y');
+
+  @override
+  void wheel({required bool vertical, required int delta}) => sent.add('wheel $delta');
+
+  @override
+  void key({required int scancode, required bool extended, required bool down}) =>
+      sent.add('key $scancode ${down ? 'down' : 'up'}');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      invocation.memberName == #start ? updates.stream : null;
+}
+
+class FakeApi implements RustLibApi {
+  FakeSession session = FakeSession();
+
+  @override
+  RdpSession crateApiSessionRdpSessionCreate() => session;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+SessionUpdate update(
+  UpdateKind kind, {
+  String? label,
+  bool connected = false,
+  int x = 0,
+  int y = 0,
+  int width = 0,
+  int height = 0,
+  Uint8List? rgba,
+}) =>
+    SessionUpdate(
+      kind: kind,
+      label: label,
+      connected: connected,
+      x: x,
+      y: y,
+      width: width,
+      height: height,
+      rgba: rgba ?? Uint8List(0),
+      more: false,
+    );
+
+void main() {
+  final api = FakeApi();
+  final shown = <Map<Object?, Object?>>[];
+
+  setUpAll(() => RustLib.initMock(api: api));
+
+  setUp(() {
+    api.session = FakeSession();
+    shown.clear();
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    for (final name in ['session_service', 'connection', 'secure_window']) {
+      messenger.setMockMethodCallHandler(MethodChannel('rdpv/$name'), (_) async => null);
+    }
+    messenger.setMockMethodCallHandler(const MethodChannel('rdpv/pointer'), (call) async {
+      shown.add(call.arguments as Map<Object?, Object?>);
+      return null;
+    });
+  });
+
+  /// Lets pictures be decoded (that is real work outside the test's clock).
+  Future<void> settle(WidgetTester t) async {
+    for (var i = 0; i < 5; i++) {
+      await t.pump();
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    }
+    await t.pump();
+  }
+
+  /// A connected session with a 640x400 screen. [pointer]: the computer sends
+  /// its pointer's shape (8x8, tip at 2,3) beside the picture.
+  Future<FakeSession> open(WidgetTester t, {bool pointer = true}) async {
+    t.view.physicalSize = const Size(1280, 800);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(const MaterialApp(
+      home: SessionScreen(
+        pinsPath: '/nowhere/pins.json',
+        password: 'x',
+        profile: ConnectionProfile(
+          id: 'test',
+          name: 'Test computer',
+          host: 'pc.example.com',
+          port: 3390,
+          username: 'viewer',
+          method: ConnectionMethod.shareScreen,
+          clipboardMode: ClipboardMode.fromRemoteOnly,
+        ),
+      ),
+    ));
+    await t.pump();
+    final s = api.session;
+    s.updates
+      ..add(update(UpdateKind.resized, width: 640, height: 400))
+      ..add(update(UpdateKind.status, label: 'Connected', connected: true))
+      ..add(update(UpdateKind.frame, width: 640, height: 400, rgba: Uint8List(640 * 400 * 4)));
+    if (pointer) {
+      s.updates
+        ..add(update(
+          UpdateKind.pointer,
+          x: 2,
+          y: 3,
+          width: 8,
+          height: 8,
+          rgba: Uint8List.fromList(List.filled(8 * 8 * 4, 255)),
+        ))
+        ..add(update(UpdateKind.pointerAt, x: 320, y: 200));
+    }
+    await settle(t);
+    expect(find.byType(RawImage), findsOneWidget);
+    return s;
+  }
+
+  /// Ends the screen, so no timer is left.
+  Future<void> close(WidgetTester t) async {
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 1));
+  }
+
+  Rect picture(WidgetTester t) => t.getRect(find.byType(RawImage));
+
+  /// The place on the screen of a point of the remote screen.
+  Offset at(WidgetTester t, double x, double y) {
+    final r = picture(t);
+    return r.topLeft + Offset(x * r.width / 640, y * r.height / 400);
+  }
+
+  final drawn = find.byKey(const Key('remote-pointer'));
+
+  /// Checks that the drawn pointer has its tip at a remote point.
+  void expectPointerAt(WidgetTester t, double x, double y) {
+    final scale = picture(t).width / 640;
+    final tip = t.getTopLeft(drawn) + Offset(2 * scale, 3 * scale);
+    expect((tip - at(t, x, y)).distance, lessThan(2), reason: '$tip');
+  }
+
+  for (final pointer in [true, false]) {
+    final what = pointer ? 'pointer beside the picture' : 'pointer inside the picture';
+
+    testWidgets('one finger: tap, long press and drag ($what)', (t) async {
+      final s = await open(t, pointer: pointer);
+      await t.tapAt(at(t, 100, 100));
+      await t.pump();
+      expect(s.sent, ['button 0 down 100,100', 'button 0 up 100,100']);
+      s.sent.clear();
+
+      await t.longPressAt(at(t, 200, 100));
+      await t.pump();
+      expect(s.sent, ['button 1 down 200,100', 'button 1 up 200,100']);
+      s.sent.clear();
+
+      final finger = await t.startGesture(at(t, 100, 100));
+      for (var x = 110; x <= 200; x += 10) {
+        await finger.moveTo(at(t, x.toDouble(), 100));
+        await t.pump();
+      }
+      await finger.up();
+      await t.pump();
+      expect(s.sent.first, startsWith('button 0 down '));
+      expect(s.sent.last, 'button 0 up 200,100');
+      expect(s.sent.where((l) => l.startsWith('move ')), isNotEmpty);
+      expect(s.sent.where((l) => l.startsWith('button ')).length, 2);
+      if (pointer) {
+        expectPointerAt(t, 200, 100);
+      } else {
+        expect(drawn, findsNothing);
+      }
+      await close(t);
+    });
+
+    testWidgets('two fingers: scroll and zoom ($what)', (t) async {
+      final s = await open(t, pointer: pointer);
+      var one = await t.startGesture(at(t, 250, 100), pointer: 11);
+      var two = await t.startGesture(at(t, 350, 100), pointer: 12);
+      for (var y = 105; y <= 200; y += 5) {
+        await one.moveTo(at(t, 250, y.toDouble()));
+        await two.moveTo(at(t, 350, y.toDouble()));
+        await t.pump();
+      }
+      await one.up();
+      await two.up();
+      await t.pump();
+      expect(s.sent, isNotEmpty);
+      expect(s.sent.toSet(), {'wheel 120'});
+      s.sent.clear();
+
+      final before = picture(t).width;
+      final centre = at(t, 320, 200);
+      one = await t.startGesture(centre - const Offset(40, 0), pointer: 13);
+      two = await t.startGesture(centre + const Offset(40, 0), pointer: 14);
+      for (var d = 50.0; d <= 160; d += 10) {
+        await one.moveTo(centre - Offset(d, 0));
+        await two.moveTo(centre + Offset(d, 0));
+        await t.pump();
+      }
+      await one.up();
+      await two.up();
+      await t.pump();
+      expect(s.sent, isEmpty, reason: 'zooming stays on this device');
+      expect(picture(t).width, greaterThan(before * 1.5));
+      await close(t);
+    });
+  }
+
+  testWidgets('touches beside the picture go nowhere', (t) async {
+    final s = await open(t);
+    final r = picture(t);
+    expect(r.left, greaterThan(20));
+    await t.tapAt(Offset(r.left - 10, r.center.dy));
+    await t.pump();
+    expect(s.sent, isEmpty);
+    await close(t);
+  });
+
+  testWidgets('the built-in keyboard types', (t) async {
+    final s = await open(t);
+    await t.tap(find.byKey(const Key('button-soft-keyboard')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('key-a-30')));
+    await t.pump();
+    expect(s.sent, ['key 30 down', 'key 30 up']);
+    await close(t);
+  });
+
+  testWidgets('a real mouse gets the remote shape, and touch works right after it', (t) async {
+    final s = await open(t);
+    // Nobody moved it here yet: drawn where the remote computer has it.
+    expectPointerAt(t, 320, 200);
+
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: at(t, 50, 50));
+    await mouse.moveTo(at(t, 60, 50));
+    await t.pump();
+    expect(s.sent.last, 'move 60,50');
+    expect(drawn, findsNothing, reason: 'one pointer only');
+    final tracker = RendererBinding.instance.mouseTracker;
+    expect(tracker.debugDeviceActiveCursor(1), isA<RemoteShapeCursor>());
+    // As large as in the picture (1.85 times 8), with its tip in place.
+    expect(shown.single['width'], 15);
+    expect((shown.single['hotX'], shown.single['hotY']), (4, 6));
+    expect((shown.single['pixels']! as Uint8List).length, 15 * 15 * 4);
+
+    // Hidden on the remote computer, for example during a film.
+    s.updates.add(update(UpdateKind.pointer, label: 'hidden'));
+    await settle(t);
+    expect(tracker.debugDeviceActiveCursor(1), SystemMouseCursors.none);
+    s.updates.add(update(UpdateKind.pointer, label: 'usual'));
+    await settle(t);
+    expect(tracker.debugDeviceActiveCursor(1), SystemMouseCursors.basic);
+
+    // The mouse clicks where it is.
+    s.sent.clear();
+    await mouse.down(at(t, 60, 50));
+    await mouse.up();
+    await t.pump();
+    expect(s.sent, ['button 0 down 60,50', 'button 0 up 60,50']);
+
+    // Touch in the same session.
+    s.sent.clear();
+    await t.tapAt(at(t, 400, 300));
+    await t.pump();
+    expect(s.sent, ['button 0 down 400,300', 'button 0 up 400,300']);
+    expect(drawn, findsOneWidget);
+    await mouse.removePointer();
+    await close(t);
+  });
+
+  testWidgets('an older sharing computer: the mouse stays as it was', (t) async {
+    final s = await open(t, pointer: false);
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: at(t, 50, 50));
+    await mouse.moveTo(at(t, 60, 50));
+    await t.pump();
+    expect(s.sent.last, 'move 60,50');
+    expect(shown, isEmpty);
+    expect(drawn, findsNothing);
+    await mouse.removePointer();
+    await close(t);
+  });
+}

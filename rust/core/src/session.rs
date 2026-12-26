@@ -147,6 +147,27 @@ pub enum SessionEvent {
     /// receive folder (one event per top-level item). `path` is where it was
     /// saved (the name may have " (1)" added).
     FileReceived { name: String, path: PathBuf },
+    /// The remote mouse pointer has a new shape (or is hidden).
+    Pointer(PointerShape),
+    /// The remote mouse pointer was moved by the remote computer.
+    PointerAt { x: u16, y: u16 },
+}
+
+/// What the remote mouse pointer looks like.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PointerShape {
+    Hidden,
+    /// The usual arrow of this device.
+    Usual,
+    Picture {
+        width: u16,
+        height: u16,
+        /// Where its tip is.
+        hot_x: u16,
+        hot_y: u16,
+        /// RGBA, not premultiplied, rows from the top.
+        rgba: Vec<u8>,
+    },
 }
 
 /// Result of offering this device's clipboard text to the host.
@@ -1398,7 +1419,19 @@ impl Session {
                     // Redirection (RD Connection Broker) is not supported yet.
                     return Err(ConnectionError::Unexpected);
                 }
-                // Pointer shapes, monitor layout, auto-reconnect cookies and other
+                ActiveStageOutput::PointerHidden => {
+                    events.push(SessionEvent::Pointer(PointerShape::Hidden));
+                }
+                ActiveStageOutput::PointerDefault => {
+                    events.push(SessionEvent::Pointer(PointerShape::Usual));
+                }
+                ActiveStageOutput::PointerPosition { x, y } => {
+                    events.push(SessionEvent::PointerAt { x, y });
+                }
+                ActiveStageOutput::PointerBitmap(p) => {
+                    events.push(SessionEvent::Pointer(pointer_shape(&p)));
+                }
+                // Monitor layout, auto-reconnect cookies and other
                 // notifications are not used by this client yet.
                 _ => {}
             }
@@ -1745,9 +1778,10 @@ fn connector_config(
         // RemoteFX or lossless QOIZ: compact updates instead of large plain
         // bitmaps. Falls back to bitmaps if the host offers neither.
         bitmap: Some(bitmap),
-        client_build: 0,
+        // Tells a sharing computer that this viewer draws the pointer itself.
+        client_build: POINTER_BUILD,
         // Privacy: a fixed name, so the device's own name is not sent to the host.
-        client_name: "rdpv".to_owned(),
+        client_name: CLIENT_NAME.to_owned(),
         client_dir: String::new(),
         alternate_shell: String::new(),
         work_dir: String::new(),
@@ -1768,12 +1802,43 @@ fn connector_config(
         license_cache: None,
         timezone_info: TimezoneInfo::default(),
         compression_type: None,
-        enable_server_pointer: false,
-        pointer_software_rendering: true,
+        // The pointer's shape comes beside the picture; the app draws it.
+        enable_server_pointer: true,
+        pointer_software_rendering: false,
         multitransport_flags: None,
         // "Video" level only: ask for the graphics pipeline (H.264).
         support_dyn_vc_gfx_protocol: video_wanted(quality),
     }
+}
+
+/// A pointer picture from the server, checked before the app uses it.
+fn pointer_shape(p: &ironrdp_graphics::pointer::DecodedPointer) -> PointerShape {
+    let pixels = usize::from(p.width) * usize::from(p.height);
+    if pixels == 0 || p.bitmap_data.chunks_exact(4).all(|px| px[3] == 0) {
+        return PointerShape::Hidden;
+    }
+    if pixels * 4 != p.bitmap_data.len() || p.width > 384 || p.height > 384 {
+        return PointerShape::Usual;
+    }
+    PointerShape::Picture {
+        width: p.width,
+        height: p.height,
+        hot_x: p.hotspot_x.min(p.width - 1),
+        hot_y: p.hotspot_y.min(p.height - 1),
+        rgba: p.bitmap_data.clone(),
+    }
+}
+
+/// The name every viewer gives.
+const CLIENT_NAME: &str = "rdpv";
+/// The build number of a viewer that draws the mouse pointer itself (older
+/// viewers say 0).
+const POINTER_BUILD: u32 = 1258;
+
+/// Share screen: whether the viewer that announced this draws the mouse
+/// pointer itself, so the picture must not show it.
+pub fn draws_pointer(client_name: &str, client_build: u32) -> bool {
+    client_name == CLIENT_NAME && client_build >= POINTER_BUILD
 }
 
 const fn platform() -> MajorPlatformType {

@@ -15,6 +15,7 @@ import 'package:share_plus/share_plus.dart';
 import '../platform/app_window.dart';
 import '../platform/connection_info.dart';
 import '../platform/file_clipboard.dart';
+import '../platform/pointer_shapes.dart';
 import '../platform/remote_clipboard.dart';
 import '../platform/secure_window.dart';
 import '../platform/received_files.dart';
@@ -23,6 +24,7 @@ import '../session/keyboard_layout.dart';
 import '../session/screen_stats.dart';
 import '../session/lock_keys.dart';
 import '../session/numpad_keys.dart';
+import '../session/remote_pointer.dart';
 import '../session/windows_locks.dart';
 import '../session/scancodes.dart';
 import '../session/soft_keyboard.dart';
@@ -156,6 +158,127 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// so it is easy to see where a tap lands. Drawn here; clicks are unchanged.
   final TouchSpot _spot = TouchSpot();
   Timer? _spotTimer;
+
+  /// The remote computer's own pointer (see remote_pointer.dart).
+  final RemotePointer _remotePointer = RemotePointer();
+
+  /// Its picture, for drawing it here (touch, or a system without its own
+  /// pointers in any shape).
+  ui.Image? _pointerImage;
+
+  /// Where a real mouse is, only while the pointer is drawn here for it.
+  final ValueNotifier<Offset?> _mouseAt = ValueNotifier(null);
+
+  /// The pointer handed to the system, and what it was made from.
+  RemoteShapeCursor? _shapeCursor;
+  (PointerShape, double)? _shapeCursorFrom;
+
+  /// A new shape from the remote computer.
+  void _onPointer(SessionUpdate u) {
+    final had = _remotePointer.look;
+    if (u.rgba.isNotEmpty) {
+      final shape = PointerShape(
+        width: u.width,
+        height: u.height,
+        hotX: u.x,
+        hotY: u.y,
+        rgba: u.rgba,
+      );
+      _remotePointer.show(shape);
+      if (shape.complete) {
+        ui.decodeImageFromPixels(
+          shape.premultiplied(),
+          shape.width,
+          shape.height,
+          ui.PixelFormat.rgba8888,
+          (image) {
+            if (!mounted || !identical(_remotePointer.shape, shape)) {
+              image.dispose();
+              return;
+            }
+            final old = _pointerImage;
+            setState(() => _pointerImage = image);
+            old?.dispose();
+          },
+        );
+      }
+    } else if (u.label == 'hidden') {
+      _remotePointer.hide();
+    } else {
+      _remotePointer.showUsual();
+    }
+    if (had == PointerLook.unknown) _diag('the remote pointer is drawn by this device');
+    setState(() {});
+  }
+
+  /// This device moved the remote pointer. With touch the drawn pointer goes
+  /// along; with a real mouse nothing needs to be drawn for it.
+  void _pointerMoved((int, int) to, {required bool mouse}) {
+    final before = _remotePointer.drawAt;
+    _remotePointer.movedHere(to.$1, to.$2, mouse: mouse);
+    if (_drawsPointer && before != _remotePointer.drawAt) setState(() {});
+  }
+
+  /// Share screen leaves the pointer out of the picture: it is drawn here also
+  /// while no mouse is used. (Other computers never had it in the picture.)
+  bool get _drawsPointer => widget.profile.method == ConnectionMethod.shareScreen;
+
+  /// The pointer shape for a real mouse over the picture.
+  MouseCursor _mouseCursor(Size box) {
+    switch (_remotePointer.look) {
+      case PointerLook.unknown:
+        return MouseCursor.defer;
+      case PointerLook.usual:
+        return SystemMouseCursors.basic;
+      case PointerLook.hidden:
+        return SystemMouseCursors.none;
+      case PointerLook.picture:
+        if (!RemoteShapeCursor.supported) return SystemMouseCursors.none;
+        final shape = _remotePointer.shape!;
+        // As large as in the picture, but never tiny: a tablet has very
+        // small pixels.
+        final least = _isAndroid ? _dpr * 0.75 : 1.0;
+        final most = 256 / math.max(shape.width, shape.height);
+        final wanted = math.min(math.max(_sx(box) * _dpr, least), most);
+        final scale = (wanted * 20).round() / 20;
+        final from = (shape, scale);
+        if (_shapeCursor == null || _shapeCursorFrom != from) {
+          _shapeCursorFrom = from;
+          _shapeCursor = RemoteShapeCursor(shape.scaled(scale));
+        }
+        return _shapeCursor!;
+    }
+  }
+
+  /// The remote pointer drawn with its tip at [at].
+  Widget _pointerPicture(Offset at, double sx, double sy) {
+    final shape = _remotePointer.shape;
+    final image = _pointerImage;
+    if (shape == null || image == null) {
+      return Positioned(
+        left: at.dx,
+        top: at.dy,
+        child: IgnorePointer(
+          child: TouchPointerArrow(
+            key: const Key('remote-pointer'),
+            scale: TouchPointerArrow.scaleFor(sx, largerSize: false),
+          ),
+        ),
+      );
+    }
+    return Positioned(
+      left: at.dx - shape.hotX * sx,
+      top: at.dy - shape.hotY * sy,
+      width: shape.width * sx,
+      height: shape.height * sy,
+      child: IgnorePointer(
+        child: CustomPaint(
+          key: const Key('remote-pointer'),
+          painter: _PointerPainter(image),
+        ),
+      ),
+    );
+  }
 
   /// Redraws now, and again when the touch pointer should disappear.
   void _spotChanged() {
@@ -691,6 +814,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           }
           _wasConnected = true;
           _locks.reset(); // new (or reconnected) session: sync before the first key
+          _remotePointer.reset();
           _connectedAt ??= DateTime.now();
           _perSecondTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
             _perSecond.value = _shownNow;
@@ -720,6 +844,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         _applyFrame(u);
       case UpdateKind.videoFrame:
         _applyFrame(u, colours: _colours);
+      case UpdateKind.pointer:
+        _onPointer(u);
+      case UpdateKind.pointerAt:
+        setState(() => _remotePointer.movedThere(u.x, u.y));
       case UpdateKind.ended:
         _onEnded(u.error);
       case UpdateKind.remoteClipboard:
@@ -1144,6 +1272,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     }
     _sub?.cancel();
     _image?.dispose();
+    _pointerImage?.dispose();
+    _mouseAt.dispose();
     _focus.dispose();
     _kbFocus.dispose();
     _kbText.dispose();
@@ -1247,6 +1377,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       if (p != null) {
         _diag('drag started at ${p.$1},${p.$2}');
         _session.mouseButton(x: p.$1, y: p.$2, button: 0, down: true);
+        _pointerMoved(p, mouse: false);
         _dragging = true;
       }
     }
@@ -1301,14 +1432,20 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     if (_pinched) return; // finishing a pinch with one finger still down
     if (_dragging) {
       final p = _toRemote(d.localFocalPoint, box);
-      if (p != null) _session.mouseMove(x: p.$1, y: p.$2);
+      if (p != null) {
+        _session.mouseMove(x: p.$1, y: p.$2);
+        _pointerMoved(p, mouse: false);
+      }
     }
   }
 
   void _endDrag(Size box, Offset at) {
     _dragging = false;
     final p = _toRemote(at, box);
-    if (p != null) _session.mouseButton(x: p.$1, y: p.$2, button: 0, down: false);
+    if (p != null) {
+      _session.mouseButton(x: p.$1, y: p.$2, button: 0, down: false);
+      _pointerMoved(p, mouse: false);
+    }
   }
 
   Offset _lastFocal = Offset.zero;
@@ -1351,6 +1488,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     } else {
       _session.mouseButton(x: p.$1, y: p.$2, button: _buttonFor(_lastButtons), down: false);
     }
+    _pointerMoved(p, mouse: true);
+    _mouseAt.value = RemoteShapeCursor.supported ? null : e.localPosition;
   }
 
   void _touchClick(Offset local, Size box, int button) {
@@ -1373,6 +1512,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     }
     _session.mouseButton(x: p.$1, y: p.$2, button: button, down: true);
     _session.mouseButton(x: p.$1, y: p.$2, button: button, down: false);
+    _pointerMoved(p, mouse: false);
     // Show the exact spot the click went to (for the second tap of a
     // double-tap, the first tap's spot).
     _spot.clicked(p.$1, p.$2, _clock.elapsed, fingerDown: _touches > 0);
@@ -1693,7 +1833,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                   _session.wheel(vertical: true, delta: e.scrollDelta.dy > 0 ? -120 : 120);
                 }
               },
-              child: _state == RdpConnectionState.reconnecting
+              child: MouseRegion(
+                cursor: _mouseCursor(box),
+                // Touches beside the picture go nowhere, as without this.
+                hitTestBehavior: HitTestBehavior.deferToChild,
+                onExit: (_) => _mouseAt.value = null,
+                child: _state == RdpConnectionState.reconnecting
                   ? Stack(
                       fit: StackFit.expand,
                       children: [
@@ -1728,6 +1873,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                       ],
                     )
                   : _desktop(image, box),
+              ),
             ),
           ),
         );
@@ -1927,6 +2073,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     final sx = _sx(box);
     final sy = _sy(box);
     final o = _origin2(box);
+    final at = _remotePointer.drawAt;
     final spot = widget.touchPointer == TouchPointerSize.off ? null : _spot.visibleAt(_clock.elapsed);
     return ClipRect(
       child: SizedBox.expand(
@@ -1946,6 +2093,17 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                     : FilterQuality.medium,
               ),
             ),
+            // The remote pointer, while no mouse here shows it.
+            if (_drawsPointer && at != null)
+              _pointerPicture(Offset(o.dx + at.x * sx, o.dy + at.y * sy), sx, sy),
+            // For a real mouse where the system can't show the shape itself.
+            if (_remotePointer.look == PointerLook.picture)
+              ValueListenableBuilder<Offset?>(
+                valueListenable: _mouseAt,
+                builder: (_, mouse, _) => mouse == null
+                    ? const SizedBox.shrink()
+                    : Stack(children: [_pointerPicture(mouse, sx, sy)]),
+              ),
             // The touch pointer: its tip is exactly on the touched spot.
             if (spot != null)
               Positioned(
@@ -2252,6 +2410,26 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 }
 
 enum _TwoFinger { undecided, zoom, scroll }
+
+/// Draws the remote pointer's picture into its place.
+class _PointerPainter extends CustomPainter {
+  const _PointerPainter(this.image);
+
+  final ui.Image image;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawImageRect(
+      image,
+      Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+      Offset.zero & size,
+      Paint()..filterQuality = FilterQuality.medium,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_PointerPainter old) => !identical(old.image, image);
+}
 
 /// A small round button that floats over the remote picture. Drag it
 /// anywhere so it isn't covering something on the remote screen. Tap it to

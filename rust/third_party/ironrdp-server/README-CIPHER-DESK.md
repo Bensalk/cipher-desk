@@ -86,3 +86,7 @@ copy, or a file quietly added or removed, gets caught instead of sitting here
 unnoticed. Changing which files are expected to differ, or re-basing onto a
 newer upstream release, means updating both this list and this copy's `check_copy` line in the
 script (version, SHA-256 and changed files) together.
+- `display.rs`, `server.rs`: `RdpServerDisplay::client_is` tells the display
+  which client connected (name and build number), before `updates()`.
+- `encoder/fast_path.rs`: "hidden pointer" and "default pointer" updates have
+  no data; upstream therefore never sends them.

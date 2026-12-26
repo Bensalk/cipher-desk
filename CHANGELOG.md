@@ -2,6 +2,13 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.58 (26 Dec 2026) — test build
+
+### Changed
+- **One mouse pointer instead of two, without any delay** (needs Update on the sharing PC too): with a real mouse, your own pointer now takes the shape of the other computer's (arrow, hand, text, resize arrows), and the picture no longer shows a second one that follows behind. With Windows Remote Desktop connections your pointer takes those shapes too. If either side is older, everything stays as it was.
+- Touch works as before: tap, long-press, drag, two-finger scroll, pinch, the touch pointer and the keyboards.
+- **Android: movements of a real mouse are sent as they happen**, not once per screen refresh.
+
 ## v1.2.57 (26 Dec 2026) — test build
 
 ### Fixed

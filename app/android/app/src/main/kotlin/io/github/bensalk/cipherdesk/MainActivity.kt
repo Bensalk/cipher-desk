@@ -5,22 +5,35 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.PointerIcon
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.nio.ByteBuffer
 
 // FlutterFragmentActivity (not FlutterActivity) is required by the system
 // biometric prompt used by the password vault.
 class MainActivity : FlutterFragmentActivity() {
     private lateinit var vault: PasswordVault
     private var receivedFiles: ReceivedFiles? = null
+
+    /** A session is open: mouse movements are wanted at once. */
+    private var inSession = false
+    private var mouseAtOnce = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,6 +81,19 @@ class MainActivity : FlutterFragmentActivity() {
             result.success(null)
         }
 
+        // The mouse pointer in the shape of the remote computer's.
+        MethodChannel(messenger, "rdpv/pointer").setMethodCallHandler { call, result ->
+            if (call.method != "show") return@setMethodCallHandler result.notImplemented()
+            val icon = pointerIcon(call)
+            val view = flutterView()
+            if (icon == null || view == null) {
+                result.error("bad_args", "Expected a pointer picture", null)
+            } else {
+                view.pointerIcon = icon
+                result.success(null)
+            }
+        }
+
         // The kind of network, for the Report Problem log.
         MethodChannel(messenger, "rdpv/connection").setMethodCallHandler { call, result ->
             if (call.method != "read") return@setMethodCallHandler result.notImplemented()
@@ -112,6 +138,7 @@ class MainActivity : FlutterFragmentActivity() {
             when (call.method) {
                 "start" -> {
                     askForNotificationsOnce()
+                    inSession = true
                     // Watching a video or reading is no touch: the screen
                     // stays on while a session is open and the app in front.
                     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -128,6 +155,8 @@ class MainActivity : FlutterFragmentActivity() {
                     }
                 }
                 "stop" -> {
+                    inSession = false
+                    mouseMovementsAtOnce(false)
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     SessionService.stop(this)
                     result.success(null)
@@ -160,6 +189,53 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    private fun pointerIcon(call: MethodCall): PointerIcon? {
+        val pixels = call.argument<ByteArray>("pixels") ?: return null
+        val width = call.argument<Int>("width") ?: return null
+        val height = call.argument<Int>("height") ?: return null
+        val hotX = call.argument<Int>("hotX") ?: return null
+        val hotY = call.argument<Int>("hotY") ?: return null
+        if (width !in 1..512 || height !in 1..512 || pixels.size != width * height * 4) return null
+        if (hotX !in 0 until width || hotY !in 0 until height) return null
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(pixels))
+        return PointerIcon.create(bitmap, hotX.toFloat(), hotY.toFloat())
+    }
+
+    private fun flutterView(): FlutterView? {
+        fun find(view: View): FlutterView? {
+            if (view is FlutterView) return view
+            if (view !is ViewGroup) return null
+            for (i in 0 until view.childCount) {
+                find(view.getChildAt(i))?.let { return it }
+            }
+            return null
+        }
+        return find(window.decorView)
+    }
+
+    /**
+     * Android hands mouse movements over once per screen refresh; during a
+     * session they come as they happen. Only for a mouse: Flutter already asks
+     * for this during a touch, and that stays as it is.
+     */
+    private fun mouseMovementsAtOnce(on: Boolean) {
+        if (Build.VERSION.SDK_INT < 30 || on == mouseAtOnce) return
+        val view = flutterView() ?: return
+        view.requestUnbufferedDispatch(if (on) InputDevice.SOURCE_CLASS_POINTER else InputDevice.SOURCE_CLASS_NONE)
+        mouseAtOnce = on
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (inSession && ev.isFromSource(InputDevice.SOURCE_MOUSE)) mouseMovementsAtOnce(true)
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (mouseAtOnce && !ev.isFromSource(InputDevice.SOURCE_MOUSE)) mouseMovementsAtOnce(false)
+        return super.dispatchTouchEvent(ev)
     }
 
     /**

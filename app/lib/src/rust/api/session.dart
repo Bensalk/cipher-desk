@@ -282,4 +282,12 @@ enum UpdateKind {
   /// holds them as described in `rust/core/src/planes.rs`. Only sent when
   /// the session was started with `chip_colours`.
   videoFrame,
+
+  /// The remote mouse pointer's shape: `rgba` (`width` x `height`, not
+  /// premultiplied) with its tip at `x`, `y`. Without `rgba`: `label`
+  /// "hidden", or "usual" for this device's own arrow.
+  pointer,
+
+  /// The remote computer moved its mouse pointer to `x`, `y`.
+  pointerAt,
 }

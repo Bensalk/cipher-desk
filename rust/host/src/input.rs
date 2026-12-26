@@ -72,6 +72,8 @@ impl InputSink for NoInput {
 /// Turns the server's input events into [`Input`] for a sink.
 pub(crate) struct Handler<S: InputSink> {
     pub sink: S,
+    /// Told of every movement.
+    pub moved_to: crate::pointer::MovedTo,
 }
 
 impl<S: InputSink> RdpServerInputHandler for Handler<S> {
@@ -103,7 +105,10 @@ impl<S: InputSink> RdpServerInputHandler for Handler<S> {
 
     fn mouse(&mut self, event: MouseEvent) {
         let input = match event {
-            MouseEvent::Move { x, y } => Input::MoveTo { x, y },
+            MouseEvent::Move { x, y } => {
+                self.moved_to.note(x, y);
+                Input::MoveTo { x, y }
+            }
             MouseEvent::LeftPressed => Input::Button {
                 button: Button::Left,
                 down: true,

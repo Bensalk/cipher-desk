@@ -297,6 +297,12 @@ pub trait RdpServerDisplay: Send {
         self.size().await
     }
 
+    /// Cipher Desk: the name and build number the client announced, before
+    /// [`Self::updates`].
+    fn client_is(&mut self, name: &str, build: u32) {
+        let _ = (name, build);
+    }
+
     /// Return a display updates receiver
     async fn updates(&mut self) -> Result<Box<dyn RdpServerDisplayUpdates>>;
 

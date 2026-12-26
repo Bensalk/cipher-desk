@@ -7,6 +7,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -64,6 +65,20 @@ void main() {
     await pumpUntil(t, find.byType(RawImage));
     await pumpUntil(t, find.text('Connected'));
     expect(find.byKey(const Key('button-disconnect')), findsOneWidget);
+
+    // A real mouse over the picture (its pointer takes the remote shape), then
+    // touch again.
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    final middle = t.getCenter(find.byType(RawImage));
+    await mouse.addPointer(location: middle);
+    for (var i = 0; i < 20; i++) {
+      await mouse.moveTo(middle + Offset(i * 3.0, i.toDouble()));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await t.pump();
+    }
+    await mouse.removePointer();
+    await t.pump();
+    expect(find.text('Connected'), findsOneWidget);
 
     // Touch input reaches the session without errors: a tap and the key bar.
     await t.tap(find.byType(RawImage), warnIfMissed: false);

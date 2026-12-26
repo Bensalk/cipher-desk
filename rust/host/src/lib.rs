@@ -24,6 +24,7 @@ pub mod frames;
 pub mod identity;
 pub mod input;
 mod limiter;
+pub mod pointer;
 mod sharp;
 mod timing;
 mod video;
@@ -302,6 +303,7 @@ where
     // Approval channel: the UI answers ApprovalRequested through HostHandle.
     let (approve_tx, approve_rx) = tokio::sync::mpsc::unbounded_channel::<bool>();
     let peer = limiter::Peer::default();
+    let moved_to = pointer::MovedTo::default();
     let display = ScreenDisplay {
         source: Arc::new(Mutex::new(source)),
         captures: Arc::default(),
@@ -312,6 +314,8 @@ where
         viewer_size: None,
         approved_connection: None,
         video: video_link.clone(),
+        own_pointer: false,
+        moved_to: moved_to.clone(),
     };
     let username = config.username.trim().to_owned();
     let password = config.password;
@@ -353,7 +357,7 @@ where
             let builder = RdpServer::builder()
                 .with_addr(SocketAddr::new(ip, port))
                 .with_hybrid(acceptor, identity.pub_key.clone())
-                .with_input_handler(input::Handler { sink })
+                .with_input_handler(input::Handler { sink, moved_to })
                 .with_display_handler(display)
                 .with_connection_handler(Some(Box::new(limiter)));
             // Clipboard and file transfer are Windows-only (only Windows hosts).
@@ -429,6 +433,10 @@ struct ScreenDisplay<S: FrameSource> {
     approved_connection: Option<u64>,
     /// The graphics pipeline of the current connection ("Video" level).
     video: video::VideoLink,
+    /// The viewer draws the mouse pointer itself (see [`pointer`]).
+    own_pointer: bool,
+    /// Where the viewer last moved the pointer to.
+    moved_to: pointer::MovedTo,
 }
 
 #[async_trait]
@@ -440,6 +448,10 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
             .map(|mut s| s.size())
             .unwrap_or((1024, 768));
         DesktopSize { width, height }
+    }
+
+    fn client_is(&mut self, name: &str, build: u32) {
+        self.own_pointer = rdpv_core::session::draws_pointer(name, build);
     }
 
     async fn request_initial_size(&mut self, client_size: DesktopSize) -> DesktopSize {
@@ -487,6 +499,7 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         let captures = Arc::clone(&self.captures);
         let this = captures.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         let video = self.video.clone();
+        self.start_pointer(&tx);
         // Start from the size the viewer has. If the screen is already
         // different, the first grab sends a resize.
         let size = match self.viewer_size.take() {
@@ -515,6 +528,35 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
             })
             .context("capture thread")?;
         Ok(Box::new(Updates { rx }))
+    }
+}
+
+impl<S: FrameSource> ScreenDisplay<S> {
+    /// For a viewer that draws the pointer itself: leaves it out of the
+    /// picture and tells the viewer its shape instead. If that is not
+    /// possible, and for other viewers, the pointer is in the picture.
+    fn start_pointer(&self, tx: &tokio::sync::mpsc::Sender<DisplayUpdate>) {
+        let Ok(mut source) = self.source.lock() else {
+            return;
+        };
+        let reads = self.own_pointer.then(|| source.pointer()).flatten();
+        let started = reads.is_some_and(|reads| {
+            let (updates, moved_to) = (tx.downgrade(), self.moved_to.clone());
+            std::thread::Builder::new()
+                .name("cipher-desk-pointer".into())
+                .spawn(move || pointer::run(reads, &moved_to, &updates))
+                .map_err(|e| tracing::warn!(error = %e, "pointer thread did not start"))
+                .is_ok()
+        });
+        source.pointer_in_picture(!started);
+        tracing::info!(
+            "pointer: {}",
+            if started {
+                "drawn by the viewer"
+            } else {
+                "in the picture"
+            }
+        );
     }
 }
 
