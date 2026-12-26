@@ -596,8 +596,15 @@ fn picture_error(quality: Quality) -> f64 {
 }
 
 /// Log lines about video from every host and viewer in this test run, for
-/// failure messages (the host logs from its own threads).
+/// failure messages (the host logs from its own threads): the last ones.
 fn video_log() -> String {
+    let lines = video_lines();
+    lines[lines.len().saturating_sub(30)..].join("\n")
+}
+
+/// All of them. (The tests run side by side, so a line of one test can be far
+/// up when it is looked for.)
+fn video_lines() -> Vec<String> {
     use std::sync::OnceLock;
     static LOG: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
     #[derive(Clone)]
@@ -627,8 +634,7 @@ fn video_log() -> String {
         .lock()
         .map(|l| String::from_utf8_lossy(&l).into_owned())
         .unwrap_or_default();
-    let lines: Vec<&str> = text
-        .lines()
+    text.lines()
         .filter(|l| {
             let l = l.to_lowercase();
             [
@@ -644,8 +650,8 @@ fn video_log() -> String {
             .iter()
             .any(|k| l.contains(k))
         })
-        .collect();
-    lines[lines.len().saturating_sub(30)..].join("\n")
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Like [`picture_error`], and also whether the picture came as video.
@@ -942,12 +948,17 @@ fn video_level_follows_pictures_that_stay_on_the_graphics_chip() {
         screen: None,
         used: 0,
     });
-    let log = video_log();
+    let said = |what: &str| video_lines().iter().any(|l| l.contains(what));
     assert!(
-        log.contains("pictures stay on the graphics chip"),
-        "not used. Log:\n{log}"
+        said("pictures stay on the graphics chip"),
+        "not used. Log:\n{}",
+        video_log()
     );
-    assert!(!log.contains("come through memory"), "gave up. Log:\n{log}");
+    assert!(
+        !said("come through memory"),
+        "gave up. Log:\n{}",
+        video_log()
+    );
 }
 
 fn follows_changes<S: rdpv_host::FrameSource + Send + 'static>(
