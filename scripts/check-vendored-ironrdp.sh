@@ -100,7 +100,8 @@ echo "check-vendored-ironrdp: OK (no undocumented drift from $CRATE ${UPSTREAM_V
 
 check_copy rust/third_party/ironrdp-server ironrdp-server 0.13.0 \
   1d3922b23ad9f262b932d42fa37df87f7e45c2d12f45433c0cc084f8762fb09a \
-  src/encoder/mod.rs src/encoder/rfx.rs src/helper.rs src/lib.rs src/server.rs
+  src/display.rs src/encoder/fast_path.rs src/encoder/mod.rs src/encoder/rfx.rs src/helper.rs \
+  src/lib.rs src/server.rs
 check_copy rust/third_party/ironrdp-egfx ironrdp-egfx 0.5.1 \
   e37c1bdd5558a43bd9dfe989b548dba66f15c533251ffbaf0e6ade44b238fd2a \
   src/client/mod.rs src/compositor.rs src/decode.rs src/server.rs
