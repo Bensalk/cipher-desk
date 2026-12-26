@@ -175,10 +175,22 @@ fn start_logged(addr: SocketAddr, h: &Host, capture: Option<Capture>) -> io::Res
                     .with_ansi(false)
                     .finish();
                 tracing::subscriber::with_default(subscriber, || {
-                    run(&target, password, &send, &crx);
+                    run(
+                        &target,
+                        password,
+                        &send,
+                        &crx,
+                        &rdpv_core::wire::Wake::default(),
+                    );
                 });
             }
-            None => run(&target, password, &send, &crx),
+            None => run(
+                &target,
+                password,
+                &send,
+                &crx,
+                &rdpv_core::wire::Wake::default(),
+            ),
         }
     });
     Ok(Live {
@@ -412,9 +424,10 @@ fn live_l6_long_session_memory_stays_flat() -> TestResult {
         // Move the remote pointer around so the screen keeps changing.
         n = n.wrapping_add(1);
         let (x, y) = (200 + (n % 400), 200 + ((n / 2) % 300));
-        let _ = s.commands.send(Command::Input(vec![
-            rdpv_core::session::InputEvent::MouseMove { x, y },
-        ]));
+        let _ = s.commands.send(Command::Input(
+            vec![rdpv_core::session::InputEvent::MouseMove { x, y }],
+            Instant::now(),
+        ));
         while let Ok(u) = s.updates.recv_timeout(Duration::from_millis(20)) {
             if u.kind == UpdateKind::Ended {
                 return Err(format!(
@@ -595,7 +608,13 @@ fn live_vnc_session_streams_the_screen() -> TestResult {
     let (utx, urx) = mpsc::channel::<SessionUpdate>();
     thread::spawn(move || {
         let send = |u: SessionUpdate| utx.send(u).is_ok();
-        run(&target, SecretString::new(password), &send, &crx);
+        run(
+            &target,
+            SecretString::new(password),
+            &send,
+            &crx,
+            &rdpv_core::wire::Wake::default(),
+        );
     });
     let live = Live {
         commands: ctx,

@@ -1386,3 +1386,56 @@ fn video_level_stress_switching_and_a_long_busy_session() {
     s.disconnect();
     wait_for_disconnect(&r, "long session");
 }
+
+/// The mouse moves for a second beside a busy screen: how long each movement
+/// takes to the Host's mouse, on average (ms).
+fn mouse_delay(wakes: bool) -> f64 {
+    let r = start();
+    let mut s = connect(params(r.port, &r.password, Some(r.fingerprint.clone())))
+        .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
+    let wake = rdpv_core::wire::Wake::default();
+    s.woken_by(&wake);
+    let (tx, rx) = mpsc::channel::<Option<InputEvent>>();
+    // The session's own thread, as in the app.
+    let session = std::thread::spawn(move || loop {
+        while let Ok(event) = rx.try_recv() {
+            let Some(event) = event else {
+                s.disconnect();
+                return;
+            };
+            s.send_input(vec![event]).expect("send input");
+        }
+        let _ = s.poll();
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let mut total = Duration::ZERO;
+    let moves = 100_u16;
+    for x in 1..=moves {
+        let made = Instant::now();
+        tx.send(Some(InputEvent::MouseMove { x, y: 7 }))
+            .expect("session runs");
+        if wakes {
+            wake.wake();
+        }
+        while !r
+            .inputs
+            .lock()
+            .expect("inputs")
+            .contains(&Input::MoveTo { x, y: 7 })
+        {
+            assert!(made.elapsed() < Duration::from_secs(10), "movement lost");
+            std::thread::sleep(Duration::from_micros(200));
+        }
+        total += made.elapsed();
+        std::thread::sleep(Duration::from_millis(u64::from(x % 7) + 3));
+    }
+    let _ = tx.send(None);
+    session.join().expect("session thread");
+    total.as_secs_f64() * 1000.0 / f64::from(moves)
+}
+
+#[test]
+fn mouse_movements_do_not_wait_for_the_next_picture() {
+    let (before, now) = (mouse_delay(false), mouse_delay(true));
+    assert!(now < before / 2.0, "{now:.1} ms, was {before:.1} ms");
+}

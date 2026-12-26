@@ -23,6 +23,7 @@ use rdpv_core::session::{
 };
 use rdpv_core::status::ConnectionError;
 use rdpv_core::vnc::{connect_vnc, VncParams, VncSession};
+use rdpv_core::wire::Wake;
 
 use crate::api::errors::{error_info, ErrorInfo};
 use crate::frb_generated::StreamSink;
@@ -206,7 +207,8 @@ impl SessionUpdate {
 }
 
 enum Command {
-    Input(Vec<InputEvent>),
+    /// Input, and when it was made.
+    Input(Vec<InputEvent>, std::time::Instant),
     OfferClipboard(String),
     SendFiles(Vec<String>),
     CancelIncomingFiles,
@@ -221,6 +223,8 @@ enum Command {
 pub struct RdpSession {
     tx: Sender<Command>,
     rx: std::sync::Mutex<Option<Receiver<Command>>>,
+    /// Input goes out at once, whatever the session waits for.
+    wake: Wake,
 }
 
 impl RdpSession {
@@ -231,6 +235,7 @@ impl RdpSession {
         RdpSession {
             tx,
             rx: std::sync::Mutex::new(Some(rx)),
+            wake: Wake::default(),
         }
     }
 
@@ -357,6 +362,7 @@ impl RdpSession {
             let _ = sink.add(SessionUpdate::ended(Some(ConnectionError::Unexpected)));
             return;
         };
+        let wake = self.wake.clone();
         let spawned = std::thread::Builder::new()
             .name("rdp-session".into())
             .spawn(move || {
@@ -377,7 +383,7 @@ impl RdpSession {
                     }
                 };
                 let send = |u: SessionUpdate| sink.add(u).is_ok();
-                run(&target, password, &send, &rx);
+                run(&target, password, &send, &rx, &wake);
             });
         if spawned.is_err() {
             tracing::error!("could not start the session thread");
@@ -520,7 +526,10 @@ impl RdpSession {
 
     fn send(&self, events: Vec<InputEvent>) {
         if !events.is_empty() {
-            let _ = self.tx.send(Command::Input(events));
+            let _ = self
+                .tx
+                .send(Command::Input(events, std::time::Instant::now()));
+            self.wake.wake();
         }
     }
 }
@@ -716,7 +725,13 @@ impl Remote {
 /// Sends an update to the UI; `false` means the UI has gone away.
 type Send<'a> = &'a (dyn Fn(SessionUpdate) -> bool + Sync);
 
-fn run(target: &Target, password: SecretString, send: Send<'_>, rx: &Receiver<Command>) {
+fn run(
+    target: &Target,
+    password: SecretString,
+    send: Send<'_>,
+    rx: &Receiver<Command>,
+    wake: &Wake,
+) {
     let Target {
         host,
         port,
@@ -811,7 +826,10 @@ fn run(target: &Target, password: SecretString, send: Send<'_>, rx: &Receiver<Co
 
     let session = loop {
         match connect(params(pin.clone())) {
-            Ok(s) => break s,
+            Ok(s) => {
+                s.woken_by(wake);
+                break s;
+            }
             Err(ConnectFailure::CertificateNeedsApproval { fingerprint }) => {
                 send(SessionUpdate::status("Check computer identity", false));
                 send(SessionUpdate::approval(fingerprint.clone()));
@@ -837,7 +855,12 @@ fn run(target: &Target, password: SecretString, send: Send<'_>, rx: &Receiver<Co
             Err(ConnectFailure::Failed(e)) => return fail(e),
         }
     };
-    let connect_again = || connect(params(pin.clone())).map(|s| Remote::Rdp(Box::new(s)));
+    let connect_again = || {
+        connect(params(pin.clone())).map(|s| {
+            s.woken_by(wake);
+            Remote::Rdp(Box::new(s))
+        })
+    };
     keep_running(
         Remote::Rdp(Box::new(session)),
         &connect_again,
@@ -988,7 +1011,7 @@ fn wait_for_approval(rx: &Receiver<Command>) -> Option<bool> {
             Ok(Command::Disconnect(_)) | Err(_) => return None,
             // Input, clipboard and file offers before the session exists are dropped.
             Ok(
-                Command::Input(_)
+                Command::Input(..)
                 | Command::OfferClipboard(_)
                 | Command::SendFiles(_)
                 | Command::CancelIncomingFiles,
@@ -1139,6 +1162,49 @@ impl HandoverTiming {
     }
 }
 
+/// How long input waited here before it was sent, logged about every 5
+/// seconds while there is some (counts and times only).
+struct InputTiming {
+    since: std::time::Instant,
+    count: u32,
+    total: Duration,
+    longest: Duration,
+}
+
+impl InputTiming {
+    fn new() -> Self {
+        Self {
+            since: std::time::Instant::now(),
+            count: 0,
+            total: Duration::ZERO,
+            longest: Duration::ZERO,
+        }
+    }
+
+    fn add(&mut self, waited: Duration) {
+        if self.count == 0 {
+            self.since = std::time::Instant::now();
+        }
+        self.count += 1;
+        self.total += waited;
+        self.longest = self.longest.max(waited);
+        if self.since.elapsed() >= HandoverTiming::EVERY {
+            tracing::info!("{}", self.line());
+            *self = Self::new();
+        }
+    }
+
+    fn line(&self) -> String {
+        format!(
+            "input: {} mouse and key events in {:.1} s, waited here avg {:.1} ms (longest {} ms) before they were sent",
+            self.count,
+            self.since.elapsed().as_secs_f64(),
+            self.total.as_secs_f64() * 1000.0 / f64::from(self.count.max(1)),
+            self.longest.as_millis(),
+        )
+    }
+}
+
 /// The session loop of [`drive`]: `send` passes updates on in order,
 /// `frame` (when there is a helper thread) passes on a screen picture and
 /// marks `busy` until the helper has handed it over.
@@ -1158,6 +1224,7 @@ fn drive_loop(
         return Drive::UiGone;
     }
     let mut last_input = std::time::Instant::now();
+    let mut input_timing = InputTiming::new();
     // Changed screen area not yet sent, and when pixels were last sent: at most
     // ~30 updates a second, so a busy screen (video, scrolling) cannot queue up
     // more pixels than the UI can draw, which would make the session lag.
@@ -1192,7 +1259,8 @@ fn drive_loop(
         // Input and control commands first, so typing stays responsive.
         loop {
             match rx.recv_timeout(Duration::ZERO) {
-                Ok(Command::Input(events)) => {
+                Ok(Command::Input(events, made)) => {
+                    input_timing.add(made.elapsed());
                     last_input = std::time::Instant::now();
                     if let Err(e) = s.send_input(events) {
                         return ended(e);
@@ -1703,7 +1771,10 @@ mod tests {
     #[test]
     fn user_can_disconnect_while_waiting() {
         let r = try_reconnect(vec![], |tx| {
-            let _ = tx.send(Command::Input(vec![InputEvent::MouseMove { x: 1, y: 1 }]));
+            let _ = tx.send(Command::Input(
+                vec![InputEvent::MouseMove { x: 1, y: 1 }],
+                std::time::Instant::now(),
+            ));
             let _ = tx.send(Command::Disconnect(None));
         });
         assert_eq!(

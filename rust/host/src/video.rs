@@ -57,6 +57,9 @@ struct Link {
     batches: Batches,
     /// The line's own round trip (ms), as the capture thread knows it.
     line_ms: Option<f32>,
+    /// 60 pictures a second have worked in this connection: still known when
+    /// the picture restarts.
+    fast_worked: bool,
 }
 
 /// Pictures on their way, the round trips of the confirmed ones and how
@@ -141,6 +144,7 @@ impl GfxServerFactory for VideoFactory {
             l.pace = Pace::default();
             l.batches = Batches::default();
             l.line_ms = None;
+            l.fast_worked = false;
         }
         Some((GfxDvcBridge::new(Arc::clone(&handle)), handle))
     }
@@ -834,6 +838,8 @@ pub(crate) struct VideoSender {
     speed: PictureRate,
     /// 30 or 60 pictures a second.
     beat: Beat,
+    /// The link knows that 60 has worked in this connection.
+    fast_worked: bool,
     /// Waiting for the viewer in the current [`Self::send`].
     waited: Duration,
     started: Instant,
@@ -841,14 +847,14 @@ pub(crate) struct VideoSender {
 
 impl VideoSender {
     pub(crate) fn new(link: VideoLink) -> Self {
-        let generation = link
+        let (generation, fast_worked) = link
             .0
             .lock()
             .map(|mut l| {
                 l.generation += 1;
-                l.generation
+                (l.generation, l.fast_worked)
             })
-            .unwrap_or(0);
+            .unwrap_or_default();
         Self {
             link,
             generation,
@@ -868,7 +874,8 @@ impl VideoSender {
             rate: None,
             watch: LineWatch::default(),
             speed: PictureRate::default(),
-            beat: Beat::new(Instant::now(), SCREEN_PICTURES.load(Relaxed)),
+            beat: Beat::new(Instant::now(), SCREEN_PICTURES.load(Relaxed), fast_worked),
+            fast_worked,
             waited: Duration::ZERO,
             started: Instant::now(),
         }
@@ -1071,6 +1078,12 @@ impl VideoSender {
         }
         if let Some(change) = self.beat.look(now, SCREEN_PICTURES.load(Relaxed)) {
             tracing::info!("video: {}", change.text());
+        }
+        if self.beat.proven() && !self.fast_worked {
+            self.fast_worked = true;
+            if let Ok(mut l) = self.link.0.lock() {
+                l.fast_worked = true;
+            }
         }
         if let Some(why) = self.beat.why_not_60(now) {
             tracing::info!("video: {why}");

@@ -2,6 +2,12 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.57 (26 Dec 2026) — test build
+
+### Fixed
+- **The mouse on the other computer follows without waiting** (viewer): movements, clicks and keys now go out at once. Before, they waited for the next picture, so the pointer moved in small steps.
+- **60 pictures a second come back sooner** (host: needs Update on the sharing PC): after a busy scene they are tried again after about 10 seconds where they had worked, instead of after up to 10 minutes. One bad start no longer keeps the picture at 30, and another screen size no longer makes the sharing PC forget that 60 works. The picture stays as sharp as before.
+
 ## v1.2.56 (26 Dec 2026) — test build
 
 ### Added

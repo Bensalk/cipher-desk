@@ -50,8 +50,9 @@ use crate::profiles::Quality;
 use crate::secret::SecretString;
 use crate::status::ConnectionError;
 use crate::tls;
+use crate::wire::{Wake, Wire};
 
-type TlsStream = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
+type TlsStream = rustls::StreamOwned<rustls::ClientConnection, Wire>;
 type RdpFramed = Framed<TlsStream>;
 
 /// How long one [`Session::poll`] call waits for data before returning.
@@ -361,8 +362,11 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
     .and_then(ironrdp_connector::ConnectionOutcome::into_connected)
     .map_err(|e| ConnectFailure::Failed(classify_connector(&e)))?;
 
-    // From now on reads return quickly so the worker can also handle input and stop requests.
-    set_timeouts(&framed.get_inner().0.sock, Some(POLL_INTERVAL))
+    // From now on reads return quickly, and at once when input waits (see
+    // [`crate::wire`]), so the worker can also handle input and stop requests.
+    let wire = &mut framed.get_inner_mut().0.sock;
+    set_timeouts(wire.tcp(), None)
+        .and_then(|()| wire.take_in_ahead(POLL_INTERVAL))
         .map_err(|e| ConnectFailure::Failed(classify_io(&e)))?;
 
     check_desktop_size(result.desktop_size.width, result.desktop_size.height)
@@ -789,6 +793,9 @@ impl Session {
     /// arriving (`false`). A caller that paints a picture from the pixels
     /// this touches should wait for `true` where it can, so a big update
     /// (e.g. a lossless frame) is shown whole instead of in visible bands.
+    ///
+    /// It also returns at once when [`Wake::wake`] was called (see
+    /// [`Self::woken_by`]), so input is sent without waiting for the host.
     pub fn poll(&mut self) -> (Vec<SessionEvent>, bool) {
         let mut events = Vec::new();
         if self.ended {
@@ -804,7 +811,10 @@ impl Session {
             let (action, payload) = match read {
                 Ok(pdu) => pdu,
                 Err(e) if is_idle_read(&e) => {
-                    caught_up = true;
+                    // Input that waits ends the round early: only a really
+                    // quiet moment means that the host has sent everything.
+                    let wire = &self.framed.get_inner().0.sock;
+                    caught_up = !wire.take_woken() || wire.is_quiet();
                     break;
                 }
                 Err(e) => {
@@ -883,6 +893,10 @@ impl Session {
                 caught_up = true;
                 break;
             }
+            // The mouse moved or a key was pressed: that goes out first.
+            if self.framed.get_inner().0.sock.take_woken() {
+                break;
+            }
         }
         if !self.ended {
             if let Err(err) = self.service_clipboard(&mut events) {
@@ -896,6 +910,11 @@ impl Session {
         }
         self.loop_stats.maybe_log();
         (events, caught_up)
+    }
+
+    /// From now on `wake` ends the waiting in [`Self::poll`].
+    pub fn woken_by(&self, wake: &Wake) {
+        self.framed.get_inner().0.sock.woken_by(wake);
     }
 
     /// Counts one hand-over of changed pixels to the screen (copying them out
@@ -1524,7 +1543,7 @@ impl Session {
         let (stream, _) = self.framed.get_inner_mut();
         stream.conn.send_close_notify();
         let _ = stream.flush();
-        let _ = stream.sock.shutdown(std::net::Shutdown::Both);
+        let _ = stream.sock.tcp().shutdown(std::net::Shutdown::Both);
         self.ended = true;
     }
 
@@ -1822,7 +1841,7 @@ fn tls_upgrade(
         .map_err(|_| ConnectFailure::Failed(ConnectionError::HostNotFound))?;
     let conn = rustls::ClientConnection::new(std::sync::Arc::new(config), name)
         .map_err(|_| ConnectFailure::Failed(ConnectionError::SecurityNotSupported))?;
-    let mut stream = rustls::StreamOwned::new(conn, tcp);
+    let mut stream = rustls::StreamOwned::new(conn, Wire::new(tcp));
 
     // Drive the handshake to completion before anything else is sent.
     while stream.conn.is_handshaking() {

@@ -56,16 +56,21 @@ const WAITING_MS: f32 = 50.0;
 const HOLD: Duration = Duration::from_secs(30);
 /// ... when the viewer or the line could not: that seldom changes.
 const HOLD_VIEWER: Duration = Duration::from_secs(10 * 60);
-/// ... unless 60 had worked for this long before: then viewer and line can do
-/// it and only had a harder moment.
+/// ... but the first time it may only have been a bad moment (a video that
+/// was just starting, for example).
+const HOLD_FIRST: Duration = Duration::from_secs(60);
+/// Once 60 has worked for this long, viewer and line can do it.
 /// (On an old laptop 60 never lasted longer than 3 seconds.)
 const PROVEN: Duration = Duration::from_secs(10);
+/// Then a failure was only a harder moment: 60 is tried again after this long
+/// (doubling while it fails at once, and starting over when it works), and
+/// after this long at the latest.
+const HOLD_PROVEN: Duration = Duration::from_secs(10);
+const HOLD_PROVEN_MOST: Duration = Duration::from_secs(3 * 60);
 const HOLD_MOST: Duration = Duration::from_secs(60 * 60);
 /// How often the log says why 60 is not used: the same reason, and another.
 const TELL_AGAIN: Duration = Duration::from_secs(60);
 const TELL_OTHER: Duration = Duration::from_secs(10);
-/// 60 worked this long: the next time it doesn't is a new story.
-const WORKED: Duration = Duration::from_secs(30);
 
 /// Why the pace changed, for the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +118,8 @@ pub(crate) struct Beat {
     usual_waiting: (f32, u32),
     /// 60 worked for [`PROVEN`] in this connection.
     proven: bool,
+    /// 60 failed because of the viewer or the line before.
+    failed: bool,
     good: u32,
     bad: u32,
     slower: u32,
@@ -157,7 +164,9 @@ impl Obstacle {
 }
 
 impl Beat {
-    pub(crate) fn new(now: Instant, screen: u32) -> Self {
+    /// `proven`: 60 has worked in this connection before (the picture
+    /// starts anew when the screen gets another size).
+    pub(crate) fn new(now: Instant, screen: u32, proven: bool) -> Self {
         Self {
             fast: false,
             since: now,
@@ -169,11 +178,12 @@ impl Beat {
             waiting_ms: None,
             last_waiting_ms: None,
             usual_waiting: (0.0, 0),
-            proven: false,
+            proven,
+            failed: false,
             good: 0,
             bad: 0,
             slower: 0,
-            hold: HOLD,
+            hold: if proven { HOLD_PROVEN } else { HOLD },
             not_before: None,
             obstacle: None,
             told: None,
@@ -182,6 +192,11 @@ impl Beat {
 
     pub(crate) const fn fast(&self) -> bool {
         self.fast
+    }
+
+    /// 60 has worked for a while in this connection.
+    pub(crate) const fn proven(&self) -> bool {
+        self.proven
     }
 
     /// Shortest time between two pictures now.
@@ -259,7 +274,10 @@ impl Beat {
             return None;
         }
         let lasted = now.saturating_duration_since(self.since);
-        self.proven |= lasted >= PROVEN;
+        if lasted >= PROVEN {
+            self.proven = true;
+            self.hold = HOLD_PROVEN;
+        }
         self.slower = if shown < SCREEN_USUAL {
             self.slower + 1
         } else {
@@ -352,19 +370,27 @@ impl Beat {
     }
 
     fn did_not_work(&mut self, now: Instant, viewer: bool) {
-        let lasted = now.saturating_duration_since(self.since);
-        if lasted >= WORKED {
-            self.hold = HOLD;
+        if now.saturating_duration_since(self.since) >= PROVEN {
+            self.proven = true;
+            self.hold = HOLD_PROVEN;
         }
-        if viewer {
-            self.hold = if self.proven || lasted >= PROVEN {
-                self.hold.min(HOLD_VIEWER)
-            } else {
-                self.hold.max(HOLD_VIEWER)
-            };
-        }
-        self.not_before = Some(now + self.hold);
-        self.hold = (self.hold * 2).min(HOLD_MOST);
+        let first = !self.failed;
+        self.failed |= viewer;
+        let (hold, next) = if !viewer {
+            // This computer was too busy: other programs come and go.
+            let hold = self.hold.max(HOLD);
+            (hold, (hold * 2).min(HOLD_MOST))
+        } else if self.proven {
+            let hold = self.hold.min(HOLD_PROVEN_MOST);
+            (hold, hold * 2)
+        } else if first {
+            (HOLD_FIRST, HOLD_VIEWER)
+        } else {
+            let hold = self.hold.max(HOLD_VIEWER);
+            (hold, (hold * 2).min(HOLD_MOST))
+        };
+        self.not_before = Some(now + hold);
+        self.hold = next;
         self.set(false, now);
     }
 
@@ -397,7 +423,7 @@ mod tests {
         fn new() -> Self {
             let start = Instant::now();
             Self {
-                beat: Beat::new(start, u32::MAX - 100),
+                beat: Beat::new(start, u32::MAX - 100, false),
                 now: start,
                 screen: u32::MAX - 100,
                 changes: Vec::new(),
@@ -487,8 +513,8 @@ mod tests {
                 .filter(|c| c.1 == Change::Up)
                 .map(|c| c.0)
                 .collect();
-            // (After 0, 10, 30 and 70 minutes, then every hour.)
-            assert!((4..=6).contains(&ups.len()), "{:?}", b.changes);
+            // (After 0, 1, 11, 31 and 71 minutes, then every hour.)
+            assert!((5..=7).contains(&ups.len()), "{:?}", b.changes);
             for pair in b.changes.chunks(2) {
                 let [up, down] = pair else { continue };
                 assert_eq!((up.1, down.1), (Change::Up, why));
@@ -512,13 +538,52 @@ mod tests {
         b.run(90, 60.0, 8.0, 200.0);
         assert_eq!(b.kinds()[2..], [Change::Up]);
         let again = b.changes[2].0 - failed;
-        assert!((30.0..=35.0).contains(&again), "{:?}", b.changes);
+        assert!((10.0..=15.0).contains(&again), "{:?}", b.changes);
         // It fails at once from now on: ever longer in between.
         let mut b = Bench::new();
         b.run(19, 60.0, 8.0, 200.0);
         b.run(3600, 60.0, 8.0, 45.0);
         let ups = b.kinds().iter().filter(|c| **c == Change::Up).count();
-        assert!((6..=11).contains(&ups), "{:?}", b.changes);
+        assert!((15..=25).contains(&ups), "{:?}", b.changes);
+    }
+
+    #[test]
+    fn one_bad_start_does_not_keep_2k_at_30() {
+        // The tablet at 2K, 26 December: the first try failed after 5 s, the
+        // next one worked for 25 s until a scene that filled the line.
+        let mut b = Bench::new();
+        b.waits = 20.0;
+        b.run(13, 60.0, 8.0, 200.0);
+        assert_eq!(b.kinds(), [Change::Up]);
+        b.run(2, 60.0, 8.0, 45.0);
+        assert_eq!(b.kinds()[1..], [Change::ViewerBehind]);
+        b.run(65, 60.0, 8.0, 200.0);
+        assert!(b.beat.fast(), "{:?}", b.changes);
+        b.run(20, 60.0, 8.0, 200.0);
+        b.run(5, 60.0, 8.0, 20.0);
+        assert!(!b.beat.fast());
+        b.run(15, 60.0, 8.0, 200.0);
+        assert!(b.beat.fast(), "{:?}", b.changes);
+        // Not while the hard scene lasts: pictures are skipped at 30 too.
+        b.run(5, 60.0, 8.0, 20.0);
+        let before = b.changes.len();
+        b.run(60, 60.0, 8.0, 20.0);
+        assert_eq!(b.changes.len(), before, "{:?}", b.changes);
+    }
+
+    #[test]
+    fn another_screen_size_does_not_forget_that_60_works() {
+        let mut b = Bench::new();
+        b.beat = Beat::new(b.now, b.screen, true);
+        // Longer waits at 30, as at 2K, are no obstacle then ...
+        b.waits = 28.0;
+        b.run(3, 60.0, 8.0, 200.0);
+        assert!(b.beat.fast());
+        // ... and a failure is no reason for a long rest.
+        b.run(2, 60.0, 8.0, 45.0);
+        assert!(!b.beat.fast());
+        b.run(14, 60.0, 8.0, 200.0);
+        assert!(b.beat.fast(), "{:?}", b.changes);
     }
 
     #[test]

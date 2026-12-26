@@ -43,6 +43,7 @@ pub mod tls;
 pub mod vault;
 pub mod version;
 pub mod vnc;
+pub mod wire;
 pub mod wol;
 pub mod xfer;
 
