@@ -1698,7 +1698,29 @@ fn service_input_loop(rx: &std::sync::mpsc::Receiver<Input>) {
     let mut sink = SendInputSink;
     let mut desktop: Option<String> = None;
     let mut last_error: Option<String> = None;
-    for input in rx {
+    // Movements without a button held go in smooth steps (see `glide`).
+    let mut glide = crate::glide::Glide::default();
+    let mut held = [false; 3];
+    let mut told = false;
+    loop {
+        let input = if glide.going() {
+            match rx.try_recv() {
+                Ok(input) => input,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    std::thread::sleep(crate::glide::STEP);
+                    if let Some((x, y)) = glide.step(std::time::Instant::now()) {
+                        sink.send(Input::MoveTo { x, y });
+                    }
+                    continue;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return,
+            }
+        } else {
+            match rx.recv() {
+                Ok(input) => input,
+                Err(_) => return,
+            }
+        };
         match crate::win_desktop::follow_input_desktop() {
             Ok(name) => {
                 last_error = None;
@@ -1712,6 +1734,29 @@ fn service_input_loop(rx: &std::sync::mpsc::Receiver<Input>) {
                 if last_error.as_deref() != Some(message.as_str()) {
                     tracing::warn!(error = %message, "input: could not attach to the screen's desktop");
                     last_error = Some(message);
+                }
+            }
+        }
+        match input {
+            Input::MoveTo { x, y } if held == [false; 3] => {
+                if let Some((x, y)) = glide.moved(x, y, std::time::Instant::now()) {
+                    sink.send(Input::MoveTo { x, y });
+                } else if !std::mem::replace(&mut told, true) {
+                    tracing::info!("input: mouse movements go in smooth steps");
+                }
+                continue;
+            }
+            // A drag keeps its exact path.
+            Input::MoveTo { x, y } => {
+                glide.jump(x, y);
+            }
+            // Anything else happens exactly where the pointer belongs.
+            _ => {
+                if let Some((x, y)) = glide.finish() {
+                    sink.send(Input::MoveTo { x, y });
+                }
+                if let Input::Button { button, down } = input {
+                    held[button as usize] = down;
                 }
             }
         }

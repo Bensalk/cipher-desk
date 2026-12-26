@@ -482,6 +482,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     WidgetsBinding.instance.addTimingsCallback(_onFrameTimings);
     // "Block screenshots" protects the remote screen while it is shown here.
     SecureWindow.setViewing(true);
+    RemoteShapeCursor.onScreenSpeed(_diag);
     // Start after the first frame: _start reads the window size with View.of,
     // which must not be called from initState.
     WidgetsBinding.instance.addPostFrameCallback((_) => _start());
@@ -1130,7 +1131,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     }
     if (_diagLines.isNotEmpty) {
       if (!content.endsWith('\n')) content += '\n';
-      content += '\nTouch and lock keys on this device (newest last):\n';
+      if (_remotePointer.look != PointerLook.unknown) {
+        content += '\nMouse pointer: ${RemoteShapeCursor.note}\n';
+      }
+      content += '\nTouch, mouse and lock keys on this device (newest last):\n';
       content += '${_diagLines.join('\n')}\n';
     }
     _noteScreen();
@@ -1260,6 +1264,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _perSecond.dispose();
     _sendWatch?.cancel();
     _spotTimer?.cancel();
+    RemoteShapeCursor.onScreenSpeed(null);
     if (_serviceStarted) SessionService.stop();
     if (!_ended) {
       // Leaving the screen ends the session; record it before the stream is cancelled.

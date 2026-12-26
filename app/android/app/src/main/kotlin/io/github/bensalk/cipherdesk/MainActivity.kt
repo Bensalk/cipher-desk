@@ -12,9 +12,14 @@ import android.net.wifi.WifiInfo
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.PointerIcon
+import android.view.Surface
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -24,6 +29,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 
 // FlutterFragmentActivity (not FlutterActivity) is required by the system
 // biometric prompt used by the password vault.
@@ -34,6 +40,23 @@ class MainActivity : FlutterFragmentActivity() {
     /** A session is open: mouse movements are wanted at once. */
     private var inSession = false
     private var mouseAtOnce = false
+
+    /** The screen runs at its full speed while a mouse moves (see [fullSpeed]). */
+    private var fullSpeedOn = false
+    private var mouseMovedAt = 0L
+    private var screenSpeedTold = ""
+    private var pointerChannel: MethodChannel? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private val watchMouse = object : Runnable {
+        override fun run() {
+            tellScreenSpeed()
+            if (SystemClock.uptimeMillis() - mouseMovedAt > MOUSE_RESTS_MS) {
+                fullSpeed(false)
+            } else {
+                handler.postDelayed(this, 1000)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,7 +105,9 @@ class MainActivity : FlutterFragmentActivity() {
         }
 
         // The mouse pointer in the shape of the remote computer's.
-        MethodChannel(messenger, "rdpv/pointer").setMethodCallHandler { call, result ->
+        val pointer = MethodChannel(messenger, "rdpv/pointer")
+        pointerChannel = pointer
+        pointer.setMethodCallHandler { call, result ->
             if (call.method != "show") return@setMethodCallHandler result.notImplemented()
             val icon = pointerIcon(call)
             val view = flutterView()
@@ -157,6 +182,7 @@ class MainActivity : FlutterFragmentActivity() {
                 "stop" -> {
                     inSession = false
                     mouseMovementsAtOnce(false)
+                    fullSpeed(false)
                     window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     SessionService.stop(this)
                     result.success(null)
@@ -204,16 +230,63 @@ class MainActivity : FlutterFragmentActivity() {
         return PointerIcon.create(bitmap, hotX.toFloat(), hotY.toFloat())
     }
 
-    private fun flutterView(): FlutterView? {
-        fun find(view: View): FlutterView? {
-            if (view is FlutterView) return view
-            if (view !is ViewGroup) return null
-            for (i in 0 until view.childCount) {
-                find(view.getChildAt(i))?.let { return it }
-            }
-            return null
+    private fun flutterView(): FlutterView? = find(window.decorView) { it as? FlutterView }
+
+    private fun <T> find(view: View, match: (View) -> T?): T? {
+        match(view)?.let { return it }
+        if (view !is ViewGroup) return null
+        for (i in 0 until view.childCount) {
+            find(view.getChildAt(i), match)?.let { return it }
         }
-        return find(window.decorView)
+        return null
+    }
+
+    /**
+     * Asks for the screen's fastest speed (or leaves it to Android again). On
+     * a still picture Android may slow the screen down; a touch speeds it up,
+     * a mouse does not always, and then the pointer moves in large steps.
+     * Android and the device decide in the end.
+     */
+    private fun fullSpeed(on: Boolean) {
+        if (Build.VERSION.SDK_INT < 30 || on == fullSpeedOn) return
+        fullSpeedOn = on
+        handler.removeCallbacks(watchMouse)
+        val screen = display ?: return
+        val now = screen.mode
+        val fastest = screen.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .maxByOrNull { it.refreshRate } ?: now
+        val wanted = window.attributes
+        wanted.preferredDisplayModeId = if (on) fastest.modeId else 0
+        window.attributes = wanted
+        val surface = flutterView()?.let { find(it) { v -> v as? SurfaceView } }?.holder?.surface
+        if (surface != null && surface.isValid) {
+            try {
+                surface.setFrameRate(
+                    if (on) fastest.refreshRate else 0f,
+                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                )
+            } catch (e: IllegalStateException) {
+                // The surface went away meanwhile.
+            }
+        }
+        if (on) {
+            screenSpeedTold = ""
+            tellScreenSpeed()
+            handler.postDelayed(watchMouse, 1000)
+        }
+    }
+
+    /** For the Report Problem log: the speed the screen really runs at. */
+    private fun tellScreenSpeed() {
+        if (Build.VERSION.SDK_INT < 30) return
+        val screen = display ?: return
+        val most = screen.supportedModes.maxOf { it.refreshRate }
+        val text = "screen at ${screen.mode.refreshRate.roundToInt()} Hz while the mouse moves " +
+            "(${screen.refreshRate.roundToInt()} for this app, up to ${most.roundToInt()})"
+        if (text == screenSpeedTold) return
+        screenSpeedTold = text
+        pointerChannel?.invokeMethod("screenSpeed", text)
     }
 
     /**
@@ -229,12 +302,22 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-        if (inSession && ev.isFromSource(InputDevice.SOURCE_MOUSE)) mouseMovementsAtOnce(true)
+        if (inSession && ev.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            mouseMovementsAtOnce(true)
+            mouseMovedAt = SystemClock.uptimeMillis()
+            fullSpeed(true)
+        }
         return super.dispatchGenericMotionEvent(ev)
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (mouseAtOnce && !ev.isFromSource(InputDevice.SOURCE_MOUSE)) mouseMovementsAtOnce(false)
+        if (ev.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            mouseMovedAt = SystemClock.uptimeMillis()
+        } else {
+            // Touch stays exactly as Android and Flutter do it.
+            if (mouseAtOnce) mouseMovementsAtOnce(false)
+            if (fullSpeedOn) fullSpeed(false)
+        }
         return super.dispatchTouchEvent(ev)
     }
 
@@ -281,6 +364,8 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(watchMouse)
+        pointerChannel = null
         // The Flutter engine (and the session) goes with the activity.
         SessionService.stop(this)
         receivedFiles?.close()
@@ -293,5 +378,10 @@ class MainActivity : FlutterFragmentActivity() {
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
+    }
+
+    private companion object {
+        /** So long without a mouse movement: the screen may slow down again. */
+        const val MOUSE_RESTS_MS = 5000L
     }
 }

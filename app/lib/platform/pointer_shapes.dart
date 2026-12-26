@@ -21,6 +21,25 @@ class RemoteShapeCursor extends MouseCursor {
   static bool _refused = false;
 
   static const _android = MethodChannel('rdpv/pointer');
+
+  /// Android: [told] gets the speed the screen runs at while a mouse moves
+  /// (for the Report Problem log); null ends that.
+  static void onScreenSpeed(void Function(String text)? told) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    _android.setMethodCallHandler(told == null
+        ? null
+        : (call) async {
+            final text = call.arguments;
+            if (call.method == 'screenSpeed' && text is String) told(text);
+          });
+  }
+
+  /// For the Report Problem log.
+  static String get note => _refused
+      ? 'refused by this device, it shows its usual arrow'
+      : supported
+          ? "this device's own, in the remote shape"
+          : 'drawn by the app';
   static int _made = 0;
 
   /// Windows: the pointer in use, which it keeps until told to let go.

@@ -2,6 +2,12 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.59 (26 Dec 2026) — test build
+
+### Changed
+- **Android: smoother pointer with a real mouse.** While you move a mouse during a session, the app asks for the screen's full speed (for example 144 Hz). Some devices decide differently; Report Problem now shows the real speed.
+- **The pointer glides on the sharing PC's own monitor** (needs Update there): it moves in small even steps between your movements instead of jumping. Clicks and drags stay exact.
+
 ## v1.2.58 (26 Dec 2026) — test build
 
 ### Changed

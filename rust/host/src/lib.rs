@@ -21,6 +21,8 @@ mod beat;
 #[cfg(windows)]
 pub mod clipboard;
 pub mod frames;
+#[cfg(any(windows, test))]
+mod glide;
 pub mod identity;
 pub mod input;
 mod limiter;
