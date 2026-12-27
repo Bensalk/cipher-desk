@@ -6,7 +6,6 @@
 //
 // Pure logic here, so it can be tested without a screen.
 
-import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -175,179 +174,64 @@ class RemotePointer {
       _mouse || _look == PointerLook.unknown || _look == PointerLook.hidden ? null : _at;
 }
 
-/// Lets the drawn pointer glide between the places the remote computer sends.
-/// It sends one about every 8 ms, but the line often brings none for a moment
-/// and then several at once; drawn as they come, the pointer would stop and
-/// jump. So each place gets its turn: they are shown in the rhythm they were
-/// sent in, a little later. On an uneven line the pointer stays as far behind
-/// as the longest gaps need, so the next gap is not seen; on an even line it
-/// follows at once.
+/// Lets the drawn pointer glide to the newest place the remote computer sent.
+/// It sends one about every 8 ms, and the screen draws at other moments: drawn
+/// just as they come, the pointer would move unevenly. When the line brings
+/// none for a moment and then several at once, the pointer goes straight to
+/// the newest one. Showing the whole way later would look smoother, but the
+/// pointer would then still move after the hand has stopped.
 class PointerGlide {
-  /// Between two places that wait (ms) on an even line: slightly less than the
-  /// remote computer takes, so what has piled up melts away.
-  static const _beat = 7.7;
+  /// The pointer is at the newest place after this time (ms).
+  static const _takes = 24.0;
 
-  /// The slowest rhythm (ms) taken for the hand's own.
-  static const _slowest = 17.0;
-
-  /// Everything is shown this much later (ms), so the next place is usually
-  /// here before the pointer has arrived at the last one.
-  static const _later = 16.0;
-
-  /// A longer time without a place (ms) is a rest of the hand.
-  static const _rest = 400.0;
-
-  /// The longest gap and the least that waited are kept this long (ms), up to
-  /// twice.
-  static const _window = 1500.0;
-
-  final ListQueue<_Way> _ways = ListQueue();
-  double _atX = 0, _atY = 0;
+  double _fromX = 0, _fromY = 0;
   double _toX = 0, _toY = 0;
 
-  /// When the last place has its turn (ms).
-  double? _last;
-
-  /// When the last place came (ms).
-  double _came = 0;
-
-  /// The rhythm lately: time and places, older ones count less and less.
-  double _time = _beat * 20, _places = 20;
-
-  /// How far behind the pointer usually is (ms), for after a rest.
-  double _usual = 0;
-
-  /// In this window and the one before: the least that still waited when a
-  /// place came, and the longest gap that ended with several places at once.
-  double _windowFrom = 0;
-  double _least = double.infinity, _leastBefore = double.infinity;
-  double _gap = 0, _longest = 0, _longestBefore = 0;
+  /// When the newest place came (ms); null: the pointer is there.
+  double? _came;
+  bool _placed = false;
 
   /// Whether there is still some way to go.
-  bool get going => _ways.isNotEmpty;
+  bool get going => _came != null;
 
-  /// How long (ms) after [now] the pointer arrives at the last place.
+  /// How long (ms) after [now] the pointer arrives at the newest place.
   double behind(Duration now) {
-    final last = _last;
-    if (_ways.isEmpty || last == null) return 0;
-    return math.max(0, last + _later - now.inMicroseconds / 1000);
-  }
-
-  /// When a place that comes at [came] has its turn, after the one at [last].
-  double _turn(double came, double last) {
-    final gap = came - _came;
-    _came = came;
-    final waiting = last - came;
-    if (gap > _rest) {
-      _newWindow(came);
-      _leastBefore = double.infinity;
-      _longestBefore = 0;
-      _gap = 0;
-      return math.max(last, came + math.min(_usual, 100));
-    }
-    _time = _time * 0.95 + gap;
-    _places = _places * 0.95 + 1;
-    _usual += (math.max(0, waiting) - _usual) * 0.03;
-    if (came - _windowFrom > _window) _newWindow(came);
-    _least = math.min(_least, waiting);
-    if (gap > 3) {
-      _gap = gap;
-    } else if (_gap > 24) {
-      // Several at once after a gap: that was the line, not the hand.
-      _longest = math.max(_longest, _gap);
-    }
-    final longest = math.max(_longest, _longestBefore);
-    var beat = _beat;
-    var enough = 90.0;
-    if (longest > 0) {
-      beat = (_time / _places).clamp(_beat, _slowest);
-      enough = math.min(200, 60 + longest);
-      final least = math.min(_least, _leastBefore);
-      if (least > 8) {
-        beat *= 1 - math.min(0.08, (least - 8) / 300);
-      } else if (least < 4) {
-        beat *= 1.03;
-      }
-    }
-    // Too far behind: faster.
-    if (waiting > enough) beat *= math.max(0.25, 1 - (waiting - enough) / 100);
-    return math.max(came, last + beat);
-  }
-
-  void _newWindow(double from) {
-    _windowFrom = from;
-    _leastBefore = _least;
-    _least = double.infinity;
-    _longestBefore = _longest;
-    _longest = 0;
+    final came = _came;
+    if (came == null) return 0;
+    return math.max(0, came + _takes - now.inMicroseconds / 1000);
   }
 
   /// The remote computer moved the pointer to ([x], [y]).
   void moved(int x, int y, Duration now) {
-    final came = now.inMicroseconds / 1000;
-    final last = _last;
-    if (last == null) {
-      jump(x, y);
-      _last = _came = came;
-      return;
-    }
-    final turn = _turn(came, last);
-    _ways.add(_Way(
-      begins: math.max(last, turn - _later),
-      ends: turn,
-      fromX: _toX,
-      fromY: _toY,
-      toX: x.toDouble(),
-      toY: y.toDouble(),
-    ));
+    if (!_placed) return jump(x, y);
+    final from = at(now);
+    _fromX = from.x;
+    _fromY = from.y;
     _toX = x.toDouble();
     _toY = y.toDouble();
-    _last = turn;
+    _came = now.inMicroseconds / 1000;
   }
 
   /// To ([x], [y]) at once.
   void jump(int x, int y) {
-    _ways.clear();
-    _atX = _toX = x.toDouble();
-    _atY = _toY = y.toDouble();
-    _last = null;
+    _placed = true;
+    _toX = x.toDouble();
+    _toY = y.toDouble();
+    _came = null;
   }
 
   /// Where the pointer belongs at [now].
   ({double x, double y}) at(Duration now) {
-    final t = now.inMicroseconds / 1000 - _later;
-    while (_ways.isNotEmpty && _ways.first.ends <= t) {
-      final done = _ways.removeFirst();
-      _atX = done.toX;
-      _atY = done.toY;
+    final came = _came;
+    if (came == null) return (x: _toX, y: _toY);
+    final part = (now.inMicroseconds / 1000 - came) / _takes;
+    if (part >= 1) {
+      _came = null;
+      return (x: _toX, y: _toY);
     }
-    if (_ways.isNotEmpty && t > _ways.first.begins) {
-      final way = _ways.first;
-      final part = (t - way.begins) / (way.ends - way.begins);
-      _atX = way.fromX + (way.toX - way.fromX) * part;
-      _atY = way.fromY + (way.toY - way.fromY) * part;
-    }
-    return (x: _atX, y: _atY);
+    if (part <= 0) return (x: _fromX, y: _fromY);
+    return (x: _fromX + (_toX - _fromX) * part, y: _fromY + (_toY - _fromY) * part);
   }
-}
-
-/// From one place to the next, with its times (ms).
-class _Way {
-  const _Way({
-    required this.begins,
-    required this.ends,
-    required this.fromX,
-    required this.fromY,
-    required this.toX,
-    required this.toY,
-  });
-
-  final double begins;
-  final double ends;
-  final double fromX;
-  final double fromY;
-  final double toX;
-  final double toY;
 }
 
 /// How evenly the places come, for the Report Problem log.

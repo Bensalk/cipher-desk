@@ -290,4 +290,8 @@ enum UpdateKind {
 
   /// The remote computer moved its mouse pointer to `x`, `y`.
   pointerAt,
+
+  /// Share screen: the computer has an older Cipher Desk than this device;
+  /// `text` = its version, if it said so.
+  olderHost,
 }

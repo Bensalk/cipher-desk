@@ -321,6 +321,7 @@ where
         video: video_link.clone(),
         own_pointer: false,
         goes_on: Arc::clone(&goes_on),
+        tell_version: false,
         moved_to: moved_to.clone(),
     };
     let username = config.username.trim().to_owned();
@@ -447,6 +448,8 @@ struct ScreenDisplay<S: FrameSource> {
     own_pointer: bool,
     /// The viewer goes on with a file copy after the connection broke.
     goes_on: Arc<AtomicBool>,
+    /// The viewer wants to be told this version.
+    tell_version: bool,
     /// Where the viewer last moved the pointer to.
     moved_to: pointer::MovedTo,
 }
@@ -466,6 +469,7 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         self.own_pointer = rdpv_core::session::draws_pointer(name, build);
         let goes_on = rdpv_core::session::goes_on_with_copies(name, build);
         self.goes_on.store(goes_on, Ordering::SeqCst);
+        self.tell_version = rdpv_core::session::wants_host_version(name, build);
     }
 
     async fn request_initial_size(&mut self, client_size: DesktopSize) -> DesktopSize {
@@ -513,6 +517,11 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         let captures = Arc::clone(&self.captures);
         let this = captures.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         let video = self.video.clone();
+        if let Some((x, y)) = rdpv_core::session::host_version_place().filter(|_| self.tell_version)
+        {
+            let place = ironrdp_pdu::pointer::PointerPositionAttribute { x, y };
+            let _ = tx.try_send(DisplayUpdate::PointerPosition(place));
+        }
         self.start_pointer(&tx);
         // Start from the size the viewer has. If the screen is already
         // different, the first grab sends a resize.

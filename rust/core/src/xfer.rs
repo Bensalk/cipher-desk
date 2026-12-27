@@ -1098,13 +1098,13 @@ impl PieceReader {
 
 /// The file the last piece came from, kept open for the next piece.
 #[derive(Default)]
-struct OpenFile {
+pub struct OpenFile {
     file: Option<(PathBuf, std::fs::File)>,
 }
 
 impl OpenFile {
     /// Like [`answer`], reading from the file kept open where it can.
-    fn answer(
+    pub fn answer(
         &mut self,
         offered: &[Outgoing],
         request: &FileContentsRequest,

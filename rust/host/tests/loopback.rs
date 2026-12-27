@@ -1513,6 +1513,7 @@ fn the_viewer_gets_the_pointer_beside_the_picture() {
     });
     let mut s = connect(params(r.port, &r.password, Some(r.fingerprint.clone())))
         .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
+    s.host_is_cipher_desk();
     let wait_for = |s: &mut rdpv_core::session::Session, what: &str, n: usize| {
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut got = Vec::new();
@@ -1565,7 +1566,6 @@ fn the_viewer_gets_the_pointer_beside_the_picture() {
     );
     // While it goes on, small messages keep the viewer's line awake: they are
     // no input, and the session goes on as before.
-    s.host_is_cipher_desk();
     let before = r.inputs.lock().expect("inputs").len();
     for step in 1..=60 {
         set(300 + step, 100, Some(1));
@@ -1592,6 +1592,13 @@ fn the_viewer_gets_the_pointer_beside_the_picture() {
         wait_for(&mut s, "no picture", 1),
         [SessionEvent::Pointer(PointerShape::Usual)]
     );
+    // The Host has told its version by now, and it isn't older.
+    let until = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < until {
+        for e in s.poll().0 {
+            assert!(!matches!(e, SessionEvent::OlderHost { .. }), "{e:?}");
+        }
+    }
     s.disconnect();
 }
 

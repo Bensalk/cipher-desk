@@ -151,6 +151,9 @@ pub enum SessionEvent {
     Pointer(PointerShape),
     /// The remote mouse pointer was moved by the remote computer.
     PointerAt { x: u16, y: u16 },
+    /// The host is a Cipher Desk older than this one; `version` if it said so
+    /// (hosts before 1.2.67 don't).
+    OlderHost { version: Option<String> },
 }
 
 /// What the remote mouse pointer looks like.
@@ -278,6 +281,8 @@ pub struct Session {
     loop_stats: LoopStats,
     /// Small messages while someone moves the mouse at the host.
     awake: LineAwake,
+    /// Which Cipher Desk the host is.
+    host_version: HostVersion,
     /// The host's name or address, as it was given.
     address: String,
     /// Writes changes of this device's connection to the log.
@@ -287,7 +292,7 @@ pub struct Session {
 /// While this device sends nothing, its Wi-Fi or mobile line rests in between
 /// and hands over what arrived all at once, so the pointer someone moves at the
 /// host would stop and jump. So this device sends something small meanwhile.
-/// Only to a Cipher Desk host (see [`Session::keep_line_awake`]).
+/// Only to a Cipher Desk host (see [`Session::host_is_cipher_desk`]).
 #[derive(Default)]
 struct LineAwake {
     allowed: bool,
@@ -542,6 +547,7 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         slow_notes: (None, 0),
         loop_stats: LoopStats::default(),
         awake: LineAwake::default(),
+        host_version: HostVersion::default(),
         video,
         address: endpoint.display(),
         _line: crate::line::watch(Some(addr.ip())),
@@ -1134,6 +1140,13 @@ impl Session {
                 self.end(&mut events, Some(err));
             }
         }
+        let picture = events.iter().any(|e| matches!(e, SessionEvent::Updated(_)));
+        if self
+            .host_version
+            .keeps_quiet(picture, std::time::Instant::now())
+        {
+            events.push(SessionEvent::OlderHost { version: None });
+        }
         let new_pictures = self.video_pictures_done().saturating_sub(pictures_before);
         if new_pictures > 0 {
             self.loop_stats.since.get_or_insert(started);
@@ -1149,6 +1162,7 @@ impl Session {
     /// when the connection broke and is back.
     pub fn host_is_cipher_desk(&mut self) {
         self.awake.allowed = true;
+        self.host_version.asked = true;
         if let Some(clip) = self.clip.as_mut() {
             clip.goes_on_with = Some(self.address.clone());
             clip.hold_text = HALF_SENT.lock().is_ok_and(|h| h.is_some());
@@ -1710,6 +1724,13 @@ impl Session {
                 ActiveStageOutput::PointerDefault => {
                     events.push(SessionEvent::Pointer(PointerShape::Usual));
                 }
+                ActiveStageOutput::PointerPosition { x: NOT_A_PLACE, y } => {
+                    if let Some(version) = self.host_version.said(y) {
+                        events.push(SessionEvent::OlderHost {
+                            version: Some(version),
+                        });
+                    }
+                }
                 ActiveStageOutput::PointerPosition { x, y } => {
                     events.push(SessionEvent::PointerAt { x, y });
                 }
@@ -2114,6 +2135,67 @@ fn pointer_shape(p: &ironrdp_graphics::pointer::DecodedPointer) -> PointerShape 
     }
 }
 
+/// A pointer place that means something else: the host's version.
+const NOT_A_PLACE: u16 = u16::MAX;
+
+/// A Cipher Desk version in 16 bits: three for the first number, five for the
+/// second, eight for the third.
+fn version_code(version: &str) -> Option<u16> {
+    let mut parts = version.split('.').map(str::parse::<u16>);
+    let mut next = |most: u16| parts.next()?.ok().filter(|n| *n <= most);
+    Some((next(7)? << 13) | (next(31)? << 8) | next(255)?)
+}
+
+/// What a host tells first a viewer that asks for its version (see
+/// [`wants_host_version`]): a pointer place that can't be one.
+#[must_use]
+pub fn host_version_place() -> Option<(u16, u16)> {
+    version_code(env!("CARGO_PKG_VERSION")).map(|code| (NOT_A_PLACE, code))
+}
+
+/// Finds out whether the host is an older Cipher Desk.
+#[derive(Default)]
+struct HostVersion {
+    /// It is a Cipher Desk host, and its answer is not known yet.
+    asked: bool,
+    first_picture: Option<std::time::Instant>,
+}
+
+impl HostVersion {
+    /// A host that tells its version does so before its first picture.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(3);
+
+    /// The host told its version; returned if it is older than this one.
+    fn said(&mut self, code: u16) -> Option<String> {
+        if !std::mem::take(&mut self.asked) {
+            return None;
+        }
+        let version = format!("{}.{}.{}", code >> 13, (code >> 8) & 31, code & 255);
+        tracing::info!(%version, "the shared computer's Cipher Desk");
+        let older = version_code(env!("CARGO_PKG_VERSION")).is_some_and(|own| code < own);
+        older.then_some(version)
+    }
+
+    /// Whether it is clear now (once) that the host won't tell: it is older
+    /// than the first version that does.
+    fn keeps_quiet(&mut self, picture: bool, now: std::time::Instant) -> bool {
+        if !self.asked {
+            return false;
+        }
+        if picture {
+            self.first_picture.get_or_insert(now);
+        }
+        let quiet = self
+            .first_picture
+            .is_some_and(|t| now.saturating_duration_since(t) >= Self::PATIENCE);
+        if quiet {
+            self.asked = false;
+            tracing::info!("the shared computer has a Cipher Desk before 1.2.67");
+        }
+        quiet
+    }
+}
+
 /// The copy `rx` is over: finished, or cancelled here.
 fn copy_is_over(clip: &ClipState, rx: &crate::xfer::Receiver) {
     if let Some(host) = &clip.goes_on_with {
@@ -2126,7 +2208,7 @@ fn copy_is_over(clip: &ClipState, rx: &crate::xfer::Receiver) {
 /// The name every viewer gives.
 const CLIENT_NAME: &str = "rdpv";
 /// The build number this viewer gives: the version it last changed with.
-const CLIENT_BUILD: u32 = 1266;
+const CLIENT_BUILD: u32 = 1267;
 /// The build number of a viewer that draws the mouse pointer itself (older
 /// viewers say 0).
 const POINTER_BUILD: u32 = 1258;
@@ -2141,6 +2223,12 @@ pub fn draws_pointer(client_name: &str, client_build: u32) -> bool {
 /// copy after the connection broke (since build 1266).
 pub fn goes_on_with_copies(client_name: &str, client_build: u32) -> bool {
     client_name == CLIENT_NAME && client_build >= 1266
+}
+
+/// Share screen: whether the viewer that announced this wants to be told the
+/// host's version (since build 1267).
+pub fn wants_host_version(client_name: &str, client_build: u32) -> bool {
+    client_name == CLIENT_NAME && client_build >= 1267
 }
 
 const fn platform() -> MajorPlatformType {
@@ -2491,6 +2579,40 @@ mod tests {
         assert!(parts
             .iter()
             .all(|p| overlap(p, &screen).as_ref() == Some(p)));
+    }
+
+    #[test]
+    fn an_older_host_is_noticed_once() {
+        use super::{version_code, HostVersion};
+        use std::time::{Duration, Instant};
+        assert!(version_code("1.2.67") < version_code("1.2.100"));
+        assert!(version_code("1.2.255") < version_code("1.3.0"));
+        assert!(version_code("1.31.9") < version_code("2.0.0"));
+        assert_eq!(version_code("1.2.256"), None);
+        let code = |v| version_code(v).unwrap_or_else(|| panic!("{v} does not fit"));
+        let own = code(env!("CARGO_PKG_VERSION"));
+        let asked = || HostVersion {
+            asked: true,
+            ..HostVersion::default()
+        };
+        assert_eq!(asked().said(own), None);
+        assert_eq!(asked().said(own + 1), None, "a newer one");
+        let before = code("1.2.66");
+        assert_eq!(asked().said(before).as_deref(), Some("1.2.66"));
+
+        let t = Instant::now();
+        let mut v = asked();
+        // Somebody there may still have to allow the connection.
+        assert!(!v.keeps_quiet(false, t + Duration::from_secs(60)));
+        assert!(!v.keeps_quiet(true, t + Duration::from_secs(60)));
+        assert!(!v.keeps_quiet(false, t + Duration::from_secs(62)));
+        assert!(v.keeps_quiet(false, t + Duration::from_secs(63)));
+        assert!(!v.keeps_quiet(true, t + Duration::from_secs(99)), "once");
+        let mut v = asked();
+        v.said(own);
+        v.keeps_quiet(true, t);
+        assert!(!v.keeps_quiet(true, t + Duration::from_secs(9)));
+        assert!(!HostVersion::default().keeps_quiet(true, t), "another host");
     }
 
     #[test]

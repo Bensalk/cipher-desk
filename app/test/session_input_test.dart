@@ -63,6 +63,7 @@ SessionUpdate update(
   int width = 0,
   int height = 0,
   Uint8List? rgba,
+  String? text,
 }) =>
     SessionUpdate(
       kind: kind,
@@ -73,6 +74,7 @@ SessionUpdate update(
       width: width,
       height: height,
       rgba: rgba ?? Uint8List(0),
+      text: text,
       more: false,
     );
 
@@ -330,6 +332,22 @@ void main() {
     expect(asked, [true, false]);
   });
 
+  testWidgets('an older Cipher Desk on the other computer is told once', (t) async {
+    final s = await open(t);
+    s.updates.add(update(UpdateKind.olderHost, text: '1.2.66'));
+    await settle(t);
+    expect(find.textContaining('older Cipher Desk (1.2.66)'), findsOneWidget);
+    for (final seconds in [1, 11, 1, 1]) {
+      await t.pump(Duration(seconds: seconds));
+    }
+    expect(find.textContaining('older Cipher Desk'), findsNothing);
+    // After an automatic reconnect: not again.
+    s.updates.add(update(UpdateKind.olderHost));
+    await settle(t);
+    expect(find.textContaining('older Cipher Desk'), findsNothing);
+    await close(t);
+  });
+
   testWidgets('the mouse of the other computer: drawn on its way, exact at the end', (t) async {
     final s = await open(t);
     for (var x = 330; x <= 420; x += 10) {
@@ -337,7 +355,7 @@ void main() {
       await t.pump(const Duration(milliseconds: 8));
       expect(drawn, findsOneWidget);
     }
-    // Ten places at once: each gets its turn.
+    // Goes on to the newest one.
     await settle(t);
     await settle(t);
     expectPointerAt(t, 420, 100);

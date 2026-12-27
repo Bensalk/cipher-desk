@@ -55,7 +55,7 @@ struct Inner {
     /// Same path as text, for the cliprdr temporary directory.
     receive_dir_str: String,
     /// Files currently offered to the viewer, indexed as advertised.
-    outgoing: Mutex<Vec<xfer::Outgoing>>,
+    outgoing: Mutex<Arc<Vec<xfer::Outgoing>>>,
     /// What they were made from, and how far the viewer has got with them.
     sending: Mutex<(Vec<PathBuf>, xfer::SendProgress)>,
     /// Files that were being sent when the connection broke.
@@ -129,7 +129,7 @@ impl HostClipboard {
                 events,
                 receive_dir,
                 receive_dir_str,
-                outgoing: Mutex::new(Vec::new()),
+                outgoing: Mutex::default(),
                 sending: Mutex::default(),
                 half_sent: Mutex::new(None),
                 receiving: Mutex::new(None),
@@ -198,7 +198,7 @@ impl Inner {
             *s = (paths, progress);
         }
         if let Ok(mut out) = self.outgoing.lock() {
-            *out = files;
+            *out = Arc::new(files);
         }
         self.send(ClipboardMessage::SendInitiateFileCopy(descriptors));
         true
@@ -292,6 +292,7 @@ impl CliprdrBackendFactory for HostClipboard {
         Box::new(Backend {
             inner: Arc::clone(&self.inner),
             connected: None,
+            reader: None,
             poller: None,
             text_poller: None,
         })
@@ -724,6 +725,105 @@ fn spawn_fast_text_poller(inner: Arc<Inner>) -> Poller {
     }
 }
 
+/// Reads the pieces of files the viewer asks for, in the order it asks, on a
+/// thread of its own. Dropping it ends the thread and what it still had to do.
+struct PieceHelper {
+    ask: std::sync::mpsc::Sender<FileContentsRequest>,
+    gone: Arc<AtomicBool>,
+}
+
+impl Drop for PieceHelper {
+    fn drop(&mut self) {
+        self.gone.store(true, Ordering::SeqCst);
+    }
+}
+
+impl PieceHelper {
+    fn start(inner: Arc<Inner>) -> Option<Self> {
+        let (ask, asked) = std::sync::mpsc::channel::<FileContentsRequest>();
+        let gone = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&gone);
+        std::thread::Builder::new()
+            .name("cipher-desk-files".into())
+            .spawn(move || {
+                let mut file = xfer::OpenFile::default();
+                let mut read = ReadTimes::default();
+                for request in asked {
+                    let offered = inner.outgoing.lock().map(|o| Arc::clone(&o));
+                    let started = std::time::Instant::now();
+                    let answer = offered.ok().and_then(|offered| {
+                        with_file_rights(|| file.answer(&offered, &request)).flatten()
+                    });
+                    let took = started.elapsed();
+                    // The viewer left: the next one must not get this.
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let id = request.stream_id;
+                    let response = match answer {
+                        Some(xfer::FileContentsAnswer::Size(size)) => {
+                            FileContentsResponse::new_size_response(id, size)
+                        }
+                        Some(xfer::FileContentsAnswer::Data(bytes)) => {
+                            read.add(took, bytes.len());
+                            if let (Ok(index), Ok(mut s)) =
+                                (usize::try_from(request.index), inner.sending.lock())
+                            {
+                                s.1.on_piece(index, request.position, bytes.len() as u64);
+                            }
+                            FileContentsResponse::new_data_response(id, bytes)
+                        }
+                        None => {
+                            tracing::error!(
+                                index = request.index,
+                                "host clip: no answer for a file request (not offered any more, or not readable)"
+                            );
+                            FileContentsResponse::new_error(id)
+                        }
+                    };
+                    inner.send(ClipboardMessage::SendFileContentsResponse(response));
+                }
+                read.log();
+            })
+            .map_err(|e| tracing::warn!(error = %e, "host clip: file helper did not start"))
+            .ok()?;
+        Some(Self { ask, gone })
+    }
+}
+
+/// How fast file pieces are read, one log line every 10 seconds of copying.
+#[derive(Default)]
+struct ReadTimes {
+    since: Option<std::time::Instant>,
+    pieces: u32,
+    bytes: usize,
+    longest: Duration,
+}
+
+impl ReadTimes {
+    fn add(&mut self, took: Duration, bytes: usize) {
+        let since = *self.since.get_or_insert_with(std::time::Instant::now);
+        self.pieces += 1;
+        self.bytes += bytes;
+        self.longest = self.longest.max(took);
+        if since.elapsed() >= Duration::from_secs(10) {
+            self.log();
+        }
+    }
+
+    fn log(&mut self) {
+        if self.pieces > 0 {
+            tracing::info!(
+                "host clip: {} file pieces read for the viewer ({} MB), the slowest in {} ms",
+                self.pieces,
+                self.bytes / 1_000_000,
+                self.longest.as_millis()
+            );
+        }
+        *self = Self::default();
+    }
+}
+
 /// One connection's clipboard bridge. Created per viewer; dropped when they
 /// leave, which stops the poller.
 struct Backend {
@@ -731,6 +831,8 @@ struct Backend {
     /// Since when the clipboard works on this connection, until the viewer
     /// offers its first files.
     connected: Option<std::time::Instant>,
+    /// Started with the first file the viewer takes.
+    reader: Option<PieceHelper>,
     poller: Option<Poller>,
     text_poller: Option<Poller>,
 }
@@ -745,6 +847,7 @@ ironrdp_core::impl_as_any!(Backend);
 
 impl Drop for Backend {
     fn drop(&mut self) {
+        self.reader = None;
         // A copy still arriving when the viewer leaves is kept for a while, if
         // that viewer can go on with it. Else it is dropped, which deletes its
         // half-written file (see xfer::Receiver).
@@ -954,51 +1057,23 @@ impl CliprdrBackend for Backend {
     }
 
     fn on_file_contents_request(&mut self, request: FileContentsRequest) {
-        // The viewer is downloading (a piece of) a file we offered.
-        tracing::info!(
-            stream_id = request.stream_id,
-            index = request.index,
-            "host clip: viewer requesting file contents"
-        );
-        let answer = self
-            .inner
-            .outgoing
-            .lock()
-            .ok()
-            .and_then(|out| with_file_rights(|| xfer::answer(&out, &request)).flatten());
-        let response = match answer {
-            Some(xfer::FileContentsAnswer::Size(size)) => {
-                tracing::info!(
-                    stream_id = request.stream_id,
-                    size,
-                    "host clip: answering SIZE request"
-                );
-                FileContentsResponse::new_size_response(request.stream_id, size)
-            }
-            Some(xfer::FileContentsAnswer::Data(bytes)) => {
-                if let (Ok(index), Ok(mut s)) =
-                    (usize::try_from(request.index), self.inner.sending.lock())
-                {
-                    s.1.on_piece(index, request.position, bytes.len() as u64);
-                }
-                tracing::info!(
-                    stream_id = request.stream_id,
-                    len = bytes.len(),
-                    "host clip: answering DATA request"
-                );
-                FileContentsResponse::new_data_response(request.stream_id, bytes)
-            }
-            None => {
-                tracing::error!(
-                    stream_id = request.stream_id,
-                    index = request.index,
-                    "host clip: no answer for file request (outgoing empty?)"
-                );
-                FileContentsResponse::new_error(request.stream_id)
-            }
+        // The viewer is downloading (a piece of) a file we offered. Reading
+        // can take a while on a slow disk, and this thread also sends the
+        // picture and the mouse pointer: so a helper reads.
+        if self.reader.is_none() {
+            self.reader = PieceHelper::start(Arc::clone(&self.inner));
+        }
+        let failed = match &self.reader {
+            Some(helper) => helper.ask.send(request).err().map(|e| e.0.stream_id),
+            None => Some(request.stream_id),
         };
-        self.inner
-            .send(ClipboardMessage::SendFileContentsResponse(response));
+        if let Some(stream_id) = failed {
+            tracing::error!("host clip: the file helper is not running");
+            self.reader = None;
+            self.inner.send(ClipboardMessage::SendFileContentsResponse(
+                FileContentsResponse::new_error(stream_id),
+            ));
+        }
     }
 
     fn on_file_contents_response(&mut self, response: FileContentsResponse<'_>) {

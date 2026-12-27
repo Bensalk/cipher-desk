@@ -2,6 +2,18 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.67 (27 Dec 2026) — test build
+
+### Added
+- **A notice when the shared computer has an older Cipher Desk** than this device (Share screen), once per session. Computers before v1.2.67 can't say which version they have.
+
+### Changed
+- **The mouse of the shared computer itself no longer runs behind on the viewing device.** Since v1.2.65 its movements were shown up to 0.3 seconds later to hide gaps of the line, so the pointer still moved after the hand had stopped. Now it goes straight to the newest place; on an uneven line it can jump a little.
+- **Copying files from the shared computer no longer holds up its picture and pointer** (needs Update there): files are read beside the connection. The sharing service's log gets one line every 10 seconds of copying instead of two for each piece.
+
+### Security
+- Linux: updated the part that talks to the system's password store (zbus 6.9, RUSTSEC-2026-0724): another program on the same computer could cut Cipher Desk off from the store until it was restarted.
+
 ## v1.2.66 (27 Dec 2026) — test build
 
 ### Added

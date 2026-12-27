@@ -98,7 +98,7 @@ void main() {
       expect(g.at(ms(0)), (x: 100.0, y: 50.0));
       g.moved(140, 10, ms(8));
       expect(g.going, isTrue);
-      expect(g.behind(ms(8)), closeTo(16, 0.1));
+      expect(g.behind(ms(8)), closeTo(24, 0.1));
       final half = g.at(ms(20));
       expect(half.x, inExclusiveRange(100, 140));
       expect(half.y, inExclusiveRange(10, 50));
@@ -109,12 +109,12 @@ void main() {
       g.moved(150, 10, ms(500));
       expect(g.at(ms(500)), (x: 140.0, y: 10.0));
       expect(g.at(ms(508)).x, inExclusiveRange(140, 150));
-      expect(g.at(ms(517)), (x: 150.0, y: 10.0));
+      expect(g.at(ms(525)), (x: 150.0, y: 10.0));
       // Moved here meanwhile: at once, whatever still waited.
       g
-        ..moved(200, 10, ms(520))
+        ..moved(200, 10, ms(530))
         ..jump(5, 5);
-      expect(g.at(ms(521)), (x: 5.0, y: 5.0));
+      expect(g.at(ms(531)), (x: 5.0, y: 5.0));
       expect(g.going, isFalse);
     });
 
@@ -146,46 +146,37 @@ void main() {
 
     const even = 3 / 8.4 * 1000 / 144;
 
-    test('a line with gaps now and then, also with a slower mouse: hardly a stop', () {
+    test('an even line, also with a slower mouse: even steps', () {
       for (final every in [8.4, 12.0, 16.5]) {
-        // Every 400 ms the line brings nothing for 100 ms.
-        final s = steps((sent) {
-          final into = sent % 400;
-          return into < 100 ? sent - into + 100 : sent;
-        }, every: every)
-            .skip(144) // it has to notice first
-            .toList();
+        final s = steps((sent) => sent, every: every);
         final usual = 3 / every * 1000 / 144;
-        final stops = s.where((step) => step < usual / 4).length;
-        expect(stops / s.length, lessThan(0.02), reason: 'every $every ms');
-        expect(s.reduce(math.max), lessThan(usual * 2.5), reason: 'every $every ms');
+        expect(s.reduce(math.min), greaterThan(usual * 0.6), reason: 'every $every ms');
+        expect(s.reduce(math.max), lessThan(usual * 1.5), reason: 'every $every ms');
       }
     });
 
-    test('an even line: no later than before', () {
-      final g = PointerGlide();
-      for (var n = 0; n < 500; n++) {
-        g.moved(n, 0, ms(n * 8.4));
-        expect(g.behind(ms(n * 8.4)), lessThan(17));
-      }
-    });
-
-    test('places that come in bunches: hardly a stop and no jump', () {
-      for (final every in [30, 50, 100]) {
-        final s = steps((sent) => (sent / every).ceil() * every.toDouble());
-        final stops = s.where((step) => step < even / 4).length;
-        expect(stops / s.length, lessThan(0.02), reason: 'every $every ms');
-        expect(s.reduce(math.max), lessThan(even * 2.5), reason: 'every $every ms');
-      }
-    });
-
-    test('a long stop of the line is made up for soon', () {
+    test('the pointer stops soon after the last place came, whatever came before', () {
       final g = PointerGlide()..moved(0, 0, ms(0));
       for (var n = 1; n <= 60; n++) {
-        g.moved(n, 0, ms(500)); // half a second at once
+        g.moved(n * 10, 0, ms(500)); // half a second at once
       }
-      expect(g.behind(ms(500)), lessThan(250));
-      expect(g.at(ms(800)).x, 60);
+      expect(g.behind(ms(500)), lessThan(25));
+      expect(g.at(ms(512)).x, inExclusiveRange(0, 600));
+      expect(g.at(ms(525)).x, 600);
+      // Uneven all the time: still never further behind.
+      for (var t = 1000.0; t < 6000; t += 300) {
+        for (var n = 0; n < 30; n++) {
+          g.moved(n, 0, ms(t));
+        }
+        expect(g.at(ms(t + 25)).x, 29);
+        expect(g.going, isFalse);
+      }
+    });
+
+    test('places that come in small bunches: no stop', () {
+      final s = steps((sent) => (sent / 24).ceil() * 24.0);
+      expect(s.where((step) => step < even / 4).length / s.length, lessThan(0.02));
+      expect(s.reduce(math.max), lessThan(even * 2));
     });
 
     test('the log line tells gaps and bunches', () {

@@ -170,6 +170,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   final PlaceTimes _placeTimes = PlaceTimes();
   Duration? _fullSpeedAskedAt;
 
+  /// The notice about an older Cipher Desk on the shared computer was shown.
+  bool _olderHostTold = false;
+
   /// The remote computer moved its pointer.
   void _onPointerAt(int x, int y) {
     final before = _remotePointer.drawAt;
@@ -964,6 +967,17 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           content: Text(FileClipboard.supported
               ? 'Received "$name" — press Ctrl+V in any folder to place it there.'
               : 'Received "$name" into: $_receiveDir'),
+        ));
+      case UpdateKind.olderHost:
+        if (!mounted || _olderHostTold) return;
+        _olderHostTold = true; // not again after an automatic reconnect
+        final version = u.text == null ? '' : ' (${u.text})';
+        _notice(SnackBar(
+          key: const Key('older-host'),
+          content: Text('The shared computer has an older Cipher Desk$version than this device. '
+              'Some things may not work yet. Update it when you are next to it.'),
+          duration: const Duration(seconds: 10),
+          showCloseIcon: true,
         ));
       case UpdateKind.filesCancelled:
         if (!mounted) return;

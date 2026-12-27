@@ -71,6 +71,9 @@ pub enum UpdateKind {
     Pointer,
     /// The remote computer moved its mouse pointer to `x`, `y`.
     PointerAt,
+    /// Share screen: the computer has an older Cipher Desk than this device;
+    /// `text` = its version, if it said so.
+    OlderHost,
 }
 
 /// Something the UI should show. Only the fields named for its `kind` are set.
@@ -1440,6 +1443,12 @@ fn drive_loop(
                         x,
                         y,
                         ..SessionUpdate::new(UpdateKind::PointerAt)
+                    });
+                }
+                SessionEvent::OlderHost { version } => {
+                    send(SessionUpdate {
+                        text: version,
+                        ..SessionUpdate::new(UpdateKind::OlderHost)
                     });
                 }
                 SessionEvent::Ended(None) => return Drive::Ended(None),
