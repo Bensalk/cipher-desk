@@ -119,13 +119,13 @@ void main() {
     });
 
     /// Steps the drawn pointer makes on a 144 Hz screen while the hand moves
-    /// evenly, 3 pixels every 8.4 ms, and [arrives] says when a place comes.
-    List<double> steps(double Function(double sent) arrives) {
+    /// evenly, 3 pixels every [every] ms, and [arrives] says when a place comes.
+    List<double> steps(double Function(double sent) arrives, {double every = 8.4}) {
       final g = PointerGlide();
       final places = <(double, int)>[];
       var last = 0.0;
       for (var n = 0; n < 1000; n++) {
-        final t = arrives(n * 8.4);
+        final t = arrives(n * every);
         if (t > last) last = t;
         places.add((last, n * 3));
       }
@@ -145,6 +145,30 @@ void main() {
     }
 
     const even = 3 / 8.4 * 1000 / 144;
+
+    test('a line with gaps now and then, also with a slower mouse: hardly a stop', () {
+      for (final every in [8.4, 12.0, 16.5]) {
+        // Every 400 ms the line brings nothing for 100 ms.
+        final s = steps((sent) {
+          final into = sent % 400;
+          return into < 100 ? sent - into + 100 : sent;
+        }, every: every)
+            .skip(144) // it has to notice first
+            .toList();
+        final usual = 3 / every * 1000 / 144;
+        final stops = s.where((step) => step < usual / 4).length;
+        expect(stops / s.length, lessThan(0.02), reason: 'every $every ms');
+        expect(s.reduce(math.max), lessThan(usual * 2.5), reason: 'every $every ms');
+      }
+    });
+
+    test('an even line: no later than before', () {
+      final g = PointerGlide();
+      for (var n = 0; n < 500; n++) {
+        g.moved(n, 0, ms(n * 8.4));
+        expect(g.behind(ms(n * 8.4)), lessThan(17));
+      }
+    });
 
     test('places that come in bunches: hardly a stop and no jump', () {
       for (final every in [30, 50, 100]) {

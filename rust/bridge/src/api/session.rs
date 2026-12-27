@@ -860,8 +860,11 @@ fn run(
 
     let session = loop {
         match connect(params(pin.clone())) {
-            Ok(s) => {
+            Ok(mut s) => {
                 s.woken_by(wake);
+                if *share_screen {
+                    s.keep_line_awake();
+                }
                 break s;
             }
             Err(ConnectFailure::CertificateNeedsApproval { fingerprint }) => {
@@ -890,8 +893,11 @@ fn run(
         }
     };
     let connect_again = || {
-        connect(params(pin.clone())).map(|s| {
+        connect(params(pin.clone())).map(|mut s| {
             s.woken_by(wake);
+            if *share_screen {
+                s.keep_line_awake();
+            }
             Remote::Rdp(Box::new(s))
         })
     };

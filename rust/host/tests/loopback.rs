@@ -1563,6 +1563,25 @@ fn the_viewer_gets_the_pointer_beside_the_picture() {
         wait_for(&mut s, "moved", 1),
         [SessionEvent::PointerAt { x: 300, y: 100 }]
     );
+    // While it goes on, small messages keep the viewer's line awake: they are
+    // no input, and the session goes on as before.
+    s.keep_line_awake();
+    let before = r.inputs.lock().expect("inputs").len();
+    for step in 1..=60 {
+        set(300 + step, 100, Some(1));
+        assert_eq!(
+            wait_for(&mut s, "on its way", 1).last(),
+            Some(&SessionEvent::PointerAt {
+                x: 300 + u16::try_from(step).expect("small"),
+                y: 100
+            })
+        );
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    set(300, 100, Some(1));
+    wait_for(&mut s, "back", 1);
+    assert!(s.signs_of_life() > 20, "{}", s.signs_of_life());
+    assert_eq!(r.inputs.lock().expect("inputs").len(), before);
     set(300, 100, None);
     assert_eq!(
         wait_for(&mut s, "hidden", 1),

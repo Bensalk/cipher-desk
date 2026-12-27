@@ -220,8 +220,67 @@ pub struct Session {
     video: Option<VideoWatch>,
     /// Where this device's time goes per video picture (timing summary).
     loop_stats: LoopStats,
+    /// Small messages while someone moves the mouse at the host.
+    awake: LineAwake,
     /// Writes changes of this device's connection to the log.
     _line: crate::line::Watch,
+}
+
+/// While this device sends nothing, its Wi-Fi or mobile line rests in between
+/// and hands over what arrived all at once, so the pointer someone moves at the
+/// host would stop and jump. So this device sends something small meanwhile.
+/// Only to a Cipher Desk host (see [`Session::keep_line_awake`]).
+#[derive(Default)]
+struct LineAwake {
+    allowed: bool,
+    /// When the host last told where its mouse is.
+    moved: Option<std::time::Instant>,
+    sent: Option<std::time::Instant>,
+    /// For the log: since when, and how many messages.
+    since: Option<std::time::Instant>,
+    count: u32,
+}
+
+impl LineAwake {
+    /// Between two messages (the session loop may take a little longer).
+    const EVERY: std::time::Duration = std::time::Duration::from_millis(18);
+    /// The line may rest this long after the last movement.
+    const RESTS: std::time::Duration = std::time::Duration::from_secs(2);
+
+    fn moved(&mut self, now: std::time::Instant) {
+        if self.allowed {
+            self.moved = Some(now);
+            self.since.get_or_insert(now);
+        }
+    }
+
+    /// Whether a message is due now.
+    fn due(&mut self, now: std::time::Instant) -> bool {
+        let Some(moved) = self.moved else {
+            return false;
+        };
+        if now.saturating_duration_since(moved) >= Self::RESTS {
+            if let Some(since) = self.since.take() {
+                tracing::info!(
+                    "line kept awake for the mouse of the other computer: {} small messages in {:.1} s",
+                    self.count,
+                    now.saturating_duration_since(since).as_secs_f64()
+                );
+            }
+            self.moved = None;
+            self.count = 0;
+            return false;
+        }
+        if self
+            .sent
+            .is_some_and(|sent| now.saturating_duration_since(sent) < Self::EVERY)
+        {
+            return false;
+        }
+        self.sent = Some(now);
+        self.count += 1;
+        true
+    }
 }
 
 /// Where the viewer's time goes while video plays, for a summary line in
@@ -420,6 +479,7 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         clip,
         slow_notes: (None, 0),
         loop_stats: LoopStats::default(),
+        awake: LineAwake::default(),
         video,
         _line: crate::line::watch(Some(addr.ip())),
     })
@@ -897,6 +957,12 @@ impl Session {
             return (events, true);
         }
         let started = std::time::Instant::now();
+        if self.awake.due(started) {
+            if let Err(err) = self.send_sign_of_life() {
+                self.end(&mut events, Some(err));
+                return (events, true);
+            }
+        }
         let mut caught_up = false;
         let pictures_before = self.video_pictures_done();
         while started.elapsed() < POLL_BUDGET {
@@ -992,6 +1058,7 @@ impl Session {
             // Its places arrive every few milliseconds, so waiting for a quiet
             // moment would show them in bunches and the pointer would jerk.
             if matches!(events.last(), Some(SessionEvent::PointerAt { .. })) {
+                self.awake.moved(std::time::Instant::now());
                 break;
             }
             // The mouse moved or a key was pressed: that goes out first.
@@ -1011,6 +1078,29 @@ impl Session {
         }
         self.loop_stats.maybe_log();
         (events, caught_up)
+    }
+
+    /// The host is a Cipher Desk host: it may get small messages that keep this
+    /// device's line awake while someone moves the mouse there. Other hosts
+    /// could answer each with a whole new picture.
+    pub fn keep_line_awake(&mut self) {
+        self.awake.allowed = true;
+    }
+
+    /// How many of those messages went out since the mouse there last rested.
+    #[must_use]
+    pub fn signs_of_life(&self) -> u32 {
+        self.awake.count
+    }
+
+    /// Tells the host to go on sending pictures, which it does anyway: hosts of
+    /// every version take it without doing anything, and it isn't input.
+    fn send_sign_of_life(&mut self) -> Result<(), ConnectionError> {
+        let message = self
+            .stage
+            .encode_suppress_output(Some(self.size()))
+            .map_err(|_| ConnectionError::Unexpected)?;
+        self.write(&message)
     }
 
     /// From now on `wake` ends the waiting in [`Self::poll`].
@@ -2269,6 +2359,25 @@ mod tests {
         assert!(parts
             .iter()
             .all(|p| overlap(p, &screen).as_ref() == Some(p)));
+    }
+
+    #[test]
+    fn the_line_is_kept_awake_only_while_the_mouse_there_moves() {
+        use super::LineAwake;
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut awake = LineAwake::default();
+        awake.moved(at(0));
+        assert!(!awake.due(at(0)), "another kind of host");
+        awake.allowed = true;
+        assert!(!awake.due(at(0)), "nobody moved it");
+        awake.moved(at(0));
+        let sent = (0..5000).filter(|ms| awake.due(at(*ms))).count();
+        assert!((100..=112).contains(&sent), "{sent} in two seconds");
+        assert!(!awake.due(at(6000)));
+        awake.moved(at(7000));
+        assert!(awake.due(at(7000)));
     }
 
     #[test]

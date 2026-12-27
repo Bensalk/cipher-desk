@@ -179,19 +179,27 @@ class RemotePointer {
 /// It sends one about every 8 ms, but the line often brings none for a moment
 /// and then several at once; drawn as they come, the pointer would stop and
 /// jump. So each place gets its turn: they are shown in the rhythm they were
-/// sent in, a little later. After an uneven moment the pointer stays that bit
-/// behind and catches up slowly.
+/// sent in, a little later. On an uneven line the pointer stays as far behind
+/// as the longest gaps need, so the next gap is not seen; on an even line it
+/// follows at once.
 class PointerGlide {
-  /// Between two places that wait (ms): slightly less than the remote computer
-  /// takes, so what has piled up melts away.
+  /// Between two places that wait (ms) on an even line: slightly less than the
+  /// remote computer takes, so what has piled up melts away.
   static const _beat = 7.7;
+
+  /// The slowest rhythm (ms) taken for the hand's own.
+  static const _slowest = 17.0;
 
   /// Everything is shown this much later (ms), so the next place is usually
   /// here before the pointer has arrived at the last one.
   static const _later = 16.0;
 
-  /// With more than this waiting (ms) the pointer goes faster.
-  static const _enough = 90.0;
+  /// A longer time without a place (ms) is a rest of the hand.
+  static const _rest = 400.0;
+
+  /// The longest gap and the least that waited are kept this long (ms), up to
+  /// twice.
+  static const _window = 1500.0;
 
   final ListQueue<_Way> _ways = ListQueue();
   double _atX = 0, _atY = 0;
@@ -199,6 +207,21 @@ class PointerGlide {
 
   /// When the last place has its turn (ms).
   double? _last;
+
+  /// When the last place came (ms).
+  double _came = 0;
+
+  /// The rhythm lately: time and places, older ones count less and less.
+  double _time = _beat * 20, _places = 20;
+
+  /// How far behind the pointer usually is (ms), for after a rest.
+  double _usual = 0;
+
+  /// In this window and the one before: the least that still waited when a
+  /// place came, and the longest gap that ended with several places at once.
+  double _windowFrom = 0;
+  double _least = double.infinity, _leastBefore = double.infinity;
+  double _gap = 0, _longest = 0, _longestBefore = 0;
 
   /// Whether there is still some way to go.
   bool get going => _ways.isNotEmpty;
@@ -210,18 +233,65 @@ class PointerGlide {
     return math.max(0, last + _later - now.inMicroseconds / 1000);
   }
 
+  /// When a place that comes at [came] has its turn, after the one at [last].
+  double _turn(double came, double last) {
+    final gap = came - _came;
+    _came = came;
+    final waiting = last - came;
+    if (gap > _rest) {
+      _newWindow(came);
+      _leastBefore = double.infinity;
+      _longestBefore = 0;
+      _gap = 0;
+      return math.max(last, came + math.min(_usual, 100));
+    }
+    _time = _time * 0.95 + gap;
+    _places = _places * 0.95 + 1;
+    _usual += (math.max(0, waiting) - _usual) * 0.03;
+    if (came - _windowFrom > _window) _newWindow(came);
+    _least = math.min(_least, waiting);
+    if (gap > 3) {
+      _gap = gap;
+    } else if (_gap > 24) {
+      // Several at once after a gap: that was the line, not the hand.
+      _longest = math.max(_longest, _gap);
+    }
+    final longest = math.max(_longest, _longestBefore);
+    var beat = _beat;
+    var enough = 90.0;
+    if (longest > 0) {
+      beat = (_time / _places).clamp(_beat, _slowest);
+      enough = math.min(200, 60 + longest);
+      final least = math.min(_least, _leastBefore);
+      if (least > 8) {
+        beat *= 1 - math.min(0.08, (least - 8) / 300);
+      } else if (least < 4) {
+        beat *= 1.03;
+      }
+    }
+    // Too far behind: faster.
+    if (waiting > enough) beat *= math.max(0.25, 1 - (waiting - enough) / 100);
+    return math.max(came, last + beat);
+  }
+
+  void _newWindow(double from) {
+    _windowFrom = from;
+    _leastBefore = _least;
+    _least = double.infinity;
+    _longestBefore = _longest;
+    _longest = 0;
+  }
+
   /// The remote computer moved the pointer to ([x], [y]).
   void moved(int x, int y, Duration now) {
     final came = now.inMicroseconds / 1000;
     final last = _last;
     if (last == null) {
       jump(x, y);
-      _last = came;
+      _last = _came = came;
       return;
     }
-    final waiting = last - came;
-    final beat = _beat * (1 - (waiting - _enough) / _enough).clamp(0.25, 1.0);
-    final turn = math.max(came, last + beat);
+    final turn = _turn(came, last);
     _ways.add(_Way(
       begins: math.max(last, turn - _later),
       ends: turn,

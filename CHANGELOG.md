@@ -2,6 +2,14 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.65 (27 Dec 2026) — test build
+
+### Changed
+- **The mouse of the shared computer itself moves more evenly on the viewing device.** While it moves, the viewing device sends tiny messages, so its Wi-Fi or mobile line doesn't rest and hand over the movements in bunches. This ends 2 seconds after the last movement and only happens with Share screen. On an uneven line the pointer is also shown a little later (up to about 0.2 seconds), which hides the gaps. Only the viewing device needs this version; your own mouse, touch and typing are unchanged.
+
+### Removed
+- Android: the request to keep the Wi-Fi awake from v1.2.64, and its permission (WAKE_LOCK). It didn't help.
+
 ## v1.2.64 (27 Dec 2026) — test build
 
 ### Changed
