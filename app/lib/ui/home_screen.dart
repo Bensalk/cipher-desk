@@ -8,11 +8,14 @@ import '../src/rust/api/pins.dart';
 import '../src/rust/api/store.dart';
 import '../state/persistence.dart';
 import '../state/profiles.dart';
+import '../state/received_list.dart';
 import '../state/settings.dart';
 import '../state/share.dart';
+import '../state/view_memory.dart';
 import 'connection_form.dart';
 import 'connection_methods.dart';
 import 'error_banner.dart';
+import 'received_screen.dart';
 import 'session_screen.dart';
 import 'settings_screen.dart';
 import 'share_screen.dart';
@@ -243,10 +246,19 @@ class _HomeScreenState extends State<HomeScreen> {
     widget.store.remove(p.id);
     // Remove everything kept for this connection: saved password and trusted certificate.
     await PasswordVault.delete(p.id);
+    final paths = await _appPaths();
+    ViewMemory(paths.views).forget(p.id);
     if (!shared) {
-      final paths = await _appPaths();
       forgetCertificate(pinsPath: paths.pins, host: p.host, port: p.port);
     }
+  }
+
+  Future<void> _showReceived() async {
+    final paths = await _appPaths();
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => ReceivedScreen(list: ReceivedList.at(paths.received))),
+    );
   }
 
   Widget _connections() {
@@ -268,7 +280,14 @@ class _HomeScreenState extends State<HomeScreen> {
                       onChanged: (v) => setState(() => _query = v),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    key: const Key('button-received'),
+                    tooltip: 'Received files',
+                    icon: const Icon(Icons.download_done_outlined),
+                    onPressed: _showReceived,
+                  ),
+                  const SizedBox(width: 4),
                   StatusChip(state: _state),
                 ],
               ),

@@ -23,6 +23,8 @@ class AppPaths {
   String get settings => '$dir${Platform.pathSeparator}settings.json';
   String get pins => '$dir${Platform.pathSeparator}certificate_pins.json';
   String get touchPointer => '$dir${Platform.pathSeparator}touch_pointer.json';
+  String get views => '$dir${Platform.pathSeparator}views.json';
+  String get received => '$dir${Platform.pathSeparator}received.json';
 
   static Future<AppPaths> resolve() async {
     final portableDir = portableDataDir();

@@ -2392,7 +2392,7 @@ dependencies = [
 
 [[package]]
 name = "rdpv-core"
-version = "1.2.67"
+version = "1.2.68"
 dependencies = [
  "bytes",
  "ironrdp-blocking",
@@ -2435,7 +2435,7 @@ dependencies = [
 
 [[package]]
 name = "rdpv-media"
-version = "1.2.67"
+version = "1.2.68"
 dependencies = [
  "ironrdp-egfx",
  "ndk",

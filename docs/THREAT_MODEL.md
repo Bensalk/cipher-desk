@@ -125,6 +125,7 @@ connection outcomes (no content, no passwords) for the user's own reference.
 | R-16 | The connection library keeps every message a viewer sends while sign-in is finishing in memory, without a limit of its own | The sign-in must finish within 30 seconds, which caps how much can pile up; the viewer first needs the password or, with "Ask to connect" on, the public ask sign-in; the worst case is that sharing restarts. Fixing it needs a change in the upstream library |
 | R-17 | "Always allow this device" (ask to connect) recognises a device by its Tailscale address | Offered only for Tailscale addresses, which Tailscale ties to one device's keys; forgotten when "Ask to connect" is turned off |
 | R-18 | On Android, files copied from the remote computer are kept in `Download/Cipher Desk`, where other apps the person has allowed to see their files can read them | That is what makes them usable (the app's own folder can't be opened on the device). Only finished files from the Received folder go there, nothing is opened without a tap, and they stay until the person deletes them |
+| R-19 | The list of received files keeps the names of the last 100 files, with date and connection name, in the app's private data folder | Names only, never contents; it is not part of exports or problem reports, and *Clear this list* empties it |
 
 ## 5a. Share screen (Cipher Desk Host) and VNC
 

@@ -102,6 +102,14 @@ void main() {
           names.add(saved!.name);
         }
       }
+      // One the person deleted meanwhile, or somebody else's, is not opened.
+      const gone = SavedFile(
+        uri: 'content://media/external/downloads/999999999',
+        name: 'gone.txt',
+        type: 'text/plain',
+      );
+      expect(await ReceivedFiles.open(gone), isFalse);
+      expect(await ReceivedFiles.share([gone]), isFalse);
       expect(names[0], name);
       expect(names[1], isNot(names[0]));
       expect(names[2], names[0], reason: 'a folder keeps its own names');

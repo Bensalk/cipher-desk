@@ -2,6 +2,7 @@
 // and a real mouse, against a stand-in for the Rust side that writes it down.
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
@@ -14,6 +15,7 @@ import 'package:cipher_desk/src/rust/api/session.dart';
 import 'package:cipher_desk/src/rust/api/store.dart' show ConnectionMethod;
 import 'package:cipher_desk/src/rust/frb_generated.dart';
 import 'package:cipher_desk/state/profiles.dart';
+import 'package:cipher_desk/state/received_list.dart';
 import 'package:cipher_desk/ui/session_screen.dart';
 
 class FakeSession implements RdpSession {
@@ -108,15 +110,15 @@ void main() {
 
   /// A connected session with a 640x400 screen. [pointer]: the computer sends
   /// its pointer's shape (8x8, tip at 2,3) beside the picture.
-  Future<FakeSession> open(WidgetTester t, {bool pointer = true}) async {
+  Future<FakeSession> open(WidgetTester t, {bool pointer = true, String dir = '/nowhere'}) async {
     t.view.physicalSize = const Size(1280, 800);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    await t.pumpWidget(const MaterialApp(
+    await t.pumpWidget(MaterialApp(
       home: SessionScreen(
-        pinsPath: '/nowhere/pins.json',
+        pinsPath: '$dir/pins.json',
         password: 'x',
-        profile: ConnectionProfile(
+        profile: const ConnectionProfile(
           id: 'test',
           name: 'Test computer',
           host: 'pc.example.com',
@@ -345,6 +347,46 @@ void main() {
     s.updates.add(update(UpdateKind.olderHost));
     await settle(t);
     expect(find.textContaining('older Cipher Desk'), findsNothing);
+    await close(t);
+  });
+
+  testWidgets('the chosen view is there again next time', (t) async {
+    final dir = Directory.systemTemp.createTempSync('session_view_test');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final button = find.byKey(const Key('button-view-mode'));
+    String view() => t.widget<PopupMenuButton<dynamic>>(button).tooltip!;
+    await open(t, dir: dir.path);
+    final first = view();
+    await t.tap(button);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Stretch to fill'));
+    await t.pumpAndSettle();
+    expect(view(), isNot(first));
+    await close(t);
+    api.session = FakeSession();
+    await open(t, dir: dir.path);
+    expect(view(), 'View: Stretch to fill');
+    await close(t);
+  });
+
+  testWidgets('a received file is put on the list', (t) async {
+    final dir = Directory.systemTemp.createTempSync('session_received_test');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    const channel = MethodChannel('rdpv/received');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) async => {'uri': 'content://media/1', 'name': 'a (1).txt', 'type': 'text/plain'},
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final s = await open(t, dir: dir.path);
+    s.updates.add(update(UpdateKind.fileReceived, text: 'a.txt', label: '/private/Received/a.txt'));
+    await settle(t);
+    final paths = Directory(dir.path).listSync().map((f) => f.path.split(Platform.pathSeparator).last);
+    expect(paths, contains('received.json'));
+    final item = ReceivedList('${dir.path}${Platform.pathSeparator}received.json').items.single;
+    expect(item.name, 'a (1).txt');
+    expect(item.from, 'Test computer');
     await close(t);
   });
 

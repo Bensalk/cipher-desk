@@ -89,9 +89,9 @@ class ReceivedFiles(private val activity: Activity) {
         return mapOf("uri" to uri.toString(), "name" to (name ?: source.name), "type" to type)
     }
 
-    /** Opens a saved file with the app the person chooses; false: no app can. */
+    /** Opens a saved file with the app the person chooses; false: no app can, or it is gone. */
     fun open(uri: String, type: String): Boolean {
-        val address = ours(uri) ?: return false
+        val address = ours(uri)?.takeIf(::exists) ?: return false
         return start(
             Intent(Intent.ACTION_VIEW).setDataAndType(address, type)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
@@ -100,7 +100,7 @@ class ReceivedFiles(private val activity: Activity) {
 
     /** Android's share sheet for saved files. */
     fun share(uris: List<String>, types: List<String>): Boolean {
-        val addresses = uris.mapNotNull(::ours)
+        val addresses = uris.mapNotNull(::ours).filter(::exists)
         if (addresses.isEmpty() || addresses.size != uris.size) return false
         val send = if (addresses.size == 1) {
             Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, addresses.first())
@@ -119,6 +119,17 @@ class ReceivedFiles(private val activity: Activity) {
     /** Only addresses [save] gave out. */
     private fun ours(uri: String): Uri? =
         Uri.parse(uri).takeIf { it.scheme == "content" && it.authority == MediaStore.AUTHORITY }
+
+    /** Whether the file is still there: the person may have deleted it since. */
+    private fun exists(address: Uri): Boolean = try {
+        activity.contentResolver
+            .query(address, arrayOf(MediaStore.MediaColumns._ID), null, null, null)
+            ?.use { it.moveToFirst() } ?: false
+    } catch (e: SecurityException) {
+        false
+    } catch (e: IllegalArgumentException) {
+        false
+    }
 
     private fun start(intent: Intent): Boolean = try {
         activity.startActivity(intent)

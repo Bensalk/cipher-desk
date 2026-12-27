@@ -37,7 +37,10 @@ import '../src/rust/api/info.dart' show coreSummary;
 import '../src/rust/api/log.dart' as rust_log;
 import '../src/rust/api/pins.dart';
 import '../src/rust/api/session.dart';
+import '../state/persistence.dart' show AppPaths;
+import '../state/received_list.dart';
 import '../state/touch_pointer_setting.dart';
+import '../state/view_memory.dart';
 import '../src/rust/api/store.dart' show ConnectionMethod;
 import '../state/lockout_tracker.dart';
 import '../state/profiles.dart';
@@ -45,6 +48,7 @@ import 'built_in_keyboard.dart';
 import 'connection_methods.dart';
 import 'error_banner.dart';
 import 'picture_quality.dart';
+import 'received_screen.dart';
 import 'status_chip.dart';
 
 /// The remote desktop size to ask for, in pixels (even numbers).
@@ -392,7 +396,14 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   // off = fit the whole screen with correct proportions.
   // Phones and tablets have so many small pixels that an unenlarged picture
   // would fill only part of the screen.
-  _ViewMode _view = _isAndroid ? _ViewMode.fit : _ViewMode.shrink;
+  late _ViewMode _view = _rememberedView() ?? _viewOrder.first;
+
+  /// The app's own files, beside the trusted certificates.
+  late final AppPaths _paths = AppPaths(File(widget.pinsPath).parent.path);
+
+  /// The view last chosen for this connection.
+  _ViewMode? _rememberedView() =>
+      _ViewMode.values.asNameMap()[ViewMemory(_paths.views).of(widget.profile.id)];
 
   /// Screen pixels per logical pixel, for "Original size" (one remote pixel
   /// on one screen pixel).
@@ -585,6 +596,28 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     ));
   }
 
+  /// For the list of received files.
+  void _noteReceived(String name, String place, {String type = ''}) =>
+      ReceivedList.at(_paths.received).add(ReceivedItem(
+        name: name,
+        place: place,
+        when: DateTime.now(),
+        from: widget.profile.displayName,
+        type: type,
+      ));
+
+  Future<void> _showReceived() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ReceivedScreen(
+          list: ReceivedList.at(_paths.received),
+          onCopied: (sequence) => _ownFileSeq = _fileSeq = sequence,
+        ),
+      ),
+    );
+    if (mounted) _refocus();
+  }
+
   /// Files that arrived close together, now in Download/Cipher Desk.
   final List<SavedFile> _savedFiles = [];
 
@@ -593,6 +626,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// share it right away.
   Future<void> _moveToDownloads(String path, String name) async {
     final saved = await ReceivedFiles.save(path);
+    if (saved != null) _noteReceived(saved.name, saved.uri, type: saved.type);
     if (!mounted) return;
     if (saved == null) {
       _notice(SnackBar(
@@ -768,7 +802,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                 label: 'Turn on now',
                 onPressed: () {
                   widget.onClipboardModeChanged?.call(ClipboardMode.both);
-                  Navigator.of(context).pop(true);
+                  // (The list of received files may be open on top.)
+                  final here = ModalRoute.of(context);
+                  Navigator.of(context)
+                    ..popUntil((r) => r == here)
+                    ..pop(true);
                 },
               ),
       ));
@@ -960,6 +998,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             unawaited(_moveToDownloads(path, name));
             return;
           }
+          _noteReceived(name, path);
           _putReceivedOnClipboard(path);
         }
         _notice(SnackBar(
@@ -2075,6 +2114,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         initialValue: _view,
         onSelected: (v) => setState(() {
           _view = v;
+          ViewMemory(_paths.views).keep(widget.profile.id, v.name);
           _zoom = 1;
           _pan = Offset.zero;
           _refocus();
@@ -2216,6 +2256,12 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                 color: _sendsClipboard ? null : Theme.of(context).disabledColor,
               ),
               onPressed: _sendsClipboard ? _sendFiles : _explainSendOff,
+            ),
+            IconButton(
+              key: const Key('button-received-session'),
+              tooltip: 'Received files',
+              icon: const Icon(Icons.download_done_outlined),
+              onPressed: _showReceived,
             ),
             IconButton(
               key: const Key('button-report-problem-keys'),

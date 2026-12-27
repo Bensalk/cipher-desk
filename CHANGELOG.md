@@ -2,6 +2,12 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.68 (28 Dec 2026) — test build
+
+### Added
+- **The view is remembered for each connection** (*Fit to screen*, *Original size* and so on), on every device separately.
+- **A list of received files**: the last 100 files copied from other computers, with date and connection. The button is beside the search box and in the session's panel. On Android a tap opens a file, and it can be shared; on Windows it can be put on the clipboard again until a newer copy replaces it. Clearing the list deletes no files.
+
 ## v1.2.67 (27 Dec 2026) — test build
 
 ### Added

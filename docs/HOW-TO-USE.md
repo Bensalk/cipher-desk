@@ -141,6 +141,7 @@ computer itself.
 - **Phones and tablets** get a landscape desktop (up to 1920×1080); turn the device
   sideways for the biggest view. The picture is enlarged to fit the screen; the view
   button in the top bar has the other sizes.
+- **View:** the size you choose with the view button is remembered for each connection.
 - **Clipboard** (if allowed): icons in the title bar show the active direction. On
   Android, text you copy on the phone is sent when you return to the app or tap *Send
   clipboard*. Text copied on the remote computer appears in this device's clipboard too.
@@ -158,6 +159,10 @@ computer itself.
 - **Files copied to an Android device** (Share screen) go to **Download/Cipher Desk**, where
   the Files app shows them; the message has buttons to open or share them. A file with
   the same name is never replaced: the new one gets a number.
+- **List of received files:** the button with the arrow and tick, beside the search box on
+  the first page and in the session's panel, shows the last 100 files with date and
+  connection. On Android tap one to open it; on Windows *Copy* puts it on the clipboard
+  again, until a newer copy replaces it. *Clear this list* deletes no files.
 - **Network drops:** the app reconnects by itself (up to 3 tries) to the same computer
   with the same certificate. It never retries a wrong password.
 - **Idle:** sessions end after 30 minutes without input (change it in Settings).
