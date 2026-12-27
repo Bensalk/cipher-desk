@@ -56,8 +56,16 @@ struct Inner {
     receive_dir_str: String,
     /// Files currently offered to the viewer, indexed as advertised.
     outgoing: Mutex<Vec<xfer::Outgoing>>,
+    /// What they were made from, and how far the viewer has got with them.
+    sending: Mutex<(Vec<PathBuf>, xfer::SendProgress)>,
+    /// Files that were being sent when the connection broke.
+    half_sent: Mutex<Option<xfer::HalfSent>>,
     /// Files and folders arriving from the viewer, in pieces.
     receiving: Mutex<Option<xfer::Receiver>>,
+    /// A copy that was arriving when the connection broke.
+    unfinished: Arc<Mutex<xfer::Unfinished>>,
+    /// Who is connected.
+    viewer: Viewer,
     /// Largest text accepted from the viewer, in bytes of UTF-16.
     max_bytes: usize,
     /// Clipboard sequence number right after we put received files on it, so
@@ -89,10 +97,26 @@ struct Inner {
     text_cached_ms: AtomicU64,
 }
 
+/// Who is connected, as far as a broken file copy is concerned.
+#[derive(Clone, Default)]
+pub(crate) struct Viewer {
+    pub peer: crate::limiter::Peer,
+    /// Whether the viewer goes on with a copy after a break.
+    pub goes_on: Arc<AtomicBool>,
+}
+
+impl Viewer {
+    /// Its address, if a broken copy goes on with it.
+    fn goes_on_with(&self) -> Option<String> {
+        self.goes_on.load(Ordering::SeqCst).then(|| self.peer.ip())
+    }
+}
+
 impl HostClipboard {
     /// `max_bytes` caps text accepted from the viewer (bytes of UTF-16).
     /// `receive_dir` is where files the viewer sends are written.
-    pub fn new(
+    pub(crate) fn new(
+        viewer: Viewer,
         events: std::sync::mpsc::Sender<HostEvent>,
         receive_dir: PathBuf,
         max_bytes: usize,
@@ -106,7 +130,11 @@ impl HostClipboard {
                 receive_dir,
                 receive_dir_str,
                 outgoing: Mutex::new(Vec::new()),
+                sending: Mutex::default(),
+                half_sent: Mutex::new(None),
                 receiving: Mutex::new(None),
+                unfinished: Arc::default(),
+                viewer,
                 max_bytes,
                 own_seq: AtomicU32::new(0),
                 own_write_ms: AtomicU64::new(0),
@@ -136,25 +164,63 @@ impl ClipHandle {
     /// Offers these local files to the viewer, which downloads them. Files that
     /// are missing or too large are skipped; if none qualify, nothing is sent.
     pub fn offer_files(&self, paths: Vec<PathBuf>) {
-        let files = with_file_rights(|| xfer::offer(&paths)).unwrap_or_default();
-        if files.is_empty() {
-            return;
-        }
-        let descriptors: Vec<FileDescriptor> = files.iter().map(|o| o.descriptor.clone()).collect();
-        if let Ok(mut out) = self.inner.outgoing.lock() {
-            *out = files;
-        }
-        self.inner
-            .send(ClipboardMessage::SendInitiateFileCopy(descriptors));
+        self.inner.offer(paths, None);
     }
 }
 
 impl Inner {
+    /// Whether a copy that broke off waits for its viewer.
+    fn copy_waits(&self) -> bool {
+        self.unfinished.lock().map(|u| u.waits()).unwrap_or(true)
+    }
+
     fn send(&self, msg: ClipboardMessage) {
         if let Ok(guard) = self.sender.lock() {
             if let Some(tx) = guard.as_ref() {
                 let _ = tx.send(ServerEvent::Clipboard(msg));
             }
+        }
+    }
+
+    /// Offers these files to the viewer. `before`: how far they had got when
+    /// the connection broke. Returns whether any could be offered.
+    fn offer(&self, paths: Vec<PathBuf>, before: Option<xfer::SendProgress>) -> bool {
+        let files = with_file_rights(|| xfer::offer(&paths)).unwrap_or_default();
+        if files.is_empty() {
+            return false;
+        }
+        let descriptors: Vec<FileDescriptor> = files.iter().map(|o| o.descriptor.clone()).collect();
+        if let Ok(mut s) = self.sending.lock() {
+            let mut progress = xfer::SendProgress::new(&files);
+            if let Some(before) = before {
+                progress.go_on_from(before);
+            }
+            *s = (paths, progress);
+        }
+        if let Ok(mut out) = self.outgoing.lock() {
+            *out = files;
+        }
+        self.send(ClipboardMessage::SendInitiateFileCopy(descriptors));
+        true
+    }
+
+    /// The viewer is back: offers the files of a broken copy once more.
+    fn offer_the_rest(&self) -> bool {
+        let half = self.half_sent.lock().ok().and_then(|mut h| h.take());
+        let (Some(half), Some(viewer)) = (half, self.viewer.goes_on_with()) else {
+            return false;
+        };
+        let Some((paths, before)) = half.again(&viewer) else {
+            return false;
+        };
+        tracing::info!("host clip: offering the files of the broken copy again");
+        self.offer(paths, Some(before))
+    }
+
+    /// The copy `rx` is over.
+    fn receive_over(&self, rx: &xfer::Receiver) {
+        if let (Some(viewer), Ok(mut u)) = (self.viewer.goes_on_with(), self.unfinished.lock()) {
+            u.over(rx.items().to_vec(), &viewer);
         }
     }
 
@@ -170,8 +236,9 @@ impl Inner {
             }
             xfer::Step::Done(top_level) => {
                 tracing::info!(count = top_level.len(), "host clip: file receive done");
-                if let Ok(mut r) = self.receiving.lock() {
-                    *r = None;
+                let over = self.receiving.lock().ok().and_then(|mut r| r.take());
+                if let Some(rx) = over {
+                    self.receive_over(&rx);
                 }
                 let done: Vec<PathBuf> = top_level.into_iter().filter(|p| p.exists()).collect();
                 if done.is_empty() {
@@ -224,6 +291,7 @@ impl CliprdrBackendFactory for HostClipboard {
     fn build_cliprdr_backend(&self) -> Box<dyn CliprdrBackend> {
         Box::new(Backend {
             inner: Arc::clone(&self.inner),
+            connected: None,
             poller: None,
             text_poller: None,
         })
@@ -249,7 +317,7 @@ fn is_echo_of_our_write(write_ms: u64, now_ms: u64) -> bool {
 /// when it cannot be told what the clipboard holds now.
 fn forget_received_if_gone(inner: &Inner) {
     let busy = inner.receiving.lock().map(|r| r.is_some()).unwrap_or(true);
-    if busy {
+    if busy || inner.copy_waits() {
         return;
     }
     let files =
@@ -428,23 +496,15 @@ fn offer_copied_files(inner: &Inner, refresh: bool) -> bool {
         last.1 = now;
         save_last_sent(&inner.receive_dir, &paths);
     }
-    let files = with_file_rights(|| xfer::offer(&paths)).unwrap_or_default();
-    if files.is_empty() {
+    let count = paths.len();
+    if !inner.offer(paths, None) {
         tracing::info!(
-            count = paths.len(),
+            count,
             "host clip: clipboard has files but none could be offered (too large or missing?)"
         );
         return false;
     }
-    let descriptors: Vec<FileDescriptor> = files.iter().map(|o| o.descriptor.clone()).collect();
-    tracing::info!(
-        count = descriptors.len(),
-        "offering host clipboard files to viewer"
-    );
-    if let Ok(mut out) = inner.outgoing.lock() {
-        *out = files;
-    }
-    inner.send(ClipboardMessage::SendInitiateFileCopy(descriptors));
+    tracing::info!(count, "offering host clipboard files to viewer");
     true
 }
 
@@ -668,6 +728,9 @@ fn spawn_fast_text_poller(inner: Arc<Inner>) -> Poller {
 /// leave, which stops the poller.
 struct Backend {
     inner: Arc<Inner>,
+    /// Since when the clipboard works on this connection, until the viewer
+    /// offers its first files.
+    connected: Option<std::time::Instant>,
     poller: Option<Poller>,
     text_poller: Option<Poller>,
 }
@@ -682,11 +745,27 @@ ironrdp_core::impl_as_any!(Backend);
 
 impl Drop for Backend {
     fn drop(&mut self) {
-        // A copy still arriving when the viewer leaves can never finish: drop
-        // it now, which deletes its half-written file (see xfer::Receiver).
-        if let Ok(mut r) = self.inner.receiving.lock() {
-            if r.take().is_some() {
+        // A copy still arriving when the viewer leaves is kept for a while, if
+        // that viewer can go on with it. Else it is dropped, which deletes its
+        // half-written file (see xfer::Receiver).
+        let viewer = self.inner.viewer.goes_on_with();
+        let half = self.inner.receiving.lock().ok().and_then(|mut r| r.take());
+        match (half, &viewer) {
+            (Some(rx), Some(viewer)) => {
+                xfer::keep_for_a_while(&self.inner.unfinished, rx, viewer);
+            }
+            (Some(_), None) => {
                 tracing::info!("host clip: unfinished file copy dropped (viewer left)");
+            }
+            (None, _) => {}
+        }
+        if let (Some(viewer), Ok(mut s)) = (&viewer, self.inner.sending.lock()) {
+            let (paths, progress) = std::mem::take(&mut *s);
+            if let Some(half) = xfer::HalfSent::of(&paths, &progress, viewer) {
+                tracing::info!("host clip: files were being sent; kept to go on later");
+                if let Ok(mut h) = self.inner.half_sent.lock() {
+                    *h = Some(half);
+                }
             }
         }
         // Not joined: the threads may be mid-sleep and will exit on their own.
@@ -718,7 +797,11 @@ impl CliprdrBackend for Backend {
         tracing::info!("host clip: clipboard channel ready, starting poller");
         // Clean up leftover files from previous sessions so the Received
         // folder doesn't accumulate duplicates across connections.
-        cleanup_received_dir(&self.inner.receive_dir);
+        // (An unfinished copy stays: its viewer may be back to go on.)
+        self.connected = Some(std::time::Instant::now());
+        if !self.inner.copy_waits() {
+            cleanup_received_dir(&self.inner.receive_dir);
+        }
         if self.poller.is_none() {
             self.poller = Some(spawn_poller(Arc::clone(&self.inner)));
         }
@@ -729,6 +812,10 @@ impl CliprdrBackend for Backend {
         // advertise text. Without this, files copied before the viewer
         // connects are invisible to the viewer (the poller only detects
         // changes, so a pre-existing CF_HDROP is never sent).
+        // First of all the files of a copy that broke off.
+        if self.inner.offer_the_rest() {
+            return;
+        }
         if !offer_copied_files(&self.inner, true) {
             advertise(&self.inner);
         }
@@ -797,13 +884,23 @@ impl CliprdrBackend for Backend {
                 return;
             };
             // A new copy replaces one still arriving, and the files of
-            // earlier copies (so names stay plain, no "(2)").
+            // earlier copies (so names stay plain, no "(2)"). One that broke
+            // off goes on.
             *r = None;
-            let removed = xfer::clear_received(&self.inner.receive_dir);
-            if removed > 0 {
-                tracing::info!(removed, "host clip: cleared earlier received files");
-            }
-            let (rx, step) = xfer::Receiver::start(items, clip_data_id, &self.inner.receive_dir);
+            let Ok(mut unfinished) = self.inner.unfinished.lock() else {
+                return;
+            };
+            let (rx, step) = match unfinished.begin(
+                items,
+                clip_data_id,
+                &self.inner.receive_dir,
+                self.inner.viewer.goes_on_with().as_deref(),
+                self.connected.take(),
+            ) {
+                xfer::Begin::New(rx, step) | xfer::Begin::Rest(rx, step) => (rx, step),
+                xfer::Begin::Over => return,
+            };
+            drop(unfinished);
             tracing::info!(
                 file_count = rx.file_count(),
                 total_bytes = rx.total_bytes,
@@ -879,6 +976,11 @@ impl CliprdrBackend for Backend {
                 FileContentsResponse::new_size_response(request.stream_id, size)
             }
             Some(xfer::FileContentsAnswer::Data(bytes)) => {
+                if let (Ok(index), Ok(mut s)) =
+                    (usize::try_from(request.index), self.inner.sending.lock())
+                {
+                    s.1.on_piece(index, request.position, bytes.len() as u64);
+                }
                 tracing::info!(
                     stream_id = request.stream_id,
                     len = bytes.len(),

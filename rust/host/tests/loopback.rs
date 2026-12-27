@@ -1565,7 +1565,7 @@ fn the_viewer_gets_the_pointer_beside_the_picture() {
     );
     // While it goes on, small messages keep the viewer's line awake: they are
     // no input, and the session goes on as before.
-    s.keep_line_awake();
+    s.host_is_cipher_desk();
     let before = r.inputs.lock().expect("inputs").len();
     for step in 1..=60 {
         set(300 + step, 100, Some(1));
@@ -1644,5 +1644,211 @@ fn every_place_of_the_hosts_own_mouse_is_shown_at_once() {
     }
     mover.join().expect("mover");
     assert!(places > 20, "only {places} places");
+    s.disconnect();
+}
+
+/// A line between the viewer and the Host that a test can cut.
+#[cfg(windows)]
+struct Line {
+    port: u16,
+    now: Arc<Mutex<Vec<std::net::TcpStream>>>,
+    /// Bytes to the Host and to the viewer since the last cut.
+    moved: [Arc<std::sync::atomic::AtomicU64>; 2],
+}
+
+#[cfg(windows)]
+impl Line {
+    fn to(host: u16) -> Self {
+        use std::io::{Read as _, Write as _};
+        use std::net::{Shutdown, TcpListener, TcpStream};
+        let listener = TcpListener::bind("127.0.0.1:0").expect("line");
+        let port = listener.local_addr().expect("address").port();
+        let now = Arc::new(Mutex::new(Vec::new()));
+        let moved: [Arc<std::sync::atomic::AtomicU64>; 2] = [Arc::default(), Arc::default()];
+        let (streams, counts) = (Arc::clone(&now), moved.clone());
+        std::thread::spawn(move || {
+            for viewer in listener.incoming().flatten() {
+                let Ok(host) = TcpStream::connect(("127.0.0.1", host)) else {
+                    continue;
+                };
+                let copy = |s: &TcpStream| s.try_clone().expect("clone");
+                streams
+                    .lock()
+                    .expect("streams")
+                    .extend([copy(&viewer), copy(&host)]);
+                let ways = [(copy(&viewer), copy(&host)), (host, viewer)];
+                for ((mut from, mut to), count) in ways.into_iter().zip(counts.clone()) {
+                    std::thread::spawn(move || {
+                        let mut buf = [0; 16 * 1024];
+                        while let Ok(n @ 1..) = from.read(&mut buf) {
+                            count.fetch_add(n as u64, std::sync::atomic::Ordering::SeqCst);
+                            if to.write_all(&buf[..n]).is_err() {
+                                break;
+                            }
+                        }
+                        let _ = to.shutdown(Shutdown::Both);
+                    });
+                }
+            }
+        });
+        Self { port, now, moved }
+    }
+
+    fn cut(&self) {
+        for s in self.now.lock().expect("streams").drain(..) {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        }
+        for m in &self.moved {
+            m.store(0, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+/// Files go on where they stopped when the connection breaks half-way, in
+/// both directions; a copy cancelled meanwhile does not come back.
+#[cfg(windows)]
+#[test]
+fn a_file_copy_goes_on_after_the_connection_broke() {
+    use rdpv_core::session::Session;
+    const SIZE: usize = 60_000_000;
+    let r = start();
+    let line = Line::to(r.port);
+    let here = tempfile::tempdir().expect("dir");
+    let received = here.path().join("Received");
+    let bytes: Vec<u8> = (0..SIZE as u32).map(|i| (i / 7 % 253) as u8).collect();
+    let file = here.path().join("big.bin");
+    std::fs::write(&file, &bytes).expect("file");
+    let open = || {
+        let mut p = params(line.port, &r.password, Some(r.fingerprint.clone()));
+        p.clipboard = rdpv_core::clipboard::ClipboardPolicy {
+            local_to_host: true,
+            host_to_local: true,
+            max_bytes: 1024 * 1024,
+        };
+        p.receive_dir = Some(received.clone());
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            match connect(p) {
+                Ok(mut s) => {
+                    s.host_is_cipher_desk();
+                    return s;
+                }
+                Err(f) => assert!(Instant::now() < deadline, "connect failed: {f:?}"),
+            }
+            std::thread::sleep(Duration::from_millis(300));
+            p = params(line.port, &r.password, Some(r.fingerprint.clone()));
+            p.clipboard = rdpv_core::clipboard::ClipboardPolicy {
+                local_to_host: true,
+                host_to_local: true,
+                max_bytes: 1024 * 1024,
+            };
+            p.receive_dir = Some(received.clone());
+        }
+    };
+    let wait = |s: &mut Session, what: &str, done: &mut dyn FnMut(&SessionEvent) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            assert!(Instant::now() < deadline, "{what}: never happened");
+            for e in s.poll().0 {
+                if done(&e) {
+                    return;
+                }
+                assert!(!matches!(e, SessionEvent::Ended(_)), "{what}: ended");
+            }
+        }
+    };
+    let quiet = |s: &mut Session, long: u64| {
+        let until = Instant::now() + Duration::from_secs(long);
+        let mut got = Vec::new();
+        while Instant::now() < until {
+            got.extend(s.poll().0.into_iter().filter(|e| {
+                !matches!(
+                    e,
+                    SessionEvent::Updated(_)
+                        | SessionEvent::Pointer(_)
+                        | SessionEvent::PointerAt { .. }
+                        | SessionEvent::RemoteClipboardText(_)
+                )
+            }));
+        }
+        got
+    };
+    let moved = |way: usize| line.moved[way].load(std::sync::atomic::Ordering::SeqCst);
+    let half = |p: u8| (30..90).contains(&p);
+
+    // To the Host.
+    let mut s = open();
+    quiet(&mut s, 2);
+    s.send_files(vec![file.clone()]).expect("send");
+    wait(
+        &mut s,
+        "half sent",
+        &mut |e| matches!(e, SessionEvent::SendProgress { percent, .. } if half(*percent)),
+    );
+    line.cut();
+    drop(s);
+    let mut s = open();
+    // The app offers this device's text right after connecting: it must not
+    // end the copy.
+    s.offer_local_clipboard("some text".into()).expect("text");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        assert!(Instant::now() < deadline, "never arrived at the Host");
+        s.poll();
+        if let Ok(HostEvent::FileReceived { name }) = r.events.try_recv() {
+            assert_eq!(name, "big.bin");
+            break;
+        }
+    }
+    let there = r._dir.path().join("Received").join("big.bin");
+    assert!(std::fs::read(&there).expect("arrived") == bytes, "differs");
+    assert!(moved(0) < SIZE as u64 * 8 / 10, "sent again: {}", moved(0));
+
+    // To the viewer.
+    r._host.send_files(vec![file.clone()]);
+    wait(
+        &mut s,
+        "half received",
+        &mut |e| matches!(e, SessionEvent::FileProgress { percent, .. } if half(*percent)),
+    );
+    line.cut();
+    drop(s);
+    let mut s = open();
+    let mut arrived = None;
+    wait(&mut s, "the rest", &mut |e| {
+        if let SessionEvent::FileReceived { path, .. } = e {
+            arrived = Some(path.clone());
+        }
+        arrived.is_some()
+    });
+    let path = arrived.expect("path");
+    assert!(std::fs::read(path).expect("arrived") == bytes, "differs");
+    assert!(moved(1) < SIZE as u64 * 8 / 10, "sent again: {}", moved(1));
+
+    // Cancelled while the connection is gone, both ways.
+    r._host.send_files(vec![file.clone()]);
+    wait(
+        &mut s,
+        "half received again",
+        &mut |e| matches!(e, SessionEvent::FileProgress { percent, .. } if half(*percent)),
+    );
+    line.cut();
+    drop(s);
+    assert!(rdpv_core::session::cancel_waiting_copy());
+    let mut s = open();
+    let after = quiet(&mut s, 5);
+    assert!(after.is_empty(), "came back: {after:?}");
+    s.send_files(vec![file]).expect("send");
+    wait(
+        &mut s,
+        "half sent again",
+        &mut |e| matches!(e, SessionEvent::SendProgress { percent, .. } if half(*percent)),
+    );
+    line.cut();
+    drop(s);
+    assert!(rdpv_core::session::cancel_waiting_copy());
+    let mut s = open();
+    let after = quiet(&mut s, 5);
+    assert!(after.is_empty(), "sent again: {after:?}");
     s.disconnect();
 }

@@ -863,7 +863,7 @@ fn run(
             Ok(mut s) => {
                 s.woken_by(wake);
                 if *share_screen {
-                    s.keep_line_awake();
+                    s.host_is_cipher_desk();
                 }
                 break s;
             }
@@ -896,7 +896,7 @@ fn run(
         connect(params(pin.clone())).map(|mut s| {
             s.woken_by(wake);
             if *share_screen {
-                s.keep_line_awake();
+                s.host_is_cipher_desk();
             }
             Remote::Rdp(Box::new(s))
         })
@@ -1025,6 +1025,9 @@ fn pause(rx: &Receiver<Command>, d: Duration) -> Option<Option<ConnectionError>>
             Ok(Command::Disconnect(reason)) => return Some(reason),
             Err(RecvTimeoutError::Disconnected) => return Some(None),
             Err(RecvTimeoutError::Timeout) => return None,
+            Ok(Command::CancelIncomingFiles) => {
+                rdpv_core::session::cancel_waiting_copy();
+            }
             // Typing, clicks and clipboard offers during the outage are dropped.
             Ok(_) => {}
         }
@@ -1036,6 +1039,9 @@ fn pending_disconnect(rx: &Receiver<Command>) -> Option<Option<ConnectionError>>
     loop {
         match rx.try_recv() {
             Ok(Command::Disconnect(reason)) => return Some(reason),
+            Ok(Command::CancelIncomingFiles) => {
+                rdpv_core::session::cancel_waiting_copy();
+            }
             Ok(_) => {}
             Err(mpsc::TryRecvError::Empty) => return None,
             Err(mpsc::TryRecvError::Disconnected) => return Some(None),

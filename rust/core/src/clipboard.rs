@@ -71,9 +71,11 @@ impl Default for ClipboardPolicy {
 /// Something the clipboard channel reported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ClipAction {
-    /// The channel is ready, or the host asked for our format list:
+    /// The host asked for our format list:
     /// advertise what this device can offer.
     AdvertiseLocal,
+    /// The channel is ready: from now on files can be offered too.
+    Ready,
     /// The host's clipboard changed; `has_text` if plain text is available.
     RemoteChanged { has_text: bool },
     /// The host wants our clipboard data in this format.
@@ -130,7 +132,7 @@ impl CliprdrBackend for QueueBackend {
     }
 
     fn on_ready(&mut self) {
-        self.push(ClipAction::AdvertiseLocal);
+        self.push(ClipAction::Ready);
     }
 
     fn on_request_format_list(&mut self) {
@@ -253,7 +255,7 @@ mod tests {
         assert_eq!(
             got,
             vec![
-                ClipAction::AdvertiseLocal,
+                ClipAction::Ready,
                 ClipAction::RemoteChanged { has_text: true },
                 ClipAction::RemoteChanged { has_text: false },
             ]

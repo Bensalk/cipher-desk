@@ -155,12 +155,15 @@ fn add_entry(out: &mut Vec<Outgoing>, path: &Path, name: &str, relative: Option<
     };
     if meta.is_file() {
         let size = meta.len();
+        let mut descriptor = FileDescriptor::new(name)
+            .with_file_size(size)
+            .with_attributes(ClipboardFileAttributes::ARCHIVE);
+        // Tells the other side whether it is still the same file.
+        if let Some(time) = meta.modified().ok().and_then(windows_time) {
+            descriptor = descriptor.with_last_write_time(time);
+        }
         out.push(Outgoing {
-            descriptor: with_path(
-                FileDescriptor::new(name)
-                    .with_file_size(size)
-                    .with_attributes(ClipboardFileAttributes::ARCHIVE),
-            ),
+            descriptor: with_path(descriptor),
             path: path.to_path_buf(),
             size,
             is_dir: false,
@@ -193,6 +196,17 @@ fn add_entry(out: &mut Vec<Outgoing>, path: &Path, name: &str, relative: Option<
             add_entry(out, &child.path(), child_name, Some(&inner));
         }
     }
+}
+
+/// A time the way Windows counts it: steps of 100 ns since 1601.
+fn windows_time(time: std::time::SystemTime) -> Option<u64> {
+    const TO_1970: u64 = 11_644_473_600;
+    let since = time.duration_since(std::time::UNIX_EPOCH).ok()?;
+    since
+        .as_secs()
+        .checked_add(TO_1970)?
+        .checked_mul(10_000_000)?
+        .checked_add(u64::from(since.subsec_nanos() / 100))
 }
 
 /// Reads up to `len` bytes (at most [`MAX_SERVE`]) of `path` from `position`,
@@ -325,6 +339,8 @@ pub struct RemoteItem {
     /// `None` if the sender did not say.
     pub size: Option<u64>,
     pub is_dir: bool,
+    /// When the file was last changed (Windows time), if the sender said.
+    pub modified: Option<u64>,
 }
 
 impl RemoteItem {
@@ -336,6 +352,7 @@ impl RemoteItem {
             is_dir: d
                 .attributes
                 .is_some_and(|a| a.contains(ClipboardFileAttributes::DIRECTORY)),
+            modified: d.last_write_time.filter(|t| *t != 0),
         }
     }
 }
@@ -365,6 +382,30 @@ struct Current {
     on_the_way: std::collections::VecDeque<(u32, u32)>,
     /// Pieces that arrived before an older one (kept until it is written).
     early: std::collections::HashMap<u32, Vec<u8>>,
+    /// After a break: what the file held from here on. It must arrive the same
+    /// again, else it is another file and starts from the beginning.
+    expect: std::collections::VecDeque<u8>,
+}
+
+impl Current {
+    /// Whether these bytes are the ones the file held before the break.
+    fn as_before(&mut self, bytes: &[u8]) -> bool {
+        let n = bytes.len().min(self.expect.len());
+        self.expect.drain(..n).eq(bytes[..n].iter().copied())
+    }
+
+    /// The file from its beginning again.
+    fn start_over(&mut self) -> std::io::Result<()> {
+        use std::io::Seek as _;
+        self.file.set_len(0)?;
+        self.file.rewind()?;
+        self.done = 0;
+        self.asked_to = 0;
+        self.on_the_way.clear();
+        self.early.clear();
+        self.expect.clear();
+        Ok(())
+    }
 }
 
 /// Receives a copied set of files and folders into a folder, one file at a
@@ -473,6 +514,16 @@ impl Receiver {
                 break;
             };
             cur.on_the_way.pop_front();
+            if !cur.as_before(&bytes) {
+                tracing::info!("copy: the file is not the same any more; it starts again");
+                self.received = self.received.saturating_sub(cur.done);
+                self.reported = 0;
+                if cur.start_over().is_err() {
+                    self.abandon();
+                    return Some(self.advance());
+                }
+                break;
+            }
             if write_piece(&mut cur.file, &bytes).is_err() {
                 self.abandon();
                 return Some(self.advance());
@@ -531,6 +582,68 @@ impl Receiver {
         None
     }
 
+    /// What is being copied.
+    pub fn items(&self) -> &[RemoteItem] {
+        &self.items
+    }
+
+    /// The connection is gone: keeps what is here, to go on later. `None`
+    /// when it could not be told later whether these are the same files.
+    fn pause(mut self, from: &str) -> Option<HalfCopy> {
+        let known = |i: &RemoteItem| i.is_dir || (i.size.is_some() && i.modified.is_some());
+        if !self.items.iter().all(known) {
+            return None;
+        }
+        let cur = self.current.take()?;
+        Some(HalfCopy {
+            from: from.to_owned(),
+            stopped: std::time::Instant::now(),
+            left: Some(Left {
+                index: cur.index,
+                part: cur.part,
+                dest: cur.dest,
+                done: cur.done,
+                items: std::mem::take(&mut self.items),
+                dests: std::mem::take(&mut self.dests),
+                top_level: std::mem::take(&mut self.top_level),
+                total_bytes: self.total_bytes,
+                received: self.received,
+            }),
+        })
+    }
+
+    /// Goes on where [`Self::pause`] stopped. `None` (and the copy is
+    /// deleted) if its unfinished file can't be used.
+    fn go_on(mut half: HalfCopy, data_id: Option<u32>) -> Option<(Self, Step)> {
+        let (file, done, expect) = half.left.as_ref().and_then(Left::reopen)?;
+        let left = half.left.take()?;
+        let mut r = Self {
+            next: left.index + 1,
+            received: left.received.saturating_sub(left.done - done),
+            current: Some(Current {
+                index: left.index,
+                size: left.items.get(left.index).and_then(|i| i.size),
+                part: left.part,
+                dest: left.dest,
+                file,
+                done,
+                asked_to: done,
+                on_the_way: std::collections::VecDeque::new(),
+                early: std::collections::HashMap::new(),
+                expect,
+            }),
+            items: left.items,
+            dests: left.dests,
+            top_level: left.top_level,
+            data_id,
+            total_bytes: left.total_bytes,
+            reported: 0,
+            pace: Pace::new(),
+        };
+        let step = Step::Request(r.requests());
+        Some((r, step))
+    }
+
     /// Drops the file being received.
     fn abandon(&mut self) {
         if let Some(cur) = self.current.take() {
@@ -574,6 +687,7 @@ impl Receiver {
                 asked_to: 0,
                 on_the_way: std::collections::VecDeque::new(),
                 early: std::collections::HashMap::new(),
+                expect: std::collections::VecDeque::new(),
             });
             return Step::Request(self.requests());
         }
@@ -634,6 +748,244 @@ fn write_piece(file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
 impl Drop for Receiver {
     fn drop(&mut self) {
         self.abandon();
+    }
+}
+
+/// How long an unfinished copy is kept after the connection broke.
+pub const KEEP_HALF: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// The end of an unfinished file that is compared before a copy goes on.
+const COMPARE: u64 = 64 * 1024;
+/// Files offered this soon after connecting are the last copy once more: too
+/// soon for somebody to copy them anew.
+const JUST_CONNECTED: std::time::Duration = std::time::Duration::from_secs(4);
+/// A copy the other side stopped asking for this long before the connection
+/// broke was given up there.
+const GIVEN_UP: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// A copy that stopped half-way because the connection broke. Dropping it
+/// deletes everything it had written.
+struct HalfCopy {
+    /// The computer it came from.
+    from: String,
+    stopped: std::time::Instant,
+    /// `None` once it goes on.
+    left: Option<Left>,
+}
+
+struct Left {
+    items: Vec<RemoteItem>,
+    dests: Vec<Option<PathBuf>>,
+    top_level: Vec<PathBuf>,
+    index: usize,
+    part: PathBuf,
+    dest: PathBuf,
+    done: u64,
+    total_bytes: u64,
+    received: u64,
+}
+
+impl Left {
+    /// Opens the unfinished file a little before its end, and gives what it
+    /// held from there on.
+    fn reopen(&self) -> Option<(std::fs::File, u64, std::collections::VecDeque<u8>)> {
+        use std::io::{Read as _, Seek as _, SeekFrom};
+        let mut file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(&self.part)
+            .ok()?;
+        if file.metadata().ok()?.len() < self.done {
+            return None;
+        }
+        let from = self.done.saturating_sub(COMPARE);
+        file.seek(SeekFrom::Start(from)).ok()?;
+        let mut held = vec![0; usize::try_from(self.done - from).ok()?];
+        file.read_exact(&mut held).ok()?;
+        file.set_len(from).ok()?;
+        file.seek(SeekFrom::Start(from)).ok()?;
+        Some((file, from, held.into()))
+    }
+}
+
+impl Drop for HalfCopy {
+    fn drop(&mut self) {
+        let Some(left) = self.left.take() else {
+            return;
+        };
+        let _ = std::fs::remove_file(&left.part);
+        // Files of it that were finished already: nobody was told of them.
+        for path in left.top_level {
+            let is_dir = std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir());
+            let _ = if is_dir {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+        }
+    }
+}
+
+/// Remembers, from one connection to the next, a copy that was arriving.
+#[derive(Default)]
+pub struct Unfinished {
+    half: Option<HalfCopy>,
+    /// The last copy that is over (finished or cancelled), from whom, and
+    /// when. The other side may not know and offer it again.
+    over: Option<(Vec<RemoteItem>, String, std::time::Instant)>,
+}
+
+/// What [`Unfinished::begin`] made of an offer.
+pub enum Begin {
+    New(Receiver, Step),
+    /// The rest of a copy that stopped half-way.
+    Rest(Receiver, Step),
+    /// Already finished or cancelled here.
+    Over,
+}
+
+impl Unfinished {
+    /// Files are offered by `from` (`None`: a computer that never goes on
+    /// with a copy): goes on with the unfinished copy if it is the same one,
+    /// else starts a new one, which replaces everything in `dir`. `connected`
+    /// says since when this connection is there, for its first offer.
+    pub fn begin(
+        &mut self,
+        items: Vec<RemoteItem>,
+        data_id: Option<u32>,
+        dir: &Path,
+        from: Option<&str>,
+        connected: Option<std::time::Instant>,
+    ) -> Begin {
+        let items: Vec<RemoteItem> = items.into_iter().take(MAX_ITEMS).collect();
+        if let Some(from) = from {
+            let again = self.over.as_ref().is_some_and(|(over, whose, when)| {
+                *over == items && whose == from && when.elapsed() < KEEP_HALF + 2 * GIVEN_UP
+            });
+            if again && connected.is_some_and(|c| c.elapsed() < JUST_CONNECTED) {
+                tracing::info!("copy: offered again, but it is already over here");
+                return Begin::Over;
+            }
+        }
+        self.over = None;
+        if let Some(half) = self.half.take() {
+            let same = from == Some(half.from.as_str())
+                && half.stopped.elapsed() < KEEP_HALF
+                && half.left.as_ref().is_some_and(|l| l.items == items);
+            if same {
+                if let Some((rx, step)) = Receiver::go_on(half, data_id) {
+                    tracing::info!(
+                        done = rx.received,
+                        total = rx.total_bytes,
+                        "copy: goes on after the connection broke"
+                    );
+                    return Begin::Rest(rx, step);
+                }
+            } else {
+                tracing::info!("copy: the unfinished one is replaced by another");
+                drop(half);
+            }
+        }
+        let removed = clear_received(dir);
+        if removed > 0 {
+            tracing::info!(removed, "copy: cleared earlier received files");
+        }
+        let (rx, step) = Receiver::start(items, data_id, dir);
+        Begin::New(rx, step)
+    }
+
+    /// The connection broke while `rx` was receiving from `from`.
+    pub fn keep(&mut self, rx: Receiver, from: &str) {
+        let (done, total) = (rx.received, rx.total_bytes);
+        self.half = rx.pause(from);
+        if self.half.is_some() {
+            tracing::info!(done, total, "copy: stopped half-way, kept to go on later");
+        }
+    }
+
+    /// The copy of these files is over: finished, or cancelled here.
+    pub fn over(&mut self, items: Vec<RemoteItem>, from: &str) {
+        self.over = Some((items, from.to_owned(), std::time::Instant::now()));
+    }
+
+    /// Cancels the unfinished copy, if there is one.
+    pub fn cancel(&mut self) -> bool {
+        let Some(half) = self.half.take() else {
+            return false;
+        };
+        if let Some(left) = &half.left {
+            self.over(left.items.clone(), &half.from);
+        }
+        true
+    }
+
+    /// Whether an unfinished copy waits.
+    pub fn waits(&self) -> bool {
+        self.half.is_some()
+    }
+
+    /// Deletes an unfinished copy nobody came back for.
+    fn tidy(&mut self) {
+        if self
+            .half
+            .as_ref()
+            .is_some_and(|h| h.stopped.elapsed() >= KEEP_HALF)
+        {
+            tracing::info!("copy: the unfinished one is deleted, nobody came back for it");
+            self.half = None;
+        }
+    }
+}
+
+/// [`Unfinished::keep`], and deletes it after [`KEEP_HALF`].
+pub fn keep_for_a_while(
+    unfinished: &std::sync::Arc<std::sync::Mutex<Unfinished>>,
+    rx: Receiver,
+    from: &str,
+) {
+    let Ok(mut u) = unfinished.lock() else { return };
+    u.keep(rx, from);
+    if !u.waits() {
+        return;
+    }
+    let later = std::sync::Arc::clone(unfinished);
+    let timer = std::thread::Builder::new()
+        .name("half-copy".to_owned())
+        .spawn(move || {
+            std::thread::sleep(KEEP_HALF + std::time::Duration::from_secs(1));
+            if let Ok(mut u) = later.lock() {
+                u.tidy();
+            }
+        });
+    if timer.is_err() {
+        // Nobody would delete it.
+        u.half = None;
+    }
+}
+
+/// Files this side was sending when the connection broke.
+pub struct HalfSent {
+    /// The computer they went to.
+    to: String,
+    paths: Vec<PathBuf>,
+    progress: SendProgress,
+    stopped: std::time::Instant,
+}
+
+impl HalfSent {
+    /// `None` if the other side had them all, or had given up.
+    pub fn of(paths: &[PathBuf], progress: &SendProgress, to: &str) -> Option<Self> {
+        progress.stopped_half_way().then(|| Self {
+            to: to.to_owned(),
+            paths: paths.to_vec(),
+            progress: progress.clone(),
+            stopped: std::time::Instant::now(),
+        })
+    }
+
+    /// Connected to `to` again: what to offer once more, and how far it had
+    /// got.
+    pub fn again(self, to: &str) -> Option<(Vec<PathBuf>, SendProgress)> {
+        (self.to == to && self.stopped.elapsed() < KEEP_HALF).then_some((self.paths, self.progress))
     }
 }
 
@@ -794,7 +1146,7 @@ impl OpenFile {
 /// How far the host has got copying files this device offered (it pulls each
 /// file in pieces, so this device only sees the requests). Reports every couple
 /// of percent, like receiving does.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SendProgress {
     /// Size of each offered file (0 for folders), by offer index.
     sizes: Vec<u64>,
@@ -802,6 +1154,8 @@ pub struct SendProgress {
     /// Furthest byte of each file the host has taken so far.
     taken: Vec<u64>,
     reported: Option<u8>,
+    /// When the last piece was taken.
+    last: Option<std::time::Instant>,
 }
 
 impl SendProgress {
@@ -815,7 +1169,23 @@ impl SendProgress {
             taken: vec![0; sizes.len()],
             sizes,
             reported: None,
+            last: None,
         }
+    }
+
+    /// The same files are offered again after a break: goes on counting.
+    pub fn go_on_from(&mut self, before: Self) {
+        if before.sizes == self.sizes {
+            *self = before;
+        }
+    }
+
+    /// The connection broke now: whether the other side may still miss
+    /// something. The last pieces may have been lost on the way.
+    fn stopped_half_way(&self) -> bool {
+        self.total > 0
+            && self.reported.is_some()
+            && self.last.is_some_and(|t| t.elapsed() < GIVEN_UP)
     }
 
     /// Whether the host has started taking the files and not finished yet.
@@ -834,6 +1204,7 @@ impl SendProgress {
             self.taken.iter_mut().for_each(|t| *t = 0);
             self.reported = None;
         }
+        self.last = Some(std::time::Instant::now());
         let end = position.saturating_add(len).min(self.sizes[index]);
         if end > self.taken[index] {
             self.taken[index] = end;
@@ -1110,18 +1481,21 @@ mod tests {
                 relative_path: None,
                 size: Some(1),
                 is_dir: false,
+                modified: None,
             },
             RemoteItem {
                 name: "x".into(),
                 relative_path: Some("ok\\..".into()),
                 size: Some(1),
                 is_dir: false,
+                modified: None,
             },
             RemoteItem {
                 name: "CON".into(),
                 relative_path: None,
                 size: Some(1),
                 is_dir: false,
+                modified: None,
             },
         ];
         let (_rx, step) = Receiver::start(items, None, &dst);
@@ -1138,12 +1512,14 @@ mod tests {
                 relative_path: None,
                 size: Some(10),
                 is_dir: false,
+                modified: None,
             },
             RemoteItem {
                 name: "b.bin".into(),
                 relative_path: None,
                 size: Some(3),
                 is_dir: false,
+                modified: None,
             },
         ];
         let (mut rx, step) = Receiver::start(items, None, &dst);
@@ -1172,6 +1548,7 @@ mod tests {
             relative_path: None,
             size: Some(size),
             is_dir: false,
+            modified: None,
         }];
         let (mut rx, step) = Receiver::start(items, None, &dst);
         let Step::Request(reqs) = step else {
@@ -1213,6 +1590,196 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(dst);
+    }
+
+    /// Answers `step` from `offered` until `stop` pieces were taken (true) or
+    /// the copy is done (the top-level results).
+    fn feed(
+        rx: &mut Receiver,
+        step: Step,
+        offered: &[Outgoing],
+        stop: usize,
+    ) -> Option<Vec<PathBuf>> {
+        let mut queue = std::collections::VecDeque::new();
+        let mut next = Some(step);
+        let mut taken = 0;
+        loop {
+            match next {
+                Some(Step::Done(top)) => return Some(top),
+                Some(Step::Request(reqs)) => queue.extend(reqs),
+                None => {}
+            }
+            if taken == stop {
+                return None;
+            }
+            taken += 1;
+            let r = queue.pop_front().expect("something asked for");
+            let Some(FileContentsAnswer::Data(d)) = answer(offered, &r) else {
+                panic!("no answer")
+            };
+            next = rx.on_data(r.stream_id, Some(&d));
+        }
+    }
+
+    fn list(offered: &[Outgoing]) -> Vec<RemoteItem> {
+        offered
+            .iter()
+            .map(|o| RemoteItem::from_descriptor(&o.descriptor))
+            .collect()
+    }
+
+    /// Two files, the second one half copied from "pc" when the line breaks.
+    fn broken(tag: &str) -> (PathBuf, PathBuf, Vec<u8>, Unfinished) {
+        let (src, dst) = (
+            tempfile_dir(&format!("{tag}-src")),
+            tempfile_dir(&format!("{tag}-dst")),
+        );
+        let big: Vec<u8> = (0..1_500_000u32)
+            .map(|i| (i.wrapping_mul(i) % 251) as u8)
+            .collect();
+        std::fs::create_dir_all(src.join("P")).expect("dir");
+        std::fs::write(src.join("P/a.txt"), b"first").expect("a");
+        std::fs::write(src.join("P/b.bin"), &big).expect("b");
+        let offered = offer(&[src.join("P")]);
+        let mut u = Unfinished::default();
+        let Begin::New(mut rx, step) = u.begin(list(&offered), None, &dst, Some("pc"), None) else {
+            panic!("nothing to go on with yet")
+        };
+        assert_eq!(feed(&mut rx, step, &offered, 9), None);
+        assert!(rx.received > 300_000, "{}", rx.received);
+        u.keep(rx, "pc");
+        assert!(u.waits());
+        (src, dst, big, u)
+    }
+
+    fn position(step: &Step) -> u64 {
+        match step {
+            Step::Request(r) => r[0].position,
+            Step::Done(_) => panic!("already done"),
+        }
+    }
+
+    #[test]
+    fn a_broken_copy_goes_on_where_it_stopped() {
+        let (src, dst, big, mut u) = broken("rest");
+        let offered = offer(&[src.join("P")]);
+        let now = Some(std::time::Instant::now());
+        // The line breaks a second time soon after, while it still compares.
+        let Begin::Rest(mut rx, step) = u.begin(list(&offered), None, &dst, Some("pc"), now) else {
+            panic!("did not go on")
+        };
+        let from = position(&step);
+        assert!(from > 200_000, "went back to {from}");
+        assert_eq!(feed(&mut rx, step, &offered, 0), None);
+        u.keep(rx, "pc");
+        let Begin::Rest(mut rx, step) = u.begin(list(&offered), None, &dst, Some("pc"), now) else {
+            panic!("did not go on again")
+        };
+        assert!(position(&step) + COMPARE >= from);
+        let top = feed(&mut rx, step, &offered, usize::MAX).expect("done");
+        assert_eq!(top, [dst.join("P")]);
+        assert_eq!(rx.received, big.len() as u64 + 5);
+        assert_eq!(std::fs::read(dst.join("P/a.txt")).expect("a"), b"first");
+        assert_eq!(std::fs::read(dst.join("P/b.bin")).expect("b"), big);
+        assert_eq!(walk(&dst).len(), 3, "nothing else is left");
+
+        // The sender may not know that all of it arrived.
+        let items = rx.items().to_vec();
+        drop(rx);
+        u.over(items, "pc");
+        assert!(matches!(
+            u.begin(list(&offered), None, &dst, Some("pc"), now),
+            Begin::Over
+        ));
+        assert!(dst.join("P/b.bin").exists());
+        // Copied again on purpose, later in the connection: a new copy.
+        let long_ago = std::time::Instant::now().checked_sub(JUST_CONNECTED * 2);
+        assert!(matches!(
+            u.begin(list(&offered), None, &dst, Some("pc"), long_ago),
+            Begin::New(..)
+        ));
+    }
+
+    #[test]
+    fn a_changed_file_or_another_computer_starts_again() {
+        let (src, dst, big, mut u) = broken("changed");
+        let mut other = list(&offer(&[src.join("P")]));
+        other[2].modified = other[2].modified.map(|t| t + 1);
+        assert!(matches!(
+            u.begin(other, None, &dst, Some("pc"), None),
+            Begin::New(..)
+        ));
+        let (src2, dst2, _, mut u) = broken("elsewhere");
+        let offered = offer(&[src2.join("P")]);
+        let Begin::New(rx, step) = u.begin(list(&offered), None, &dst2, Some("laptop"), None)
+        else {
+            panic!("went on with another computer's file")
+        };
+        assert_eq!(position(&step), 0);
+        drop(rx);
+
+        // Name, size and time are the same, but not what is in it.
+        let (src3, dst3, _, mut u) = broken("inside");
+        let wrong: Vec<u8> = big.iter().map(|b| b ^ 1).collect();
+        let offered = offer(&[src3.join("P")]);
+        std::fs::write(src3.join("P/b.bin"), &wrong).expect("b");
+        let Begin::Rest(mut rx, step) = u.begin(list(&offered), None, &dst3, Some("pc"), None)
+        else {
+            panic!("not the same list")
+        };
+        feed(&mut rx, step, &offered, usize::MAX).expect("done");
+        assert_eq!(std::fs::read(dst3.join("P/b.bin")).expect("b"), wrong);
+        assert_eq!(rx.received, big.len() as u64 + 5);
+    }
+
+    #[test]
+    fn a_broken_copy_can_be_cancelled_and_is_not_kept_for_ever() {
+        let (src, dst, _, mut u) = broken("cancel");
+        assert!(u.cancel());
+        assert!(walk(&dst).is_empty(), "everything of it is deleted");
+        assert!(!u.cancel());
+        let items = list(&offer(&[src.join("P")]));
+        let now = Some(std::time::Instant::now());
+        assert!(matches!(
+            u.begin(items, None, &dst, Some("pc"), now),
+            Begin::Over
+        ));
+
+        let (_, dst, _, mut u) = broken("old");
+        u.tidy();
+        assert!(u.waits(), "too early");
+        let Some(before) = std::time::Instant::now().checked_sub(KEEP_HALF) else {
+            return; // this computer was started only just now
+        };
+        u.half.as_mut().expect("half").stopped = before;
+        u.tidy();
+        assert!(!u.waits() && walk(&dst).is_empty());
+    }
+
+    #[test]
+    fn files_are_offered_again_only_if_some_may_be_missing() {
+        let paths = [PathBuf::from("x")];
+        let mut p = SendProgress::new(&offered(&[100, 100]));
+        assert!(HalfSent::of(&paths, &p, "pc").is_none(), "never started");
+        p.on_piece(0, 0, 100);
+        let half = HalfSent::of(&paths, &p, "pc").expect("half sent");
+        assert!(half.again("laptop").is_none());
+        let (again, before) = HalfSent::of(&paths, &p, "pc")
+            .and_then(|h| h.again("pc"))
+            .expect("again");
+        assert_eq!(again, paths);
+        let mut next = SendProgress::new(&offered(&[100, 100]));
+        next.go_on_from(before);
+        assert!(next.in_progress());
+        assert_eq!(next.on_piece(1, 0, 100), Some((100, 200, 200)));
+        // The last piece may not have arrived.
+        assert!(HalfSent::of(&paths, &next, "pc").is_some());
+        // Other files meanwhile: counts from the start.
+        let mut other = SendProgress::new(&offered(&[7]));
+        other.go_on_from(next.clone());
+        assert!(!other.in_progress());
+        next.last = std::time::Instant::now().checked_sub(GIVEN_UP);
+        assert!(HalfSent::of(&paths, &next, "pc").is_none(), "given up");
     }
 
     #[test]

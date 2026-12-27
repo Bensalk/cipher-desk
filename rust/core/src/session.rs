@@ -202,6 +202,62 @@ struct ClipState {
     receiving: Option<crate::xfer::Receiver>,
     /// How far the remote has got copying `outgoing`.
     sending: crate::xfer::SendProgress,
+    /// What `outgoing` was made from.
+    sent_paths: Vec<PathBuf>,
+    /// The address of a Cipher Desk host: a copy goes on after a break.
+    goes_on_with: Option<String>,
+    /// Since when files can be copied on this connection, until the first
+    /// ones are offered.
+    connected: Option<std::time::Instant>,
+    /// Files offered once more hold back this device's text when it is first
+    /// offered: it would end the copy.
+    hold_text: bool,
+}
+
+/// The copy that was arriving, or being sent, when a connection broke. Kept
+/// while the app runs, for [`crate::xfer::KEEP_HALF`].
+static HALF_RECEIVED: std::sync::LazyLock<
+    std::sync::Arc<std::sync::Mutex<crate::xfer::Unfinished>>,
+> = std::sync::LazyLock::new(std::sync::Arc::default);
+static HALF_SENT: std::sync::Mutex<Option<crate::xfer::HalfSent>> = std::sync::Mutex::new(None);
+
+/// Cancels a copy that waits for the connection to come back. Returns
+/// whether there was one.
+pub fn cancel_waiting_copy() -> bool {
+    let sent = HALF_SENT.lock().is_ok_and(|mut h| h.take().is_some());
+    let received = HALF_RECEIVED.lock().is_ok_and(|mut u| u.cancel());
+    if sent || received {
+        tracing::info!("clip: the copy that waited for the connection was cancelled");
+    }
+    sent || received
+}
+
+impl ClipState {
+    /// Files that were being sent to this host when the connection broke.
+    fn half_sent(&self) -> Option<(Vec<PathBuf>, crate::xfer::SendProgress)> {
+        let host = self.goes_on_with.as_deref()?;
+        if !self.policy.local_to_host {
+            return None;
+        }
+        HALF_SENT.lock().ok()?.take()?.again(host)
+    }
+}
+
+impl Drop for ClipState {
+    fn drop(&mut self) {
+        let Some(host) = self.goes_on_with.take() else {
+            return;
+        };
+        if let Some(rx) = self.receiving.take() {
+            crate::xfer::keep_for_a_while(&HALF_RECEIVED, rx, &host);
+        }
+        if let Some(half) = crate::xfer::HalfSent::of(&self.sent_paths, &self.sending, &host) {
+            tracing::info!("clip: files were being sent; they go on after connecting again");
+            if let Ok(mut h) = HALF_SENT.lock() {
+                *h = Some(half);
+            }
+        }
+    }
 }
 
 /// An open RDP session.
@@ -222,6 +278,8 @@ pub struct Session {
     loop_stats: LoopStats,
     /// Small messages while someone moves the mouse at the host.
     awake: LineAwake,
+    /// The host's name or address, as it was given.
+    address: String,
     /// Writes changes of this device's connection to the log.
     _line: crate::line::Watch,
 }
@@ -415,6 +473,10 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
             pieces: crate::xfer::PieceReader::default(),
             sending: crate::xfer::SendProgress::default(),
             receiving: None,
+            sent_paths: Vec::new(),
+            goes_on_with: None,
+            connected: None,
+            hold_text: false,
         })
     } else {
         None
@@ -481,6 +543,7 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         loop_stats: LoopStats::default(),
         awake: LineAwake::default(),
         video,
+        address: endpoint.display(),
         _line: crate::line::watch(Some(addr.ip())),
     })
 }
@@ -1080,11 +1143,16 @@ impl Session {
         (events, caught_up)
     }
 
-    /// The host is a Cipher Desk host: it may get small messages that keep this
-    /// device's line awake while someone moves the mouse there. Other hosts
-    /// could answer each with a whole new picture.
-    pub fn keep_line_awake(&mut self) {
+    /// The host is a Cipher Desk host. It may get small messages that keep this
+    /// device's line awake while someone moves the mouse there (other hosts
+    /// could answer each with a whole new picture), and a file copy goes on
+    /// when the connection broke and is back.
+    pub fn host_is_cipher_desk(&mut self) {
         self.awake.allowed = true;
+        if let Some(clip) = self.clip.as_mut() {
+            clip.goes_on_with = Some(self.address.clone());
+            clip.hold_text = HALF_SENT.lock().is_ok_and(|h| h.is_some());
+        }
     }
 
     /// How many of those messages went out since the mouse there last rested.
@@ -1164,6 +1232,9 @@ impl Session {
             return Ok(ClipboardOffer::Unchanged);
         }
         clip.local_text = Some(text);
+        if std::mem::take(&mut clip.hold_text) {
+            return Ok(ClipboardOffer::Unchanged);
+        }
         if clip.ready {
             self.advertise_local()?;
         }
@@ -1185,20 +1256,34 @@ impl Session {
         let Some(clip) = self.clip.as_mut() else {
             return false;
         };
-        let was_receiving = clip.receiving.take().is_some();
-        if was_receiving {
+        let stopped = clip.receiving.take();
+        let was_receiving = stopped.is_some();
+        if let Some(rx) = stopped {
+            copy_is_over(clip, &rx);
             tracing::info!("clip: file receive cancelled from this side");
         }
         let was_sending = clip.sending.in_progress();
         if was_sending {
             clip.outgoing = std::sync::Arc::default();
+            clip.sent_paths.clear();
             clip.sending = crate::xfer::SendProgress::new(&[]);
             tracing::info!("clip: file send cancelled from this side");
         }
-        was_receiving || was_sending
+        // Just connected again, and the rest not offered yet.
+        let was_waiting = clip.goes_on_with.is_some() && cancel_waiting_copy();
+        was_receiving || was_sending || was_waiting
     }
 
     pub fn send_files(&mut self, paths: Vec<PathBuf>) -> Result<(), ConnectionError> {
+        self.send_files_from(paths, None)
+    }
+
+    /// `before`: how far these files had got when the connection broke.
+    fn send_files_from(
+        &mut self,
+        paths: Vec<PathBuf>,
+        before: Option<crate::xfer::SendProgress>,
+    ) -> Result<(), ConnectionError> {
         tracing::info!(count = paths.len(), "send_files: viewer→host file copy");
         let descriptors = {
             let Some(clip) = self.clip.as_mut() else {
@@ -1218,6 +1303,10 @@ impl Session {
             let descriptors: Vec<FileDescriptor> =
                 files.iter().map(|o| o.descriptor.clone()).collect();
             clip.sending = crate::xfer::SendProgress::new(&files);
+            if let Some(before) = before {
+                clip.sending.go_on_from(before);
+            }
+            clip.sent_paths = paths;
             clip.outgoing = std::sync::Arc::new(files);
             descriptors
         };
@@ -1266,7 +1355,9 @@ impl Session {
                     "clip: file receive done, writing to events"
                 );
                 if let Some(clip) = self.clip.as_mut() {
-                    clip.receiving = None;
+                    if let Some(rx) = clip.receiving.take() {
+                        copy_is_over(clip, &rx);
+                    }
                 }
                 for path in top_level {
                     if path.exists() {
@@ -1402,6 +1493,18 @@ impl Session {
                     clip.ready = true;
                     self.advertise_local()?;
                 }
+                ClipAction::Ready => {
+                    clip.connected = Some(std::time::Instant::now());
+                    let half = clip.half_sent();
+                    clip.hold_text &= half.is_some();
+                    match half {
+                        Some((paths, before)) => {
+                            tracing::info!("clip: offering the files of the broken copy again");
+                            self.send_files_from(paths, Some(before))?;
+                        }
+                        None => self.advertise_local()?,
+                    }
+                }
                 ClipAction::RemoteChanged { has_text } => {
                     tracing::info!(
                         has_text,
@@ -1491,12 +1594,24 @@ impl Session {
                             // A new copy replaces one still arriving, and
                             // the files of earlier copies.
                             clip.receiving = None;
-                            let removed = crate::xfer::clear_received(&dir);
-                            if removed > 0 {
-                                tracing::info!(removed, "clip: cleared earlier received files");
-                            }
-                            let (rx, step) =
-                                crate::xfer::Receiver::start(files, clip_data_id, &dir);
+                            let begin = HALF_RECEIVED
+                                .lock()
+                                .map_err(|_| ConnectionError::Unexpected)?
+                                .begin(
+                                    files,
+                                    clip_data_id,
+                                    &dir,
+                                    clip.goes_on_with.as_deref(),
+                                    clip.connected.take(),
+                                );
+                            let (rx, step) = match begin {
+                                crate::xfer::Begin::New(rx, step) => (rx, step),
+                                crate::xfer::Begin::Rest(rx, step) => {
+                                    clip.receiving = Some(rx);
+                                    return self.receive_step(step, events);
+                                }
+                                crate::xfer::Begin::Over => return Ok(()),
+                            };
                             let count = rx.file_count();
                             tracing::info!(
                                 count,
@@ -1949,7 +2064,7 @@ fn connector_config(
         // bitmaps. Falls back to bitmaps if the host offers neither.
         bitmap: Some(bitmap),
         // Tells a sharing computer that this viewer draws the pointer itself.
-        client_build: POINTER_BUILD,
+        client_build: CLIENT_BUILD,
         // Privacy: a fixed name, so the device's own name is not sent to the host.
         client_name: CLIENT_NAME.to_owned(),
         client_dir: String::new(),
@@ -1999,8 +2114,19 @@ fn pointer_shape(p: &ironrdp_graphics::pointer::DecodedPointer) -> PointerShape 
     }
 }
 
+/// The copy `rx` is over: finished, or cancelled here.
+fn copy_is_over(clip: &ClipState, rx: &crate::xfer::Receiver) {
+    if let Some(host) = &clip.goes_on_with {
+        if let Ok(mut u) = HALF_RECEIVED.lock() {
+            u.over(rx.items().to_vec(), host);
+        }
+    }
+}
+
 /// The name every viewer gives.
 const CLIENT_NAME: &str = "rdpv";
+/// The build number this viewer gives: the version it last changed with.
+const CLIENT_BUILD: u32 = 1266;
 /// The build number of a viewer that draws the mouse pointer itself (older
 /// viewers say 0).
 const POINTER_BUILD: u32 = 1258;
@@ -2009,6 +2135,12 @@ const POINTER_BUILD: u32 = 1258;
 /// pointer itself, so the picture must not show it.
 pub fn draws_pointer(client_name: &str, client_build: u32) -> bool {
     client_name == CLIENT_NAME && client_build >= POINTER_BUILD
+}
+
+/// Share screen: whether the viewer that announced this goes on with a file
+/// copy after the connection broke (since build 1266).
+pub fn goes_on_with_copies(client_name: &str, client_build: u32) -> bool {
+    client_name == CLIENT_NAME && client_build >= 1266
 }
 
 const fn platform() -> MajorPlatformType {

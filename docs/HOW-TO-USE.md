@@ -151,6 +151,10 @@ computer itself.
   tap its arrows button to fold it into a smaller chip (tap the chip to open it
   again). The X stops the copy in either direction; the half-copied file is
   deleted and files that already finished are kept.
+- **When the connection breaks during a copy** (Share screen), the copy goes on by itself
+  after connecting again, from where it stopped, as long as Cipher Desk stays open. If
+  the file changed meanwhile, it starts again. A copy nobody comes back for is deleted
+  after 30 minutes. Both computers need version 1.2.66 or newer.
 - **Files copied to an Android device** (Share screen) go to **Download/Cipher Desk**, where
   the Files app shows them; the message has buttons to open or share them. A file with
   the same name is never replaced: the new one gets a number.

@@ -41,7 +41,7 @@ pub mod winsecret;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -306,6 +306,9 @@ where
     let (approve_tx, approve_rx) = tokio::sync::mpsc::unbounded_channel::<bool>();
     let peer = limiter::Peer::default();
     let moved_to = pointer::MovedTo::default();
+    let goes_on = Arc::new(AtomicBool::new(false));
+    #[cfg(windows)]
+    let clip_peer = peer.clone();
     let display = ScreenDisplay {
         source: Arc::new(Mutex::new(source)),
         captures: Arc::default(),
@@ -317,6 +320,7 @@ where
         approved_connection: None,
         video: video_link.clone(),
         own_pointer: false,
+        goes_on: Arc::clone(&goes_on),
         moved_to: moved_to.clone(),
     };
     let username = config.username.trim().to_owned();
@@ -337,6 +341,10 @@ where
     // since the boxed trait object itself is not `Send`.
     #[cfg(windows)]
     let host_clip = clipboard::HostClipboard::new(
+        clipboard::Viewer {
+            peer: clip_peer,
+            goes_on: Arc::clone(&goes_on),
+        },
         events.clone(),
         config.data_dir.join("Received"),
         CLIPBOARD_MAX_BYTES,
@@ -437,6 +445,8 @@ struct ScreenDisplay<S: FrameSource> {
     video: video::VideoLink,
     /// The viewer draws the mouse pointer itself (see [`pointer`]).
     own_pointer: bool,
+    /// The viewer goes on with a file copy after the connection broke.
+    goes_on: Arc<AtomicBool>,
     /// Where the viewer last moved the pointer to.
     moved_to: pointer::MovedTo,
 }
@@ -454,6 +464,8 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
 
     fn client_is(&mut self, name: &str, build: u32) {
         self.own_pointer = rdpv_core::session::draws_pointer(name, build);
+        let goes_on = rdpv_core::session::goes_on_with_copies(name, build);
+        self.goes_on.store(goes_on, Ordering::SeqCst);
     }
 
     async fn request_initial_size(&mut self, client_size: DesktopSize) -> DesktopSize {

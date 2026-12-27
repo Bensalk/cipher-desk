@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.66 (27 Dec 2026) — test build
+
+### Added
+- **A file copy goes on after the connection broke** (Share screen, both directions). The unfinished file is kept, and after connecting again the copy goes on from where it stopped; files that were already finished are not copied again. It checks first that the files are still the same (name, size, date and the last part already copied) and starts again if not. The unfinished file is deleted when you cancel, copy something else, or don't come back within 30 minutes. Works while Cipher Desk stays open; both sides need this version (press Update on the sharing PC).
+
 ## v1.2.65 (27 Dec 2026) — test build
 
 ### Changed
