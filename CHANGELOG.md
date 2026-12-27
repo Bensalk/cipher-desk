@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.63 (27 Dec 2026) — test build
+
+### Changed
+- **Smoother video when other parts of the screen stand still.** With many still spots in or beside a video, the viewing device's processor had to make the colours of the whole picture; now its graphics chip keeps making the video's colours, and the processor only those of the still spots. Sharpness is unchanged. Only the viewing device needs this version.
+
 ## v1.2.62 (27 Dec 2026) — test build
 
 ### Changed

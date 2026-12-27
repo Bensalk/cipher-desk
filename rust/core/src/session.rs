@@ -512,31 +512,75 @@ fn pixels_in(r: &ExclusiveRectangle) -> usize {
     usize::from(r.right.saturating_sub(r.left)) * usize::from(r.bottom.saturating_sub(r.top))
 }
 
-/// More parts than this beside the video are not worth handing over one by
-/// one (each costs the app a little).
+/// Most parts beside the video that are handed over one by one (each costs
+/// the app a little); more are joined, see [`join_parts`].
 const MAX_PARTS: usize = 24;
+/// More parts than this are not worth sorting out in time for the picture.
+const MAX_JOINED: usize = 128;
 
 /// Splits `area` into one box around the video shown in it (`shown`) and the
-/// parts that are not video: around that box, and gaps in it. `None` when
-/// there is too little video, or it is too scattered, for that to pay off.
+/// parts to draw over and around it afterwards: everything that is not video.
+/// Many small still parts are joined to a few boxes, which then hold some
+/// video as well. `None` when there is too little video, or it is too
+/// scattered, for that to pay off.
 fn split_video(
     area: &ExclusiveRectangle,
     shown: &[ExclusiveRectangle],
 ) -> Option<(ExclusiveRectangle, Vec<ExclusiveRectangle>)> {
     let shown: Vec<_> = shown.iter().filter_map(|s| overlap(s, area)).collect();
-    let video = shown.iter().cloned().reduce(|a, b| ExclusiveRectangle {
+    let video = shown.iter().cloned().reduce(|a, b| around(&a, &b))?;
+    if pixels_in(&video) < PLANES_FROM_PIXELS {
+        return None;
+    }
+    let gaps = areas_without(std::slice::from_ref(&video), &shown);
+    let beside = areas_without(std::slice::from_ref(area), std::slice::from_ref(&video));
+    let empty: usize = gaps.iter().map(pixels_in).sum();
+    if empty * 2 > pixels_in(&video) {
+        return None;
+    }
+    let parts: Vec<_> = beside.into_iter().chain(gaps).collect();
+    if parts.len() <= MAX_PARTS {
+        return Some((video, parts));
+    }
+    if parts.len() > MAX_JOINED {
+        return None;
+    }
+    let parts = join_parts(parts);
+    // The processor makes the colours of the joined boxes: with more than
+    // that it may as well make the whole picture.
+    let finished: usize = parts.iter().map(pixels_in).sum();
+    (finished * 2 <= pixels_in(area)).then_some((video, parts))
+}
+
+/// The box around both.
+fn around(a: &ExclusiveRectangle, b: &ExclusiveRectangle) -> ExclusiveRectangle {
+    ExclusiveRectangle {
         left: a.left.min(b.left),
         top: a.top.min(b.top),
         right: a.right.max(b.right),
         bottom: a.bottom.max(b.bottom),
-    })?;
-    let gaps = areas_without(std::slice::from_ref(&video), &shown);
-    let around = areas_without(std::slice::from_ref(area), std::slice::from_ref(&video));
-    let empty: usize = gaps.iter().map(pixels_in).sum();
-    (pixels_in(&video) >= PLANES_FROM_PIXELS
-        && empty * 2 <= pixels_in(&video)
-        && gaps.len() + around.len() <= MAX_PARTS)
-        .then(|| (video, around.into_iter().chain(gaps).collect()))
+    }
+}
+
+/// Joins `parts` to at most [`MAX_PARTS`] boxes that cover all of them, each
+/// time the two whose common box adds the fewest pixels.
+fn join_parts(mut parts: Vec<ExclusiveRectangle>) -> Vec<ExclusiveRectangle> {
+    while parts.len() > MAX_PARTS {
+        let mut best: Option<(usize, usize, usize)> = None;
+        for (i, a) in parts.iter().enumerate() {
+            for (j, b) in parts.iter().enumerate().skip(i + 1) {
+                let extra = pixels_in(&around(a, b)).saturating_sub(pixels_in(a) + pixels_in(b));
+                if best.is_none_or(|(least, _, _)| extra < least) {
+                    best = Some((extra, i, j));
+                }
+            }
+        }
+        let Some((_, i, j)) = best else { break };
+        let joined = around(&parts[i], &parts[j]);
+        parts.retain(|p| overlap(p, &joined).as_ref() != Some(p));
+        parts.push(joined);
+    }
+    parts
 }
 
 /// What the "Video" level is doing in a session (shown on the viewer).
@@ -761,7 +805,8 @@ impl Session {
         );
         let rest = rest.iter().map(|part| {
             let r = inclusive(part);
-            (r, ScreenPixels::Ready(self.image_pixels(r)))
+            // (A box of joined parts can hold some video too.)
+            (r, ScreenPixels::Ready(self.screen_pixels(r).into_rgba()))
         });
         std::iter::once(first).chain(rest).collect()
     }
@@ -2162,8 +2207,39 @@ mod tests {
         assert!(split_video(&rect(0, 0, 90, 1080), &shown).is_none());
         assert!(split_video(&screen, &[rect(0, 0, 64, 64)]).is_none());
         assert!(split_video(&screen, &[rect(0, 0, 64, 64), rect(1800, 900, 1900, 1000)]).is_none());
-        let dots: Vec<_> = (0..30).map(|i| rect(i * 64, 0, i * 64 + 40, 600)).collect();
+        let dots: Vec<_> = (0..30).map(|i| rect(i * 64, 0, i * 64 + 30, 600)).collect();
         assert!(split_video(&screen, &dots).is_none());
+    }
+
+    #[test]
+    fn many_still_squares_beside_a_video_are_joined_to_a_few_parts() {
+        use super::{areas_without, overlap, pixels_in, split_video, ExclusiveRectangle};
+        let rect = |left, top, right, bottom| ExclusiveRectangle {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let screen = rect(0, 0, 2560, 1440);
+        // Groups of still squares all over a video that fills the screen.
+        let still: Vec<_> = (0..44u16)
+            .map(|i| {
+                let (x, y) = (i * 7 % 39 * 64, i * 5 % 21 * 64);
+                rect(x, y, x + 128, y + 64)
+            })
+            .collect();
+        let shown = areas_without(std::slice::from_ref(&screen), &still);
+        let (video, parts) = split_video(&screen, &shown).unwrap_or_else(|| panic!("not split"));
+        assert_eq!(video, screen);
+        assert!(parts.len() <= 24, "{} parts", parts.len());
+        // Every still square is drawn after the video, and most of the
+        // screen stays with the graphics chip.
+        assert!(areas_without(&still, &parts).is_empty());
+        let finished: usize = parts.iter().map(pixels_in).sum();
+        assert!(finished * 2 <= pixels_in(&screen));
+        assert!(parts
+            .iter()
+            .all(|p| overlap(p, &screen).as_ref() == Some(p)));
     }
 
     #[test]
