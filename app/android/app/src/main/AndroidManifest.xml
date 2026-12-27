@@ -4,12 +4,11 @@
     <!-- Wi-Fi or mobile data, and the signal: one line in the Report Problem
          log. Doesn't give the network's name or the location. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Decision 8: keep a session open for up to 5 minutes in the background,
-         with a visible notification. -->
     <!-- Only to keep the Wi-Fi awake for a moment while someone moves the mouse
          at the remote computer. No question is shown for it. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-
+    <!-- Decision 8: keep a session open for up to 5 minutes in the background,
+         with a visible notification. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
