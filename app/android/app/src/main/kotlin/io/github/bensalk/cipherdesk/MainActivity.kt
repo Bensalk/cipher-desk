@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.PersistableBundle
@@ -77,6 +78,18 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    /** Held only while the remote computer's own mouse moves (see [keepWifiAwake]). */
+    private var wifiLock: WifiManager.WifiLock? = null
+    private val letWifiRest = object : Runnable {
+        override fun run() {
+            handler.removeCallbacks(this)
+            val lock = wifiLock ?: return
+            wifiLock = null
+            if (lock.isHeld) lock.release()
+            pointerChannel?.invokeMethod("screenSpeed", "Wi-Fi may rest again")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // S10: block screenshots, screen recording and the recent-apps thumbnail by default.
@@ -128,6 +141,7 @@ class MainActivity : FlutterFragmentActivity() {
         pointerChannel = pointer
         pointer.setMethodCallHandler { call, result ->
             if (call.method == "remoteMouseMoves") {
+                if (inSession) keepWifiAwake()
                 // Not while a finger is on the screen: touch stays as it is.
                 if (inSession && !touching) {
                     mouseMovedAt = SystemClock.uptimeMillis()
@@ -208,6 +222,7 @@ class MainActivity : FlutterFragmentActivity() {
                     mouseMovementsAtOnce(false)
                     fullSpeed(false)
                     askedSteady = false
+                    letWifiRest.run()
                     SessionService.stop(this)
                     result.success(null)
                 }
@@ -375,6 +390,33 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     /**
+     * While this device sends nothing, its Wi-Fi rests in between and gets what
+     * arrives about ten times a second, all at once: the pointer moved at the
+     * remote computer would stop and jump. So it is asked to stay awake, and to
+     * rest again soon after the last movement (battery). Android and the device
+     * decide in the end.
+     */
+    private fun keepWifiAwake() {
+        handler.removeCallbacks(letWifiRest)
+        handler.postDelayed(letWifiRest, WIFI_RESTS_MS)
+        if (wifiLock != null) return
+        val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return
+        val lock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "cipher-desk:pointer")
+        lock.setReferenceCounted(false)
+        val text = try {
+            lock.acquire()
+            "Wi-Fi asked to stay awake while the mouse of the other computer moves"
+        } catch (e: UnsupportedOperationException) {
+            // Too many apps ask for it at once.
+            "Wi-Fi could not be asked to stay awake"
+        } catch (e: SecurityException) {
+            "Wi-Fi may not be asked to stay awake"
+        }
+        wifiLock = lock
+        pointerChannel?.invokeMethod("screenSpeed", text)
+    }
+
+    /**
      * Android hands mouse movements over once per screen refresh; during a
      * session they come as they happen. Only for a mouse: Flutter already asks
      * for this during a touch, and that stays as it is.
@@ -450,6 +492,7 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     override fun onDestroy() {
+        letWifiRest.run()
         handler.removeCallbacks(watchMouse)
         pointerChannel = null
         // The Flutter engine (and the session) goes with the activity.
@@ -469,6 +512,9 @@ class MainActivity : FlutterFragmentActivity() {
     private companion object {
         /** So long without a mouse movement: the screen may slow down again. */
         const val MOUSE_RESTS_MS = 5000L
+
+        /** The Wi-Fi may rest this long after the last sign of the remote mouse. */
+        const val WIFI_RESTS_MS = 4000L
 
         /** Slow enough for most devices' own choice of speed, fast enough for an even pointer. */
         const val STEADY_HZ = 120f

@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.64 (27 Dec 2026) — test build
+
+### Changed
+- **Android: the Wi-Fi stays awake while someone moves the mouse at the shared computer itself**, so its pointer no longer lags and jumps now and then. It may rest again a few seconds later, to save battery. Android needs a new permission for it (WAKE_LOCK); nothing is asked. Only the Android device needs this version.
+
 ## v1.2.63 (27 Dec 2026) — test build
 
 ### Changed
