@@ -39,15 +39,15 @@ class ReceivedItem {
         {
           'name': final String name,
           'place': final String place,
-          'when': final int when,
+          'when': final int time,
           'from': final String from,
           'type': final String type,
         }
-            when when.abs() < 8640000000000000 =>
+            when time.abs() < 8640000000000000 =>
           ReceivedItem(
             name: name,
             place: place,
-            when: DateTime.fromMillisecondsSinceEpoch(when),
+            when: DateTime.fromMillisecondsSinceEpoch(time),
             from: from,
             type: type,
           ),
