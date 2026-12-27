@@ -34,6 +34,19 @@ class RemoteShapeCursor extends MouseCursor {
           });
   }
 
+  /// Android: someone moves the mouse at the remote computer, so the screen
+  /// should run at its full speed here as well.
+  static Future<void> remoteMouseMoves() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _android.invokeMethod<void>('remoteMouseMoves');
+    } on PlatformException {
+      // Then the screen keeps its speed.
+    } on MissingPluginException {
+      // Not available (e.g. in tests).
+    }
+  }
+
   /// For the Report Problem log.
   static String get note => _refused
       ? 'refused by this device, it shows its usual arrow'

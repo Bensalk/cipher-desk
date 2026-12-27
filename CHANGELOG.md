@@ -5,7 +5,12 @@ Download any version from the [Releases page](https://github.com/Bensalk/cipher-
 ## v1.2.63 (27 Dec 2026) — test build
 
 ### Changed
-- **Smoother video when other parts of the screen stand still.** With many still spots in or beside a video, the viewing device's processor had to make the colours of the whole picture; now its graphics chip keeps making the video's colours, and the processor only those of the still spots. Sharpness is unchanged. Only the viewing device needs this version.
+- **Smoother video when other parts of the screen stand still.** With many still spots in or beside a video, the viewing device's processor had to make the colours of the whole picture; now its graphics chip keeps making the video's colours, and the processor only those of the still spots. Sharpness is unchanged.
+
+### Fixed
+- **The mouse of the shared computer itself, seen on the viewing device, no longer stops and jumps** (needs Update on the sharing PC too). Slow movements were sent in steps of a few pixels; now every step is. And places that arrive in bunches, as over Wi-Fi or mobile data, are shown in the rhythm they were made in, a moment later.
+- That mouse no longer makes the viewing device draw a kept video picture again and again.
+- **Android: at least 120 Hz while a mouse moves, where the device allows it.** Devices that don't give their fastest speed are asked for 120 Hz instead, also while only the shared computer's own mouse moves. Report Problem shows the real speed.
 
 ## v1.2.62 (27 Dec 2026) — test build
 

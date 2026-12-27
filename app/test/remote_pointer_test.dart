@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -91,51 +92,90 @@ void main() {
   group('gliding', () {
     Duration ms(num v) => Duration(microseconds: (v * 1000).round());
 
-    test('the first place and one after a rest at once, always the exact end', () {
+    test('the first place at once, the others on their way, always the exact end', () {
       final g = PointerGlide()..moved(100, 50, ms(0));
       expect(g.going, isFalse);
       expect(g.at(ms(0)), (x: 100.0, y: 50.0));
       g.moved(140, 10, ms(8));
       expect(g.going, isTrue);
-      final half = g.at(ms(16));
+      expect(g.behind(ms(8)), closeTo(16, 0.1));
+      final half = g.at(ms(20));
       expect(half.x, inExclusiveRange(100, 140));
       expect(half.y, inExclusiveRange(10, 50));
       expect(g.at(ms(60)), (x: 140.0, y: 10.0));
       expect(g.going, isFalse);
-      g.moved(5, 5, ms(500));
-      expect(g.at(ms(500)), (x: 5.0, y: 5.0));
+      expect(g.behind(ms(60)), 0);
+      // After a rest: a short way, not a jump.
+      g.moved(150, 10, ms(500));
+      expect(g.at(ms(500)), (x: 140.0, y: 10.0));
+      expect(g.at(ms(508)).x, inExclusiveRange(140, 150));
+      expect(g.at(ms(517)), (x: 150.0, y: 10.0));
+      // Moved here meanwhile: at once, whatever still waited.
+      g
+        ..moved(200, 10, ms(520))
+        ..jump(5, 5);
+      expect(g.at(ms(521)), (x: 5.0, y: 5.0));
+      expect(g.going, isFalse);
     });
 
-    test('places that come unevenly give even steps on a 120 Hz screen', () {
-      const late = [0, 9, 2, 14, 3, 11, 0, 6];
-      final arrivals = <(double, int)>[];
+    /// Steps the drawn pointer makes on a 144 Hz screen while the hand moves
+    /// evenly, 3 pixels every 8.4 ms, and [arrives] says when a place comes.
+    List<double> steps(double Function(double sent) arrives) {
+      final g = PointerGlide();
+      final places = <(double, int)>[];
       var last = 0.0;
-      for (var n = 0; n < 400; n++) {
-        final t = n * 8.0 + late[n % 8];
+      for (var n = 0; n < 1000; n++) {
+        final t = arrives(n * 8.4);
         if (t > last) last = t;
-        arrivals.add((last, n * 24));
+        places.add((last, n * 3));
       }
-      double uneven(bool glides) {
-        final g = PointerGlide();
-        var next = 0;
-        var raw = 0.0, before = 0.0;
-        final steps = <double>[];
-        for (var t = 0.0; t < 3000; t += 8.333) {
-          while (next < arrivals.length && arrivals[next].$1 <= t) {
-            g.moved(arrivals[next].$2, 0, ms(arrivals[next].$1));
-            raw = arrivals[next].$2.toDouble();
-            next++;
-          }
-          final x = glides ? g.at(ms(t)).x : raw;
-          if (t > 200) steps.add(x - before);
-          before = x;
+      var next = 0;
+      var before = 0.0;
+      final out = <double>[];
+      for (var t = 0.0; t < 8000; t += 1000 / 144) {
+        while (next < places.length && places[next].$1 <= t) {
+          g.moved(places[next].$2, 0, ms(places[next].$1));
+          next++;
         }
-        final mean = steps.reduce((a, b) => a + b) / steps.length;
-        final sum = steps.fold<double>(0, (a, s) => a + (s - mean) * (s - mean));
-        return sum / steps.length / (mean * mean);
+        final x = g.at(ms(t)).x;
+        if (t > 1000) out.add(x - before);
+        before = x;
       }
+      return out;
+    }
 
-      expect(uneven(true), lessThan(uneven(false) / 4));
+    const even = 3 / 8.4 * 1000 / 144;
+
+    test('places that come in bunches: no stop and no jump', () {
+      for (final every in [30, 50, 100]) {
+        final s = steps((sent) => (sent / every).ceil() * every.toDouble());
+        expect(s.reduce(math.min), greaterThan(even / 4), reason: 'every $every ms');
+        expect(s.reduce(math.max), lessThan(even * 2.5), reason: 'every $every ms');
+      }
+    });
+
+    test('a long stop of the line is made up for soon', () {
+      final g = PointerGlide()..moved(0, 0, ms(0));
+      for (var n = 1; n <= 60; n++) {
+        g.moved(n, 0, ms(500)); // half a second at once
+      }
+      expect(g.behind(ms(500)), lessThan(230));
+      expect(g.at(ms(800)).x, 60);
+    });
+
+    test('the log line tells gaps and bunches', () {
+      final times = PlaceTimes();
+      String? line;
+      for (var t = 0; t <= 5000 && line == null; t += 50) {
+        line = times.came(ms(t), 10) ?? times.came(ms(t + 1), 40);
+      }
+      expect(line, contains('longest 49 ms'));
+      expect(line, contains('gaps over 32 ms'));
+      expect(line, contains('up to 40 ms later'));
+      // Hardly any movement: nothing to tell.
+      final still = PlaceTimes();
+      expect(still.came(ms(0), 0), isNull);
+      expect(still.came(ms(6000), 0), isNull);
     });
   });
 }

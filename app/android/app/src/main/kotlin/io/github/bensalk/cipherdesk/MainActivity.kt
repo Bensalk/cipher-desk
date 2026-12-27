@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.view.Display
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.PointerIcon
@@ -52,15 +53,25 @@ class MainActivity : FlutterFragmentActivity() {
     /** The screen runs at its full speed while a mouse moves (see [fullSpeed]). */
     private var fullSpeedOn = false
     private var mouseMovedAt = 0L
+    private var touching = false
+
+    /**
+     * The speed asked for: the fastest, or a steady one ([STEADY_HZ]) once the
+     * device did not follow. Some allow their fastest only when a setting says
+     * so, and then don't speed up at all.
+     */
+    private var askedSteady = false
     private var screenSpeedTold = ""
     private var pointerChannel: MethodChannel? = null
     private val handler = Handler(Looper.getMainLooper())
     private val watchMouse = object : Runnable {
         override fun run() {
-            tellScreenSpeed()
             if (SystemClock.uptimeMillis() - mouseMovedAt > MOUSE_RESTS_MS) {
+                tellScreenSpeed()
                 fullSpeed(false)
             } else {
+                steadyIfSlow()
+                tellScreenSpeed()
                 handler.postDelayed(this, 1000)
             }
         }
@@ -116,6 +127,14 @@ class MainActivity : FlutterFragmentActivity() {
         val pointer = MethodChannel(messenger, "rdpv/pointer")
         pointerChannel = pointer
         pointer.setMethodCallHandler { call, result ->
+            if (call.method == "remoteMouseMoves") {
+                // Not while a finger is on the screen: touch stays as it is.
+                if (inSession && !touching) {
+                    mouseMovedAt = SystemClock.uptimeMillis()
+                    fullSpeed(true)
+                }
+                return@setMethodCallHandler result.success(null)
+            }
             if (call.method != "show") return@setMethodCallHandler result.notImplemented()
             val icon = pointerIcon(call)
             val view = flutterView()
@@ -188,6 +207,7 @@ class MainActivity : FlutterFragmentActivity() {
                     inSession = false
                     mouseMovementsAtOnce(false)
                     fullSpeed(false)
+                    askedSteady = false
                     SessionService.stop(this)
                     result.success(null)
                 }
@@ -297,28 +317,47 @@ class MainActivity : FlutterFragmentActivity() {
         fullSpeedOn = on
         handler.removeCallbacks(watchMouse)
         val screen = display ?: return
-        val now = screen.mode
-        val fastest = screen.supportedModes
-            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
-            .maxByOrNull { it.refreshRate } ?: now
-        val wanted = window.attributes
-        wanted.preferredDisplayModeId = if (on) fastest.modeId else 0
-        window.attributes = wanted
-        val surface = flutterView()?.let { find(it) { v -> v as? SurfaceView } }?.holder?.surface
-        if (surface != null && surface.isValid) {
-            try {
-                surface.setFrameRate(
-                    if (on) fastest.refreshRate else 0f,
-                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
-                )
-            } catch (e: IllegalStateException) {
-                // The surface went away meanwhile.
-            }
-        }
+        askForSpeed(if (on) wantedMode(screen) else null)
         if (on) {
             screenSpeedTold = ""
             tellScreenSpeed()
             handler.postDelayed(watchMouse, 1000)
+        }
+    }
+
+    /** The fastest speed of this screen, or its slowest from [STEADY_HZ] on. */
+    private fun wantedMode(screen: Display): Display.Mode {
+        val now = screen.mode
+        val modes = screen.supportedModes.filter {
+            it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight
+        }
+        val fastest = modes.maxByOrNull { it.refreshRate } ?: now
+        if (!askedSteady) return fastest
+        return modes.filter { it.refreshRate >= STEADY_HZ - 1 }.minByOrNull { it.refreshRate } ?: fastest
+    }
+
+    /** The device did not follow: a steady speed may be allowed. */
+    private fun steadyIfSlow() {
+        if (Build.VERSION.SDK_INT < 30 || askedSteady) return
+        val screen = display ?: return
+        if (screen.mode.refreshRate >= STEADY_HZ - 1) return
+        askedSteady = true
+        askForSpeed(wantedMode(screen))
+    }
+
+    /** Asks for the speed of [mode]; null leaves it to Android again. */
+    private fun askForSpeed(mode: Display.Mode?) {
+        if (Build.VERSION.SDK_INT < 30) return
+        val wanted = window.attributes
+        wanted.preferredDisplayModeId = mode?.modeId ?: 0
+        window.attributes = wanted
+        val surface = flutterView()?.let { find(it) { v -> v as? SurfaceView } }?.holder?.surface
+        if (surface != null && surface.isValid) {
+            try {
+                surface.setFrameRate(mode?.refreshRate ?: 0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            } catch (e: IllegalStateException) {
+                // The surface went away meanwhile.
+            }
         }
     }
 
@@ -328,7 +367,8 @@ class MainActivity : FlutterFragmentActivity() {
         val screen = display ?: return
         val most = screen.supportedModes.maxOf { it.refreshRate }
         val text = "screen at ${screen.mode.refreshRate.roundToInt()} Hz while the mouse moves " +
-            "(${screen.refreshRate.roundToInt()} for this app, up to ${most.roundToInt()})"
+            "(${screen.refreshRate.roundToInt()} for this app, up to ${most.roundToInt()}, " +
+            "asked for ${wantedMode(screen).refreshRate.roundToInt()})"
         if (text == screenSpeedTold) return
         screenSpeedTold = text
         pointerChannel?.invokeMethod("screenSpeed", text)
@@ -359,6 +399,7 @@ class MainActivity : FlutterFragmentActivity() {
         if (ev.isFromSource(InputDevice.SOURCE_MOUSE)) {
             mouseMovedAt = SystemClock.uptimeMillis()
         } else {
+            touching = ev.actionMasked != MotionEvent.ACTION_UP && ev.actionMasked != MotionEvent.ACTION_CANCEL
             // Touch stays exactly as Android and Flutter do it.
             if (mouseAtOnce) mouseMovementsAtOnce(false)
             if (fullSpeedOn) fullSpeed(false)
@@ -428,5 +469,8 @@ class MainActivity : FlutterFragmentActivity() {
     private companion object {
         /** So long without a mouse movement: the screen may slow down again. */
         const val MOUSE_RESTS_MS = 5000L
+
+        /** Slow enough for most devices' own choice of speed, fast enough for an even pointer. */
+        const val STEADY_HZ = 120f
     }
 }

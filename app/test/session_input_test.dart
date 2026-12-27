@@ -337,6 +337,8 @@ void main() {
       await t.pump(const Duration(milliseconds: 8));
       expect(drawn, findsOneWidget);
     }
+    // Ten places at once: each gets its turn.
+    await settle(t);
     await settle(t);
     expectPointerAt(t, 420, 100);
     // Then touch: at once at the touched place.

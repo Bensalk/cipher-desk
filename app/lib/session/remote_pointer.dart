@@ -6,6 +6,7 @@
 //
 // Pure logic here, so it can be tested without a screen.
 
+import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -175,67 +176,152 @@ class RemotePointer {
 }
 
 /// Lets the drawn pointer glide between the places the remote computer sends.
-/// They come about 120 times a second and unevenly over Wi-Fi; drawn as they
-/// come, the pointer would jump.
+/// It sends one about every 8 ms, but the line often brings none for a moment
+/// and then several at once; drawn as they come, the pointer would stop and
+/// jump. So each place gets its turn: they are shown in the rhythm they were
+/// sent in, a little later. After an uneven moment the pointer stays that bit
+/// behind and catches up slowly.
 class PointerGlide {
-  /// After a rest this long it goes to a new place at once.
-  static const _rest = Duration(milliseconds: 80);
+  /// Between two places that wait (ms): slightly less than the remote computer
+  /// takes, so what has piled up melts away.
+  static const _beat = 7.7;
 
-  /// A way takes twice the usual time between two places, so one that comes
-  /// late leaves no stop, within these limits (ms).
-  static const _shortest = 8.0;
-  static const _longest = 32.0;
+  /// Everything is shown this much later (ms), so the next place is usually
+  /// here before the pointer has arrived at the last one.
+  static const _later = 16.0;
 
-  double _fromX = 0, _fromY = 0;
-  double _toX = 0, _toY = 0;
+  /// With more than this waiting (ms) the pointer goes faster.
+  static const _enough = 90.0;
+
+  final ListQueue<_Way> _ways = ListQueue();
   double _atX = 0, _atY = 0;
-  Duration _began = Duration.zero;
-  double _takes = 0;
-  double _usual = 8;
-  Duration? _last;
+  double _toX = 0, _toY = 0;
+
+  /// When the last place has its turn (ms).
+  double? _last;
 
   /// Whether there is still some way to go.
-  bool get going => _takes > 0;
+  bool get going => _ways.isNotEmpty;
+
+  /// How long (ms) after [now] the pointer arrives at the last place.
+  double behind(Duration now) {
+    final last = _last;
+    if (_ways.isEmpty || last == null) return 0;
+    return math.max(0, last + _later - now.inMicroseconds / 1000);
+  }
 
   /// The remote computer moved the pointer to ([x], [y]).
   void moved(int x, int y, Duration now) {
-    final since = _last == null ? null : now - _last!;
-    _last = now;
-    if (since == null || since > _rest) {
-      _usual = 8;
+    final came = now.inMicroseconds / 1000;
+    final last = _last;
+    if (last == null) {
       jump(x, y);
+      _last = came;
       return;
     }
-    _usual += (since.inMicroseconds / 1000 - _usual) * 0.1;
-    at(now); // from where it is now
-    _fromX = _atX;
-    _fromY = _atY;
+    final waiting = last - came;
+    final beat = _beat * (1 - (waiting - _enough) / _enough).clamp(0.25, 1.0);
+    final turn = math.max(came, last + beat);
+    _ways.add(_Way(
+      begins: math.max(last, turn - _later),
+      ends: turn,
+      fromX: _toX,
+      fromY: _toY,
+      toX: x.toDouble(),
+      toY: y.toDouble(),
+    ));
     _toX = x.toDouble();
     _toY = y.toDouble();
-    _began = now;
-    _takes = (_usual * 2).clamp(_shortest, _longest);
+    _last = turn;
   }
 
   /// To ([x], [y]) at once.
   void jump(int x, int y) {
+    _ways.clear();
     _atX = _toX = x.toDouble();
     _atY = _toY = y.toDouble();
-    _takes = 0;
+    _last = null;
   }
 
   /// Where the pointer belongs at [now].
   ({double x, double y}) at(Duration now) {
-    if (_takes > 0) {
-      final part = (now - _began).inMicroseconds / 1000 / _takes;
-      if (part >= 1) {
-        _atX = _toX;
-        _atY = _toY;
-        _takes = 0;
-      } else if (part > 0) {
-        _atX = _fromX + (_toX - _fromX) * part;
-        _atY = _fromY + (_toY - _fromY) * part;
-      }
+    final t = now.inMicroseconds / 1000 - _later;
+    while (_ways.isNotEmpty && _ways.first.ends <= t) {
+      final done = _ways.removeFirst();
+      _atX = done.toX;
+      _atY = done.toY;
+    }
+    if (_ways.isNotEmpty && t > _ways.first.begins) {
+      final way = _ways.first;
+      final part = (t - way.begins) / (way.ends - way.begins);
+      _atX = way.fromX + (way.toX - way.fromX) * part;
+      _atY = way.fromY + (way.toY - way.fromY) * part;
     }
     return (x: _atX, y: _atY);
+  }
+}
+
+/// From one place to the next, with its times (ms).
+class _Way {
+  const _Way({
+    required this.begins,
+    required this.ends,
+    required this.fromX,
+    required this.fromY,
+    required this.toX,
+    required this.toY,
+  });
+
+  final double begins;
+  final double ends;
+  final double fromX;
+  final double fromY;
+  final double toX;
+  final double toY;
+}
+
+/// How evenly the places come, for the Report Problem log.
+class PlaceTimes {
+  static const _every = Duration(seconds: 5);
+
+  /// A longer gap is a rest of the hand, not of the line.
+  static const _rest = Duration(milliseconds: 400);
+
+  Duration? _since;
+  Duration? _last;
+  int _places = 0;
+  int _together = 0;
+  int _gaps = 0;
+  int _longest = 0;
+  double _behind = 0;
+
+  /// A place came at [now]; the drawn pointer is [behind] ms away from it.
+  /// Returns a line for the log every 5 seconds of movement.
+  String? came(Duration now, double behind) {
+    final since = _since ??= now;
+    final last = _last;
+    _last = now;
+    _places++;
+    if (behind > _behind) _behind = behind;
+    if (last != null) {
+      final gap = now - last;
+      if (gap < const Duration(milliseconds: 3)) _together++;
+      if (gap <= _rest) {
+        if (gap > const Duration(milliseconds: 32)) _gaps++;
+        if (gap.inMilliseconds > _longest) _longest = gap.inMilliseconds;
+      }
+    }
+    final took = now - since;
+    if (took < _every) return null;
+    final line = _places > 50
+        ? 'the mouse of the other computer: ${(_places * 1000 / took.inMilliseconds).round()} '
+            'places a second came, $_together of $_places together with the one before, '
+            '$_gaps gaps over 32 ms (longest $_longest ms), '
+            'drawn up to ${_behind.round()} ms later'
+        : null;
+    _since = now;
+    _places = _together = _gaps = _longest = 0;
+    _behind = 0;
+    return line;
   }
 }

@@ -76,6 +76,8 @@ const SAME_PLACE: i32 = 2;
 struct Places {
     /// Where the viewer takes the pointer to be.
     known: Option<(i32, i32)>,
+    /// Someone else moved it there: exactly that place was told.
+    told: bool,
     counted: Option<Instant>,
 }
 
@@ -90,18 +92,23 @@ impl Places {
             if self.counted != Some(when) {
                 self.counted = Some(when);
                 self.known = Some((x.into(), y.into()));
+                self.told = false;
             }
             if now.saturating_duration_since(when) < SETTLES {
                 return None;
             }
         }
+        // Every step counts while someone moves the mouse here: slow movements
+        // would come in jumps otherwise.
+        let near = if self.told { 0 } else { SAME_PLACE };
         let same = self
             .known
-            .is_some_and(|(x, y)| (x - at.0).abs() <= SAME_PLACE && (y - at.1).abs() <= SAME_PLACE);
+            .is_some_and(|(x, y)| (x - at.0).abs() <= near && (y - at.1).abs() <= near);
         if same {
             return None;
         }
         self.known = Some(at);
+        self.told = true;
         let on_screen = |v: i32| u16::try_from(v.max(0)).unwrap_or(u16::MAX);
         Some((on_screen(at.0), on_screen(at.1)))
     }
@@ -334,9 +341,12 @@ mod tests {
         // Someone at this computer moves it.
         assert_eq!(p.tell((300, -5), moved, at(408)), Some((300, 0)));
         assert_eq!(p.tell((300, -5), moved, at(416)), None);
+        // Slowly: every step.
+        assert_eq!(p.tell((301, -5), moved, at(424)), Some((301, 0)));
+        assert_eq!(p.tell((301, 4), moved, at(432)), Some((301, 4)));
         // The viewer again, to where it was before.
         let moved = Some((100, 100, at(500)));
-        assert_eq!(p.tell((300, -5), moved, at(510)), None);
+        assert_eq!(p.tell((301, 4), moved, at(510)), None);
         assert_eq!(p.tell((100, 100), moved, at(800)), None);
     }
 }

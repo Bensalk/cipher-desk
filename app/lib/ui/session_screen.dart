@@ -167,8 +167,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// a signal for each new place: only the pointer is drawn again then.
   final PointerGlide _glide = PointerGlide();
   final ValueNotifier<int> _placeCame = ValueNotifier(0);
-  int _placesNow = 0;
-  Duration? _placesSince;
+  final PlaceTimes _placeTimes = PlaceTimes();
+  Duration? _fullSpeedAskedAt;
 
   /// The remote computer moved its pointer.
   void _onPointerAt(int x, int y) {
@@ -182,18 +182,14 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       _glide.moved(x, y, now);
     }
     _placeCame.value++;
-    // For the Report Problem log.
-    _placesNow++;
-    final since = _placesSince ??= now;
-    final took = now - since;
-    if (took >= const Duration(seconds: 5)) {
-      if (_placesNow > 50) {
-        _diag('the mouse of the other computer: ${(_placesNow * 1000 / took.inMilliseconds).round()} '
-            'places a second came');
-      }
-      _placesNow = 0;
-      _placesSince = now;
+    // Android: the screen's full speed also while only that mouse moves.
+    final asked = _fullSpeedAskedAt;
+    if (asked == null || now - asked >= const Duration(seconds: 1)) {
+      _fullSpeedAskedAt = now;
+      unawaited(RemoteShapeCursor.remoteMouseMoves());
     }
+    final line = _placeTimes.came(now, _glide.behind(now));
+    if (line != null) _diag(line);
   }
 
   /// Its picture, for drawing it here (touch, or a system without its own

@@ -441,6 +441,35 @@ pub fn video_decoder() -> Option<String> {
 /// How long the host has to start video before the viewer says it didn't.
 const VIDEO_START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Whether a fast-path message only tells about the mouse pointer, which is
+/// not part of the picture. Anything unclear counts as a picture.
+fn only_the_pointer(message: &[u8]) -> bool {
+    use ironrdp_pdu::fast_path::{FastPathHeader, FastPathUpdatePdu, UpdateCode};
+    let mut rest = ironrdp_core::ReadCursor::new(message);
+    if ironrdp_core::decode_cursor::<FastPathHeader>(&mut rest).is_err() || rest.is_empty() {
+        return false;
+    }
+    while !rest.is_empty() {
+        let pointer =
+            ironrdp_core::decode_cursor::<FastPathUpdatePdu<'_>>(&mut rest).is_ok_and(|update| {
+                matches!(
+                    update.update_code,
+                    UpdateCode::HiddenPointer
+                        | UpdateCode::DefaultPointer
+                        | UpdateCode::PositionPointer
+                        | UpdateCode::ColorPointer
+                        | UpdateCode::CachedPointer
+                        | UpdateCode::NewPointer
+                        | UpdateCode::LargePointer
+                )
+            });
+        if !pointer {
+            return false;
+        }
+    }
+    true
+}
+
 /// Video areas with at least this many pixels are worth handing to the
 /// graphics chip unconverted ([`ScreenPixels::planes`]).
 const PLANES_FROM_PIXELS: usize = 128 * 128;
@@ -899,7 +928,7 @@ impl Session {
             let size_before = self.size();
             let decode_start = std::time::Instant::now();
             // The usual pictures arrive this way: they go over the video.
-            if matches!(action, ironrdp_pdu::Action::FastPath) {
+            if matches!(action, ironrdp_pdu::Action::FastPath) && !only_the_pointer(&payload) {
                 self.paint_kept_video();
             }
             let processed = self.stage.process(
@@ -2240,6 +2269,22 @@ mod tests {
         assert!(parts
             .iter()
             .all(|p| overlap(p, &screen).as_ref() == Some(p)));
+    }
+
+    #[test]
+    fn pointer_messages_leave_the_kept_video_alone() {
+        use super::only_the_pointer;
+        // Header, length, then updates: code, size (2 bytes), data.
+        let place = [0x00, 0x09, 0x08, 0x04, 0x00, 0x40, 0x01, 0xc8, 0x00];
+        let hidden = [0x00, 0x05, 0x05, 0x00, 0x00];
+        let picture = [0x00, 0x05, 0x01, 0x00, 0x00];
+        let both = [0x00, 0x08, 0x05, 0x00, 0x00, 0x01, 0x00, 0x00];
+        assert!(only_the_pointer(&place));
+        assert!(only_the_pointer(&hidden));
+        assert!(!only_the_pointer(&picture));
+        assert!(!only_the_pointer(&both));
+        assert!(!only_the_pointer(&place[..7]));
+        assert!(!only_the_pointer(&[]));
     }
 
     #[test]
