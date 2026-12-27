@@ -58,6 +58,13 @@ fn set_keepalive(stream: &tokio::net::TcpStream) -> std::io::Result<()> {
     socket2::SockRef::from(stream).set_tcp_keepalive(&ka)
 }
 
+/// Cipher Desk: small messages (a typed letter, the pointer's place) leave at
+/// once. Otherwise the system holds each one back until the viewer has
+/// confirmed the one before, which a quiet viewer does late.
+fn send_at_once(stream: &tokio::net::TcpStream) -> std::io::Result<()> {
+    stream.set_nodelay(true)
+}
+
 /// Cipher Desk: the error a connection handler gets for a connection that
 /// sent nothing within [`FIRST_BYTES_TIMEOUT`].
 pub const SILENT_CONNECTION: &str = "sent nothing after connecting";
@@ -1043,6 +1050,9 @@ impl RdpServer {
                     drop(ev_receiver);
                     if let Err(error) = set_keepalive(&stream) {
                         debug!(%error, "Could not turn on keepalive");
+                    }
+                    if let Err(error) = send_at_once(&stream) {
+                        warn!(%error, "small messages may leave late");
                     }
 
                     // Cipher Desk: the specific interface this connection came in

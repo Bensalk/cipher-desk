@@ -71,6 +71,9 @@ Changes from 0.13.0:
   `SharedWriter`). Reading, pictures and events share one writer, so a viewer
   that stopped reading used to hold the host, and the next connection, for
   minutes.
+- `server.rs`: accepted connections send small messages at once
+  (`TCP_NODELAY`, `send_at_once`). Otherwise a typed letter or the pointer's
+  place waits until the viewer has confirmed the message before.
 - `server.rs`: all parts of one display update are encoded first and then
   written in one go (upstream writes each part as soon as it is encoded), so
   the viewer gets a screen change as one piece instead of strip by strip.

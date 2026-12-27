@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.62 (27 Dec 2026) — test build
+
+### Changed
+- **The sharing PC sends small changes at once** (needs Update there): typed letters, small screen changes and the pointer moved at the shared computer itself no longer wait until the viewing device has confirmed the change before. It should help most over the internet. Viewing devices can stay on v1.2.61.
+
 ## v1.2.61 (27 Dec 2026) — test build
 
 ### Fixed
