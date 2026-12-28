@@ -10,6 +10,7 @@ import '../state/persistence.dart';
 import '../state/profiles.dart';
 import '../state/received_list.dart';
 import '../state/settings.dart';
+import '../state/trusted_computers.dart';
 import '../state/share.dart';
 import '../state/view_memory.dart';
 import 'connection_form.dart';
@@ -187,7 +188,7 @@ class _HomeScreenState extends State<HomeScreen> {
     widget.store.markUsed(p.id, DateTime.now());
     _snack('Asking ${p.displayName}. Someone there has 30 seconds to accept.');
     final asking = p.copyWith(
-      port: p.port < 65535 ? p.port + 1 : p.port - 1,
+      port: askPort(p.port),
       username: 'ask',
       savePassword: false,
     );

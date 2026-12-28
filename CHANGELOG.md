@@ -2,6 +2,11 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.71 (29 Dec 2026) — test build
+
+### Changed
+- **Trusted computers** (Settings) shows the names of your saved connections, and each computer only once with all its addresses. *Forget* forgets all of them.
+
 ## v1.2.70 (29 Dec 2026) — test build
 
 ### Added

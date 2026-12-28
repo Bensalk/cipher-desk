@@ -16,6 +16,7 @@ import '../state/persistence.dart';
 import '../state/profiles.dart';
 import '../state/settings.dart';
 import '../state/touch_pointer_setting.dart';
+import '../state/trusted_computers.dart';
 
 /// Settings, saved connections tools and About. Settings are saved to disk by
 /// `SettingsPersistence` whenever they change.
@@ -273,7 +274,8 @@ class SettingsScreen extends StatelessWidget {
               final p = await paths();
               if (!context.mounted) return;
               await Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => _TrustedComputersScreen(pinsPath: p.pins)),
+                MaterialPageRoute<void>(
+                    builder: (_) => TrustedComputersScreen(pinsPath: p.pins, connections: store.profiles)),
               );
             },
           ),
@@ -397,23 +399,28 @@ class _ErrorHelpScreen extends StatelessWidget {
   }
 }
 
-class _TrustedComputersScreen extends StatefulWidget {
-  const _TrustedComputersScreen({required this.pinsPath});
+/// The computers this device has approved, by the names of their connections.
+class TrustedComputersScreen extends StatefulWidget {
+  const TrustedComputersScreen({super.key, required this.pinsPath, required this.connections});
 
   final String pinsPath;
+  final List<ConnectionProfile> connections;
 
   @override
-  State<_TrustedComputersScreen> createState() => _TrustedComputersScreenState();
+  State<TrustedComputersScreen> createState() => _TrustedComputersScreenState();
 }
 
-class _TrustedComputersScreenState extends State<_TrustedComputersScreen> {
-  late List<TrustedComputer> _items = trustedComputers(pinsPath: widget.pinsPath);
+class _TrustedComputersScreenState extends State<TrustedComputersScreen> {
+  late List<KnownComputer> _items = _read();
 
-  Future<void> _forget(TrustedComputer t) async {
+  List<KnownComputer> _read() =>
+      knownComputers(trustedComputers(pinsPath: widget.pinsPath), widget.connections);
+
+  Future<void> _forget(KnownComputer c) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Forget ${t.endpoint}?'),
+        title: Text('Forget ${c.title}?'),
         content: const Text('Next time you connect you will be asked to check its certificate again.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
@@ -422,8 +429,10 @@ class _TrustedComputersScreenState extends State<_TrustedComputersScreen> {
       ),
     );
     if (ok != true) return;
-    forgetTrustedComputer(pinsPath: widget.pinsPath, endpoint: t.endpoint);
-    setState(() => _items = trustedComputers(pinsPath: widget.pinsPath));
+    for (final p in c.places) {
+      forgetTrustedComputer(pinsPath: widget.pinsPath, endpoint: p.endpoint);
+    }
+    if (mounted) setState(() => _items = _read());
   }
 
   @override
@@ -436,15 +445,23 @@ class _TrustedComputersScreenState extends State<_TrustedComputersScreen> {
               itemCount: _items.length,
               separatorBuilder: (_, _) => const Divider(height: 1),
               itemBuilder: (context, i) {
-                final t = _items[i];
+                final c = _items[i];
                 return ListTile(
-                  title: Text(t.endpoint),
-                  subtitle: SelectableText(t.fingerprint,
-                      style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+                  title: Text(c.title),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (c.names.isEmpty) const Text('No saved connection with a name'),
+                      for (final p in c.places)
+                        Text(p.ask ? '${p.endpoint} (Ask to connect)' : p.endpoint),
+                      SelectableText(c.fingerprint,
+                          style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+                    ],
+                  ),
                   trailing: IconButton(
                     tooltip: 'Forget',
                     icon: const Icon(Icons.delete_outline),
-                    onPressed: () => _forget(t),
+                    onPressed: () => _forget(c),
                   ),
                 );
               },

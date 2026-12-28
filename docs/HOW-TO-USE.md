@@ -185,7 +185,7 @@ Theme · touch pointer (Off, Normal or Larger) · block screenshots (Android and
 connections · when to ask again for Windows Hello, the fingerprint or the screen lock for
 saved passwords (every time, or after 15 minutes, 1 hour or 8 hours; on Windows also never, for a
 computer only you use) · idle disconnect · **trusted
-computers** (view or forget fingerprints) · **remove all saved passwords** ·
+computers** (the computers you have approved, with the names of your connections; view or forget fingerprints) · **remove all saved passwords** ·
 connection history · export / import · what each error message means.
 
 **Export** contains names, addresses, ports and usernames, never passwords. Imported
