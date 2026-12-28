@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../platform/password_vault.dart';
 import '../platform/secure_window.dart';
 import '../src/rust/api/errors.dart';
 import '../src/rust/api/info.dart';
@@ -222,6 +223,7 @@ class SettingsScreen extends StatelessWidget {
               title: const Text('Confirm with Windows Hello before using a saved password'),
               subtitle: const Text('Recommended. On Android the screen-lock check is always used.'),
             ),
+          if (isAndroid) const AskAgainTile(),
           ListTile(
             key: const Key('setting-idle'),
             leading: const Icon(Icons.timer_outlined),
@@ -543,6 +545,79 @@ class _ImportTextDialogState extends State<_ImportTextDialog> {
 
 /// What this device can do for the "Smooth" picture level: the graphics chip
 /// that shows video here and the ones that can send it (Share screen).
+/// Android: how a saved password is unlocked on this device, and how long that
+/// lasts before the device asks again.
+class AskAgainTile extends StatefulWidget {
+  const AskAgainTile({super.key});
+
+  /// Seconds and their names; the same choices as in `PasswordVault.kt`.
+  static const choices = {
+    30: 'Every time',
+    15 * 60: 'After 15 minutes',
+    60 * 60: 'After 1 hour',
+    8 * 60 * 60: 'After 8 hours',
+  };
+
+  @override
+  State<AskAgainTile> createState() => _AskAgainTileState();
+}
+
+class _AskAgainTileState extends State<AskAgainTile> {
+  ({int seconds, bool biometrics})? _now;
+  bool _changing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  Future<void> _read() async {
+    final now = await PasswordVault.askAgain();
+    if (mounted) setState(() => _now = now);
+  }
+
+  Future<void> _set(int seconds) async {
+    if (seconds == _now?.seconds) return;
+    setState(() => _changing = true);
+    final outcome = await PasswordVault.setAskAgain(seconds);
+    await _read();
+    if (!mounted) return;
+    setState(() => _changing = false);
+    if (outcome == VaultOutcome.ok) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(outcome == VaultOutcome.locked
+          ? "Not changed: it wasn't confirmed that it's you."
+          : 'This could not be changed.'),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = _now;
+    final how = now == null
+        ? ''
+        : now.biometrics
+            ? 'This device asks for your fingerprint, face or screen lock before it uses a saved password. '
+            : 'This device asks for its screen lock (PIN, pattern or password) before it uses a saved '
+                'password; it has no fingerprint or secure face unlock set up. ';
+    return ListTile(
+      key: const Key('setting-ask-again'),
+      leading: const Icon(Icons.fingerprint),
+      title: const Text('Ask again for saved passwords'),
+      subtitle: Text('${how}Until it asks again, anyone who has this device unlocked can connect.'),
+      trailing: DropdownButton<int>(
+        value: AskAgainTile.choices.containsKey(now?.seconds) ? now?.seconds : null,
+        items: [
+          for (final c in AskAgainTile.choices.entries)
+            DropdownMenuItem(value: c.key, child: Text(c.value)),
+        ],
+        onChanged: now == null || _changing ? null : (v) => _set(v ?? 30),
+      ),
+    );
+  }
+}
+
 class _VideoSupportTile extends StatefulWidget {
   const _VideoSupportTile({required this.windows, required this.android});
 

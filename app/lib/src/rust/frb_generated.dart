@@ -3837,7 +3837,8 @@ class RdpSessionImpl extends RustOpaque implements RdpSession {
         RustLib.instance.api.rust_arc_decrement_strong_count_RdpSessionPtr,
   );
 
-  /// Answers the certificate prompt.
+  /// Answers the question on the screen: the certificate prompt, or whether
+  /// to take over ([`UpdateKind::InUse`]).
   void approveCertificate({required bool approve}) =>
       RustLib.instance.api.crateApiSessionRdpSessionApproveCertificate(
         that: this,

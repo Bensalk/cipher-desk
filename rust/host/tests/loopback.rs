@@ -13,7 +13,8 @@ use rdpv_core::input::{parse_endpoint, parse_username};
 use rdpv_core::profiles::Quality;
 use rdpv_core::secret::SecretString;
 use rdpv_core::session::{
-    connect, ConnectFailure, ConnectParams, InputEvent, PointerButton, SessionEvent,
+    connect, ConnectFailure, ConnectParams, InputEvent, PlaceWish, PointerButton, Session,
+    SessionEvent,
 };
 use rdpv_core::status::ConnectionError;
 use rdpv_host::{Button, HostConfig, HostEvent, Input, RecordingSink, SyntheticSource};
@@ -53,6 +54,7 @@ fn params_with(port: u16, password: &str, pin: Option<String>, quality: Quality)
         receive_dir: None,
         quality,
         second_factor: None,
+        place: PlaceWish::IfFree,
     }
 }
 
@@ -1260,13 +1262,25 @@ fn several_devices_connecting_at_once_only_one_gets_in() {
         let password = password.clone();
         let pin = pin.clone();
         handles.push(std::thread::spawn(move || {
-            connect(params(port, &password, pin))
+            let mut s = connect(params(port, &password, pin)).map_err(|f| f.error())?;
+            s.host_is_cipher_desk();
+            s.admitted().map(|()| s)
         }));
     }
     let results: Vec<_> = handles
         .into_iter()
         .map(|h| h.join().expect("thread"))
         .collect();
+    // (One that came while another was still signing in may try again.)
+    for e in results.iter().filter_map(|r| r.as_ref().err()) {
+        assert!(
+            matches!(
+                e,
+                ConnectionError::InUse | ConnectionError::FreeNow | ConnectionError::Timeout
+            ),
+            "{e:?}"
+        );
+    }
     let mut sessions: Vec<_> = results.into_iter().filter_map(Result::ok).collect();
     assert_eq!(
         sessions.len(),
@@ -1858,4 +1872,195 @@ fn a_file_copy_goes_on_after_the_connection_broke() {
     let after = quiet(&mut s, 5);
     assert!(after.is_empty(), "sent again: {after:?}");
     s.disconnect();
+}
+
+/// Signs in like the app does: `Err` is the host's answer.
+fn come(r: &Running, place: PlaceWish) -> Result<Session, ConnectionError> {
+    let mut p = params(r.port, &r.password, Some(r.fingerprint.clone()));
+    p.place = place;
+    let mut s = connect(p).map_err(|f| f.error())?;
+    s.host_is_cipher_desk();
+    s.admitted()?;
+    Ok(s)
+}
+
+/// Like [`come`], and again when the computer is free now.
+fn come_in(r: &Running, place: PlaceWish) -> Result<Session, ConnectionError> {
+    for _ in 0..3 {
+        match come(r, place) {
+            Err(ConnectionError::FreeNow) => {}
+            other => return other,
+        }
+    }
+    come(r, place)
+}
+
+/// Polls until there were `wanted` pictures.
+fn sees_pictures(s: &mut Session, wanted: usize) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut pictures = 0;
+    while pictures < wanted {
+        assert!(Instant::now() < deadline, "only {pictures} pictures");
+        for e in s.poll().0 {
+            match e {
+                SessionEvent::Updated(_) => pictures += 1,
+                SessionEvent::Ended(e) => panic!("ended: {e:?}"),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Polls until the session ends; how it ended.
+fn ends(s: &mut Session) -> Option<ConnectionError> {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        for e in s.poll().0 {
+            if let SessionEvent::Ended(e) = e {
+                return e;
+            }
+        }
+        assert!(Instant::now() < deadline, "the session goes on");
+    }
+}
+
+#[test]
+fn another_device_is_told_the_computer_is_in_use_and_can_take_over() {
+    let r = start();
+    let mut first = come(&r, PlaceWish::IfFree).expect("first device");
+    sees_pictures(&mut first, 3);
+
+    // The second one signs in, is told, and the first goes on undisturbed.
+    let watching = std::thread::spawn(move || {
+        sees_pictures(&mut first, 60);
+        first
+    });
+    for _ in 0..2 {
+        assert_eq!(
+            come(&r, PlaceWish::IfFree).err(),
+            Some(ConnectionError::InUse)
+        );
+    }
+    let mut first = watching.join().expect("the first device goes on");
+
+    // Its user chooses to take over: the first is told why it ended (which
+    // it doesn't answer by connecting again), the second gets the screen.
+    let told = std::thread::spawn(move || ends(&mut first));
+    let mut second = come_in(&r, PlaceWish::TakeOver).expect("takes over");
+    assert_eq!(
+        told.join().expect("first"),
+        Some(ConnectionError::SessionTakenOver)
+    );
+    assert!(!ConnectionError::SessionTakenOver.auto_reconnect_allowed());
+    sees_pictures(&mut second, 3);
+    second
+        .send_input(vec![InputEvent::MouseMove { x: 9, y: 8 }])
+        .expect("input");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !r
+        .inputs
+        .lock()
+        .expect("inputs")
+        .contains(&Input::MoveTo { x: 9, y: 8 })
+    {
+        assert!(Instant::now() < deadline, "no input");
+        let _ = second.poll();
+    }
+
+    // What the person at the computer is told: one viewer after the other.
+    let shown: Vec<_> = r
+        .events
+        .try_iter()
+        .filter(|e| !matches!(e, HostEvent::Listening { .. }))
+        .collect();
+    let connected = |e: &HostEvent| matches!(e, HostEvent::ViewerConnected { .. });
+    assert_eq!(
+        shown.iter().filter(|e| connected(e)).count(),
+        2,
+        "{shown:?}"
+    );
+    assert_eq!(shown.len(), 3, "{shown:?}");
+    assert_eq!(shown[1], HostEvent::ViewerDisconnected, "{shown:?}");
+    second.disconnect();
+}
+
+#[test]
+fn only_the_right_password_learns_that_the_computer_is_in_use() {
+    let r = start();
+    let mut first = come(&r, PlaceWish::IfFree).expect("first device");
+    sees_pictures(&mut first, 1);
+    let staying = std::thread::spawn(move || {
+        sees_pictures(&mut first, 90);
+        first
+    });
+    let mut p = params(r.port, "wrong", Some(r.fingerprint.clone()));
+    p.place = PlaceWish::TakeOver;
+    match connect(p) {
+        Err(f) => assert_eq!(f.error(), ConnectionError::WrongCredentials),
+        Ok(_) => panic!("a wrong password got in"),
+    }
+    let mut first = staying.join().expect("the first device stays");
+    let events: Vec<_> = r.events.try_iter().collect();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, HostEvent::SignInFailed { .. })),
+        "{events:?}"
+    );
+    assert!(
+        !events.contains(&HostEvent::ViewerDisconnected),
+        "{events:?}"
+    );
+    // An "is it online?" check is no trouble either.
+    drop(std::net::TcpStream::connect(("127.0.0.1", r.port)).expect("online"));
+    sees_pictures(&mut first, 5);
+    first.disconnect();
+}
+
+#[test]
+fn a_device_whose_line_broke_gets_its_place_back_at_once() {
+    let r = start();
+    let mut old = come(&r, PlaceWish::IfFree).expect("first");
+    sees_pictures(&mut old, 1);
+    // The old connection is still open, but nobody reads it any more.
+    let started = Instant::now();
+    let mut back = come_in(&r, PlaceWish::BackAgain).expect("back again");
+    assert!(
+        started.elapsed() < Duration::from_secs(12),
+        "{:?}",
+        started.elapsed()
+    );
+    sees_pictures(&mut back, 3);
+    drop(old);
+    back.disconnect();
+}
+
+#[test]
+fn nobody_takes_over_what_the_person_at_the_computer_allowed() {
+    let r = start_full(SyntheticSource::new(640, 480), true);
+    let mut p = params(r.port, &r.password, Some(r.fingerprint.clone()));
+    let mut first = connect(p).expect("first");
+    r._host.approve(true);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut pictures = 0;
+    while pictures < 2 {
+        assert!(Instant::now() < deadline);
+        r._host.approve(true);
+        pictures += first
+            .poll()
+            .0
+            .iter()
+            .filter(|e| matches!(e, SessionEvent::Updated(_)))
+            .count();
+    }
+    p = params(r.port, &r.password, Some(r.fingerprint.clone()));
+    p.place = PlaceWish::TakeOver;
+    p.connect_timeout = Duration::from_secs(3);
+    let second = std::thread::spawn(move || connect(p).err().map(|f| f.error()));
+    sees_pictures(&mut first, 60);
+    assert!(
+        second.join().expect("second").is_some(),
+        "it waits, as before"
+    );
+    first.disconnect();
 }

@@ -270,8 +270,55 @@ impl Limiter {
     }
 }
 
-impl ConnectionHandler for Limiter {
+/// The server's own way to the [`Limiter`], or that of the door, which signs
+/// in others while a viewer is connected. Both count together.
+pub(crate) struct Guard {
+    limiter: Arc<Mutex<Limiter>>,
+    door: bool,
+}
+
+impl Guard {
+    /// For the server and for its door.
+    pub(crate) fn both(limiter: Limiter) -> (Self, Self) {
+        let limiter = Arc::new(Mutex::new(limiter));
+        let guard = |door| Self {
+            limiter: Arc::clone(&limiter),
+            door,
+        };
+        (guard(false), guard(true))
+    }
+}
+
+impl ConnectionHandler for Guard {
     fn on_accept(&mut self, peer: SocketAddr, local: SocketAddr) -> bool {
+        let Ok(mut limiter) = self.limiter.lock() else {
+            return false;
+        };
+        let allowed = limiter.may_enter(peer, local);
+        if allowed && !self.door {
+            limiter.peer.set(peer);
+        }
+        allowed
+    }
+
+    fn on_disconnected(
+        &mut self,
+        peer: SocketAddr,
+        duration: Duration,
+        error: Option<&anyhow::Error>,
+    ) -> PostConnectionAction {
+        if let Ok(mut limiter) = self.limiter.lock() {
+            if !self.door {
+                let _ = limiter.events.send(HostEvent::ViewerDisconnected);
+            }
+            limiter.left(peer, duration, error);
+        }
+        PostConnectionAction::Continue
+    }
+}
+
+impl Limiter {
+    fn may_enter(&mut self, peer: SocketAddr, local: SocketAddr) -> bool {
         if self.tailnet_only && !is_tailnet_or_local(peer.ip()) {
             tracing::info!(address = %show_ip(peer), "refused: not from the Tailscale network");
             return false;
@@ -288,19 +335,11 @@ impl ConnectionHandler for Limiter {
         if !allowed {
             tracing::info!(address = %show_ip(peer), "refused: too many wrong passwords");
         }
-        if allowed {
-            self.peer.set(peer);
-        }
         allowed
     }
 
-    fn on_disconnected(
-        &mut self,
-        peer: SocketAddr,
-        duration: Duration,
-        error: Option<&anyhow::Error>,
-    ) -> PostConnectionAction {
-        let _ = self.events.send(HostEvent::ViewerDisconnected);
+    /// A connection from `peer` ended.
+    fn left(&mut self, peer: SocketAddr, duration: Duration, error: Option<&anyhow::Error>) {
         // Only credential failures, and connections that stayed silent to hold
         // the one-at-a-time queue, count toward lockout. TLS noise from relay
         // networks (accept_begin failed, UnknownCA), "is it online?" checks and
@@ -323,7 +362,6 @@ impl ConnectionHandler for Limiter {
                 address,
             });
         }
-        PostConnectionAction::Continue
     }
 }
 
@@ -382,11 +420,11 @@ mod tests {
         let (tx, _rx) = mpsc::channel();
         let mut l = Limiter::new(tx, Peer::default(), true, Arc::default());
         let any_local: SocketAddr = "100.64.0.9:3389".parse().unwrap_or_else(|_| panic!());
-        assert!(!l.on_accept(
+        assert!(!l.may_enter(
             "192.168.1.5:5000".parse().unwrap_or_else(|_| panic!()),
             any_local
         ));
-        assert!(l.on_accept(
+        assert!(l.may_enter(
             "100.112.147.20:5000".parse().unwrap_or_else(|_| panic!()),
             any_local
         ));
@@ -414,19 +452,19 @@ mod tests {
     }
 
     #[test]
-    fn on_accept_refuses_a_connection_that_did_not_arrive_on_the_tailscale_interface() {
+    fn may_enter_refuses_a_connection_that_did_not_arrive_on_the_tailscale_interface() {
         let (tx, _rx) = mpsc::channel();
         let mut l = Limiter::new(tx, Peer::default(), true, Arc::default());
         // The peer's address alone looks like Tailscale/CGNAT, but the
         // connection actually came in on this computer's plain LAN address —
         // refused.
-        assert!(!l.on_accept(
+        assert!(!l.may_enter(
             "100.112.147.20:5000".parse().unwrap_or_else(|_| panic!()),
             "192.168.1.10:3389".parse().unwrap_or_else(|_| panic!())
         ));
         // Same peer address, but arriving on the Tailscale interface this
         // time — accepted.
-        assert!(l.on_accept(
+        assert!(l.may_enter(
             "100.112.147.20:5001".parse().unwrap_or_else(|_| panic!()),
             "100.64.0.5:3389".parse().unwrap_or_else(|_| panic!())
         ));

@@ -77,6 +77,14 @@ Changes from 0.13.0:
 - `server.rs`: all parts of one display update are encoded first and then
   written in one go (upstream writes each part as soon as it is encoded), so
   the viewer gets a screen change as one piece instead of strip by strip.
+- `server.rs`, `lib.rs`: `set_door` / `LatecomerPolicy`: while a client is
+  being served, a second server (the "door", with the same certificate,
+  password and checks) signs in others on the same listener. After every check
+  has passed, the policy decides: the client is told that the computer is in
+  use, or the one being served is disconnected
+  (`DisconnectedByOtherconnection`) and the new one told to connect again.
+  Upstream leaves the others unanswered until the session ends.
+- `server.rs`: closing a connection's TLS may take at most 2 seconds.
 - `helper.rs`: `cert.tbs_certificate` / `.subject_public_key_info` are now
   `cert.tbs_certificate()` / `.subject_public_key_info()` — `x509-cert` 0.3.0
   made these fields private and added matching accessor methods with the

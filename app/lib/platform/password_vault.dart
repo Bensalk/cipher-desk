@@ -67,6 +67,25 @@ class PasswordVault {
     return _fromRust(vaultDeletePassword(connectionId: connectionId));
   }
 
+  /// Android only: for how many seconds a confirmation (fingerprint, face or
+  /// screen lock) lasts, and whether this device has a fingerprint reader or a
+  /// secure face unlock set up. Null elsewhere.
+  static Future<({int seconds, bool biometrics})?> askAgain() async {
+    if (!_isAndroid) return null;
+    try {
+      final r = await _channel.invokeMapMethod<String, Object?>('askAgain');
+      final seconds = r?['seconds'];
+      return seconds is int ? (seconds: seconds, biometrics: r?['biometrics'] == true) : null;
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Android only: changes that; with saved passwords the user confirms first.
+  static Future<VaultOutcome> setAskAgain(int seconds) => _android('setAskAgain', {'seconds': seconds});
+
   /// Android only: confirms the user and returns the saved password.
   static Future<(VaultOutcome, String?)> loadOnAndroid(String connectionId) async {
     try {

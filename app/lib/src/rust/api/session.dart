@@ -14,7 +14,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RdpSession>>
 abstract class RdpSession implements RustOpaqueInterface {
-  /// Answers the certificate prompt.
+  /// Answers the question on the screen: the certificate prompt, or whether
+  /// to take over ([`UpdateKind::InUse`]).
   void approveCertificate({required bool approve});
 
   /// Stops a copy of files arriving from the remote computer right now.
@@ -294,4 +295,9 @@ enum UpdateKind {
   /// Share screen: the computer has an older Cipher Desk than this device;
   /// `text` = its version, if it said so.
   olderHost,
+
+  /// Share screen: another device is connected to this computer, which this
+  /// one may take over: ask the user, then call
+  /// [`RdpSession::approve_certificate`] with the answer.
+  inUse,
 }

@@ -3015,6 +3015,7 @@ impl SseDecode for crate::api::session::UpdateKind {
             13 => crate::api::session::UpdateKind::Pointer,
             14 => crate::api::session::UpdateKind::PointerAt,
             15 => crate::api::session::UpdateKind::OlderHost,
+            16 => crate::api::session::UpdateKind::InUse,
             _ => unreachable!("Invalid variant for UpdateKind: {}", inner),
         };
     }
@@ -3593,6 +3594,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::session::UpdateKind {
             Self::Pointer => 13.into_dart(),
             Self::PointerAt => 14.into_dart(),
             Self::OlderHost => 15.into_dart(),
+            Self::InUse => 16.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4139,6 +4141,7 @@ impl SseEncode for crate::api::session::UpdateKind {
                 crate::api::session::UpdateKind::Pointer => 13,
                 crate::api::session::UpdateKind::PointerAt => 14,
                 crate::api::session::UpdateKind::OlderHost => 15,
+                crate::api::session::UpdateKind::InUse => 16,
                 _ => {
                     unimplemented!("");
                 }

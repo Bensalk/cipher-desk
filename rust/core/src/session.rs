@@ -88,6 +88,51 @@ pub struct ConnectParams {
     /// Share screen: this device's id and the authenticator code, for hosts
     /// with two-step verification. `None` for other computers.
     pub second_factor: Option<crate::second_factor::SecondFactor>,
+    /// Share screen: what to do if another device is connected there.
+    pub place: PlaceWish,
+}
+
+/// How long [`Session::admitted`] waits (the host gives another device a few
+/// seconds to leave).
+const ADMIT_WAIT: Duration = Duration::from_secs(20);
+
+/// What a viewer wants when another device is connected to the shared computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlaceWish {
+    /// Nothing: its user is asked first.
+    #[default]
+    IfFree,
+    /// Its place: the user of this device chose that.
+    TakeOver,
+    /// This device's own place, after its line broke.
+    BackAgain,
+}
+
+impl PlaceWish {
+    /// Added to the build number the viewer gives (older hosts only look
+    /// whether that is large enough).
+    const fn mark(self) -> u32 {
+        match self {
+            Self::IfFree => 0,
+            Self::TakeOver => 1 << 20,
+            Self::BackAgain => 1 << 21,
+        }
+    }
+}
+
+/// Share screen: what the viewer that announced this wants if somebody else
+/// is connected; `None`: it can't say (before build 1269, or another program).
+#[must_use]
+pub fn place_wish(client_name: &str, client_build: u32) -> Option<PlaceWish> {
+    let marks = PlaceWish::TakeOver.mark() | PlaceWish::BackAgain.mark();
+    if client_name != CLIENT_NAME || (client_build & !marks) < 1269 {
+        return None;
+    }
+    Some(match client_build & marks {
+        0 => PlaceWish::IfFree,
+        m if m == PlaceWish::TakeOver.mark() => PlaceWish::TakeOver,
+        _ => PlaceWish::BackAgain,
+    })
 }
 
 /// Why [`connect`] did not produce a session.
@@ -275,6 +320,10 @@ pub struct Session {
     /// Timing notes for slow picture decoding: when the current one-second
     /// window started and how many notes were written in it.
     slow_notes: (Option<std::time::Instant>, u32),
+    /// Something came from the host since the session began.
+    heard: bool,
+    /// Events from [`Session::admitted`], for the next poll.
+    early: Vec<SessionEvent>,
     /// "Video" level only: what video is doing (see [`Session::video_status`]).
     video: Option<VideoWatch>,
     /// Where this device's time goes per video picture (timing summary).
@@ -417,6 +466,7 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         receive_dir,
         quality,
         second_factor,
+        place,
     } = params;
 
     // The log: about this device on top, and never the other one's name.
@@ -431,7 +481,8 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         .local_addr()
         .map_err(|e| ConnectFailure::Failed(classify_io(&e)))?;
 
-    let config = connector_config(&username, &password, desktop_width, desktop_height, quality);
+    let mut config = connector_config(&username, &password, desktop_width, desktop_height, quality);
+    config.client_build |= place.mark();
     // The connector holds its own copy of the password until CredSSP is done.
     drop(password);
     let mut connector = ClientConnector::new(config, client_addr);
@@ -545,6 +596,8 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         ended: false,
         clip,
         slow_notes: (None, 0),
+        heard: false,
+        early: Vec::new(),
         loop_stats: LoopStats::default(),
         awake: LineAwake::default(),
         host_version: HostVersion::default(),
@@ -1021,7 +1074,7 @@ impl Session {
     /// It also returns at once when [`Wake::wake`] was called (see
     /// [`Self::woken_by`]), so input is sent without waiting for the host.
     pub fn poll(&mut self) -> (Vec<SessionEvent>, bool) {
-        let mut events = Vec::new();
+        let mut events = std::mem::take(&mut self.early);
         if self.ended {
             return (events, true);
         }
@@ -1060,6 +1113,7 @@ impl Session {
                     break;
                 }
             };
+            self.heard = true;
             let size_before = self.size();
             let decode_start = std::time::Instant::now();
             // The usual pictures arrive this way: they go over the video.
@@ -1167,6 +1221,24 @@ impl Session {
             clip.goes_on_with = Some(self.address.clone());
             clip.hold_text = HALF_SENT.lock().is_ok_and(|h| h.is_some());
         }
+    }
+
+    /// Share screen: after signing in, waits until it is clear whether this
+    /// device gets the screen (any other message comes first then) or another
+    /// one has it. Nothing is lost: the next [`Session::poll`] has it all.
+    pub fn admitted(&mut self) -> Result<(), ConnectionError> {
+        let started = std::time::Instant::now();
+        while !self.heard && !self.ended && started.elapsed() < ADMIT_WAIT {
+            let (events, _) = self.poll();
+            self.early = events;
+        }
+        let answer = self.early.iter().find_map(|e| match e {
+            SessionEvent::Ended(Some(e @ (ConnectionError::InUse | ConnectionError::FreeNow))) => {
+                Some(*e)
+            }
+            _ => None,
+        });
+        answer.map_or(Ok(()), Err)
     }
 
     /// How many of those messages went out since the mouse there last rested.
@@ -2208,7 +2280,7 @@ fn copy_is_over(clip: &ClipState, rx: &crate::xfer::Receiver) {
 /// The name every viewer gives.
 const CLIENT_NAME: &str = "rdpv";
 /// The build number this viewer gives: the version it last changed with.
-const CLIENT_BUILD: u32 = 1267;
+const CLIENT_BUILD: u32 = 1269;
 /// The build number of a viewer that draws the mouse pointer itself (older
 /// viewers say 0).
 const POINTER_BUILD: u32 = 1258;
@@ -2477,7 +2549,11 @@ pub(crate) fn classify_text(text: &str) -> ConnectionError {
 /// Maps a server disconnect reason to a user-facing error.
 pub(crate) fn classify_disconnect_reason(text: &str) -> ConnectionError {
     let t = text.to_ascii_lowercase();
-    if t.contains("idle") {
+    if t.contains("no available endpoints") {
+        ConnectionError::InUse
+    } else if t.contains("connection was being redirected") {
+        ConnectionError::FreeNow
+    } else if t.contains("idle") {
         ConnectionError::IdleTimeout
     } else if t.contains("another") || t.contains("replaced") || t.contains("other connection") {
         ConnectionError::SessionTakenOver
@@ -2492,6 +2568,20 @@ pub(crate) fn classify_disconnect_reason(text: &str) -> ConnectionError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_wish_for_the_place_travels_with_the_build_number() {
+        for wish in [PlaceWish::IfFree, PlaceWish::TakeOver, PlaceWish::BackAgain] {
+            let build = CLIENT_BUILD | wish.mark();
+            assert_eq!(place_wish(CLIENT_NAME, build), Some(wish));
+            // Hosts since 1.2.58 still see a viewer that is new enough.
+            assert!(draws_pointer(CLIENT_NAME, build));
+            assert!(goes_on_with_copies(CLIENT_NAME, build));
+            assert!(wants_host_version(CLIENT_NAME, build));
+        }
+        assert_eq!(place_wish(CLIENT_NAME, 1267), None);
+        assert_eq!(place_wish("other", CLIENT_BUILD), None);
+    }
+
     #[test]
     fn only_best_quality_offers_the_lossless_codec() {
         use ironrdp_pdu::rdp::capability_sets::CodecProperty;

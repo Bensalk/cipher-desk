@@ -904,6 +904,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         }
       case UpdateKind.certificateApproval:
         _askApproval(u.fingerprint ?? '');
+      case UpdateKind.inUse:
+        _askTakeOver();
       case UpdateKind.certificateChanged:
         setState(() => _changedFingerprints = (u.pinned ?? '', u.fingerprint ?? ''));
       case UpdateKind.resized:
@@ -1306,6 +1308,34 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       ),
     );
     _session.approveCertificate(approve: approve ?? false);
+  }
+
+  /// Another device is connected to the shared computer.
+  Future<void> _askTakeOver() async {
+    if (!mounted) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.devices_other_outlined),
+        title: const Text('Computer in use'),
+        content: Text('${widget.profile.displayName} is in use by another device. If you take over, '
+            'that device is disconnected.'),
+        actions: [
+          TextButton(
+            key: const Key('button-no-take-over'),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const Key('button-take-over'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Take over'),
+          ),
+        ],
+      ),
+    );
+    _session.approveCertificate(approve: yes ?? false);
   }
 
   /// After a certificate change: the user has checked the new fingerprint on

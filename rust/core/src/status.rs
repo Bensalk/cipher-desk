@@ -34,6 +34,11 @@ pub enum ConnectionError {
     DisconnectedByHost,
     /// Another user signed in to the same account on the host.
     SessionTakenOver,
+    /// Share screen: another device is connected to that computer.
+    InUse,
+    /// Share screen: the other device was disconnected; connecting again now
+    /// works (the app does that by itself).
+    FreeNow,
     /// The remote computer refused this connection, e.g. the person there
     /// declined an "ask to connect" request or nobody answered in time.
     AccessDeclined,
@@ -55,7 +60,7 @@ pub enum ConnectionError {
 
 impl ConnectionError {
     /// Every variant, for tests and the UI's help screen.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::WrongCredentials,
         Self::AccountProblem,
         Self::HostRefused,
@@ -69,6 +74,8 @@ impl ConnectionError {
         Self::RemoteDesktopUnavailable,
         Self::DisconnectedByHost,
         Self::SessionTakenOver,
+        Self::InUse,
+        Self::FreeNow,
         Self::AccessDeclined,
         Self::CodeNeeded,
         Self::IdleTimeout,
@@ -93,7 +100,9 @@ impl ConnectionError {
             Self::SecurityNotSupported => "Secure connection not supported",
             Self::RemoteDesktopUnavailable => "Remote Desktop isn't available",
             Self::DisconnectedByHost => "Disconnected by the remote computer",
-            Self::SessionTakenOver => "Someone else signed in",
+            Self::SessionTakenOver => "Another device took over",
+            Self::InUse => "Computer in use by another device",
+            Self::FreeNow => "The computer is free now",
             Self::AccessDeclined => "The other computer didn't allow it",
             Self::CodeNeeded => "Authenticator code needed",
             Self::IdleTimeout => "Disconnected after inactivity",
@@ -119,7 +128,9 @@ impl ConnectionError {
             Self::SecurityNotSupported => "The computer must allow Network Level Authentication (NLA) and TLS 1.2 or later. Older, less secure methods are not used.",
             Self::RemoteDesktopUnavailable => "Remote Desktop needs Windows Pro, Enterprise or Education, with Remote Desktop turned on in Settings.",
             Self::DisconnectedByHost => "The session was ended on the remote computer. You can reconnect.",
-            Self::SessionTakenOver => "Another sign-in to the same account ended this session. You can reconnect, which will end theirs.",
+            Self::SessionTakenOver => "Another device or person connected to that computer, which ended this session. You can reconnect to take it back.",
+            Self::InUse => "Another device is connected to that computer. Reconnect if you want to take over.",
+            Self::FreeNow => "The other device was disconnected. Connect again.",
             Self::AccessDeclined => "The person at that computer refused the connection, or nobody answered in time. You can ask again.",
             Self::CodeNeeded => "That computer uses two-step verification. Enter the 6-digit code from your authenticator app (Google Authenticator). If you entered one, it was wrong or too old: try the new code.",
             Self::IdleTimeout => "The session was idle for too long. Reconnect when you need it.",
@@ -485,6 +496,8 @@ mod tests {
             (E::RemoteDesktopUnavailable, false, false, false),
             (E::DisconnectedByHost, false, true, false),
             (E::SessionTakenOver, false, true, false),
+            (E::InUse, false, true, false),
+            (E::FreeNow, false, true, false),
             (E::AccessDeclined, false, true, false),
             (E::CodeNeeded, false, true, false),
             (E::IdleTimeout, false, true, false),

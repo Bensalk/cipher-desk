@@ -48,9 +48,11 @@ use std::time::Duration;
 use anyhow::Context as _;
 use async_trait::async_trait;
 use ironrdp_server::{
-    Credentials, DesktopSize, DisplayUpdate, RdpServer, RdpServerDisplay, RdpServerDisplayUpdates,
+    Credentials, DesktopSize, DisplayUpdate, LatecomerAnswer, RdpServer, RdpServerDisplay,
+    RdpServerDisplayUpdates,
 };
 use rdpv_core::secret::SecretString;
+use rdpv_core::session::{place_wish, PlaceWish};
 
 pub use frames::{Area, Frame, FrameSource, Grab, NewPicture, NewShot, Shot, SyntheticSource};
 pub use input::{Button, Input, InputSink, NoInput, RecordingSink};
@@ -328,12 +330,15 @@ where
     let password = config.password;
     let second_factor = config.second_factor;
     let unblock = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let limiter = limiter::Limiter::new(
+    let (guard, door_guard) = limiter::Guard::both(limiter::Limiter::new(
         events.clone(),
         peer,
         config.tailnet_only,
         Arc::clone(&unblock),
-    );
+    ));
+    // Only where the password alone opens the screen: where the person at this
+    // computer decides, nobody else may end what they allowed.
+    let others_may_take_over = !config.require_approval;
 
     // Text + file clipboard bridge (Windows only). Files the viewer sends land
     // in a "Received" folder beside the app's data; `clip` lets the app offer
@@ -364,13 +369,33 @@ where
     let thread = std::thread::Builder::new()
         .name("cipher-desk-host".into())
         .spawn(move || {
+            let credentials = Credentials {
+                username,
+                password: password.expose().to_owned(),
+                domain: None,
+            };
+            drop(password);
+            let second_factor = second_factor.map(|g| g as Arc<dyn ironrdp_server::CookieCheck>);
+            // Signs in other devices while a viewer is connected.
+            let door = others_may_take_over.then(|| {
+                let mut door = RdpServer::builder()
+                    .with_addr(SocketAddr::new(ip, port))
+                    .with_hybrid(acceptor.clone(), identity.pub_key.clone())
+                    .with_no_input()
+                    .with_display_handler(NoScreen)
+                    .with_connection_handler(Some(Box::new(door_guard)))
+                    .build();
+                door.set_cookie_check(second_factor.clone());
+                door.set_credentials(Some(credentials.clone()));
+                door
+            });
             // Built here: some server parts are not `Send`.
             let builder = RdpServer::builder()
                 .with_addr(SocketAddr::new(ip, port))
                 .with_hybrid(acceptor, identity.pub_key.clone())
                 .with_input_handler(input::Handler { sink, moved_to })
                 .with_display_handler(display)
-                .with_connection_handler(Some(Box::new(limiter)));
+                .with_connection_handler(Some(Box::new(guard)));
             // Clipboard and file transfer are Windows-only (only Windows hosts).
             #[cfg(windows)]
             let builder = builder.with_cliprdr_factory(Some(Box::new(host_clip)));
@@ -378,14 +403,11 @@ where
                 video_factory.map(|f| Box::new(f) as Box<dyn ironrdp_server::GfxServerFactory>),
             );
             let mut server = builder.build();
-            server
-                .set_cookie_check(second_factor.map(|g| g as Arc<dyn ironrdp_server::CookieCheck>));
-            server.set_credentials(Some(Credentials {
-                username,
-                password: password.expose().to_owned(),
-                domain: None,
-            }));
-            drop(password);
+            server.set_cookie_check(second_factor);
+            server.set_credentials(Some(credentials));
+            if let Some(door) = door {
+                server.set_door(door, Arc::new(Latecomers));
+            }
             runtime.block_on(async move {
                 let listener = match tokio::net::TcpListener::from_std(listener) {
                     Ok(l) => l,
@@ -420,6 +442,53 @@ where
         #[cfg(windows)]
         clip,
     })
+}
+
+/// The door's: nothing is ever shown there, but signing in needs a size.
+struct NoScreen;
+
+#[async_trait]
+impl RdpServerDisplay for NoScreen {
+    async fn size(&mut self) -> DesktopSize {
+        DesktopSize {
+            width: 800,
+            height: 600,
+        }
+    }
+
+    async fn updates(&mut self) -> anyhow::Result<Box<dyn RdpServerDisplayUpdates>> {
+        anyhow::bail!("nothing is shown here")
+    }
+}
+
+/// What another device gets that signed in while a viewer is connected.
+struct Latecomers;
+
+impl ironrdp_server::LatecomerPolicy for Latecomers {
+    fn answer(
+        &self,
+        client_name: &str,
+        client_build: u32,
+        peer: SocketAddr,
+        served: SocketAddr,
+    ) -> LatecomerAnswer {
+        let same_device = peer.ip().to_canonical() == served.ip().to_canonical();
+        latecomer_answer(place_wish(client_name, client_build), same_device)
+    }
+}
+
+fn latecomer_answer(wish: Option<PlaceWish>, same_device: bool) -> LatecomerAnswer {
+    match wish {
+        // Its user was asked.
+        Some(PlaceWish::TakeOver) => LatecomerAnswer::TakeOver,
+        // Its line broke, and the old connection hasn't noticed yet.
+        Some(PlaceWish::BackAgain) if same_device => LatecomerAnswer::TakeOver,
+        Some(PlaceWish::BackAgain | PlaceWish::IfFree) => LatecomerAnswer::InUse,
+        // A viewer that can't ask its user. One that comes back after a break
+        // connects once more by itself when its connection just ends.
+        None if same_device => LatecomerAnswer::TakeOverQuietly,
+        None => LatecomerAnswer::Refuse,
+    }
 }
 
 // ---------------------------------------------------------------- display
@@ -911,6 +980,27 @@ mod tests {
                 .max(started + Duration::from_millis(work));
         }
         began
+    }
+
+    #[test]
+    fn another_device_is_asked_first_and_an_old_one_gets_only_its_own_place() {
+        use super::{latecomer_answer, LatecomerAnswer as A, PlaceWish as W};
+        for (wish, same_device, answer) in [
+            (Some(W::IfFree), false, A::InUse),
+            (Some(W::IfFree), true, A::InUse),
+            (Some(W::TakeOver), false, A::TakeOver),
+            (Some(W::TakeOver), true, A::TakeOver),
+            (Some(W::BackAgain), false, A::InUse),
+            (Some(W::BackAgain), true, A::TakeOver),
+            (None, false, A::Refuse),
+            (None, true, A::TakeOverQuietly),
+        ] {
+            assert_eq!(
+                latecomer_answer(wish, same_device),
+                answer,
+                "{wish:?} {same_device}"
+            );
+        }
     }
 
     #[test]

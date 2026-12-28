@@ -101,6 +101,7 @@ fn a_failing_encoder_still_leaves_the_whole_screen_on_the_viewer() {
         receive_dir: None,
         quality: Quality::Video,
         second_factor: None,
+        place: rdpv_core::session::PlaceWish::IfFree,
     })
     .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
     assert_eq!(s.size(), (width, height));

@@ -223,6 +223,14 @@ class MainActivity : FlutterFragmentActivity() {
 
         // Saved passwords in the Android Keystore (S4, S5).
         MethodChannel(messenger, "rdpv/vault").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "askAgain" -> return@setMethodCallHandler result.success(
+                    mapOf("seconds" to vault.askAgain(), "biometrics" to vault.hasBiometrics()),
+                )
+                "setAskAgain" -> return@setMethodCallHandler vault.setAskAgain(
+                    call.argument<Int>("seconds") ?: 0,
+                ) { code -> result.success(mapOf("code" to code)) }
+            }
             val id = call.argument<String>("id")
             if (id == null) {
                 result.error("bad_args", "Expected an id", null)

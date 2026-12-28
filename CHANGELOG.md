@@ -2,6 +2,15 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.69 (28 Dec 2026) — test build
+
+### Added
+- **Take over from another device** (Share screen with the password): if another device is connected to the shared computer, you are asked whether to take over instead of waiting without an answer. The other device is disconnected, is told why, and doesn't reconnect by itself. The question only comes after the password and the authenticator code were right. The shared computer and both devices need this version (press Update on the sharing PC). *Ask to connect* works as before.
+- **Android: choose when to ask again for saved passwords** (Settings): every time as before, or after 15 minutes, 1 hour or 8 hours. The passwords stay encrypted with a key that Android only opens after your fingerprint, face or screen lock.
+
+### Changed
+- After the connection broke, a device gets its place on the shared computer back at once, even if that computer hasn't noticed the break yet.
+
 ## v1.2.68 (28 Dec 2026) — test build
 
 ### Added

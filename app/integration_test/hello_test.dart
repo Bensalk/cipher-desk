@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:cipher_desk/main.dart';
+import 'package:cipher_desk/platform/password_vault.dart';
 import 'package:cipher_desk/platform/received_files.dart';
 import 'package:cipher_desk/platform/session_service.dart';
 import 'package:cipher_desk/session/video_colours.dart';
@@ -16,6 +17,7 @@ import 'package:cipher_desk/src/rust/frb_generated.dart';
 import 'package:cipher_desk/state/persistence.dart';
 import 'package:cipher_desk/state/profiles.dart';
 import 'package:cipher_desk/state/settings.dart';
+import 'package:cipher_desk/ui/settings_screen.dart';
 
 /// A throwaway password, different on every run (SA-9: no fixed test passwords).
 String _randomPassword() {
@@ -80,6 +82,20 @@ void main() {
       initLogging();
       final decoder = await videoDecoder();
       expect(decoder, isNotNull, reason: sessionLogExport(appVersion: 'test'));
+    });
+  }, skip: !Platform.isAndroid);
+
+  // How long a confirmation lasts for saved passwords. (The emulator has no
+  // screen lock, so no password can be saved there.)
+  testWidgets('when to ask again for saved passwords', (tester) async {
+    await tester.runAsync(() async {
+      expect((await PasswordVault.askAgain())?.seconds, 30);
+      for (final seconds in AskAgainTile.choices.keys.toList().reversed) {
+        expect(await PasswordVault.setAskAgain(seconds), VaultOutcome.ok);
+        expect((await PasswordVault.askAgain())?.seconds, seconds);
+      }
+      expect(await PasswordVault.setAskAgain(1000000), VaultOutcome.unavailable);
+      expect((await PasswordVault.askAgain())?.seconds, 30);
     });
   }, skip: !Platform.isAndroid);
 

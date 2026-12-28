@@ -18,8 +18,8 @@ use rdpv_core::pins::PinStore;
 use rdpv_core::policy::{ClipboardDirection, SecurityDefaults};
 use rdpv_core::secret::SecretString;
 use rdpv_core::session::{
-    connect, ConnectFailure, ConnectParams, InputEvent, PointerButton, PointerShape, Region,
-    ScreenPixels, Session, SessionEvent,
+    connect, ConnectFailure, ConnectParams, InputEvent, PlaceWish, PointerButton, PointerShape,
+    Region, ScreenPixels, Session, SessionEvent,
 };
 use rdpv_core::status::ConnectionError;
 use rdpv_core::vnc::{connect_vnc, VncParams, VncSession};
@@ -74,6 +74,10 @@ pub enum UpdateKind {
     /// Share screen: the computer has an older Cipher Desk than this device;
     /// `text` = its version, if it said so.
     OlderHost,
+    /// Share screen: another device is connected to this computer, which this
+    /// one may take over: ask the user, then call
+    /// [`RdpSession::approve_certificate`] with the answer.
+    InUse,
 }
 
 /// Something the UI should show. Only the fields named for its `kind` are set.
@@ -539,7 +543,8 @@ impl RdpSession {
         let _ = self.tx.send(Command::CancelIncomingFiles);
     }
 
-    /// Answers the certificate prompt.
+    /// Answers the question on the screen: the certificate prompt, or whether
+    /// to take over ([`UpdateKind::InUse`]).
     #[flutter_rust_bridge::frb(sync)]
     pub fn approve_certificate(&self, approve: bool) {
         let _ = self.tx.send(Command::ApproveCertificate(approve));
@@ -847,7 +852,7 @@ fn run(
     };
     // The password stays in this thread (wiped when dropped) for the whole
     // session, so a dropped network can be reconnected without asking again.
-    let params = |pin: Option<String>| ConnectParams {
+    let params = |pin: Option<String>, place: PlaceWish| ConnectParams {
         endpoint: endpoint.clone(),
         username: user.clone(),
         password: SecretString::new(password.expose().to_owned()),
@@ -859,16 +864,38 @@ fn run(
         receive_dir: (!receive_dir.is_empty()).then(|| std::path::PathBuf::from(receive_dir)),
         quality: quality.to_core(),
         second_factor: second_factor.clone(),
+        place,
+    };
+    let connect = |pin: Option<String>, place: PlaceWish| {
+        in_turn(|| {
+            let mut s = connect(params(pin.clone(), place))?;
+            s.woken_by(wake);
+            if *share_screen {
+                s.host_is_cipher_desk();
+                s.admitted().map_err(ConnectFailure::Failed)?;
+            }
+            Ok(s)
+        })
     };
 
+    let mut place = PlaceWish::IfFree;
     let session = loop {
-        match connect(params(pin.clone())) {
-            Ok(mut s) => {
-                s.woken_by(wake);
-                if *share_screen {
-                    s.host_is_cipher_desk();
+        match connect(pin.clone(), place) {
+            Ok(s) => break s,
+            Err(ConnectFailure::Failed(ConnectionError::InUse)) => {
+                send(SessionUpdate::status("In use by another device", false));
+                send(SessionUpdate::new(UpdateKind::InUse));
+                match wait_for_approval(rx) {
+                    Some(true) => {}
+                    Some(false) => return fail(ConnectionError::InUse),
+                    None => {
+                        send(SessionUpdate::ended(None));
+                        return;
+                    }
                 }
-                break s;
+                tracing::info!("taking over from the other device");
+                place = PlaceWish::TakeOver;
+                send(SessionUpdate::status("Taking over…", false));
             }
             Err(ConnectFailure::CertificateNeedsApproval { fingerprint }) => {
                 send(SessionUpdate::status("Check computer identity", false));
@@ -895,15 +922,8 @@ fn run(
             Err(ConnectFailure::Failed(e)) => return fail(e),
         }
     };
-    let connect_again = || {
-        connect(params(pin.clone())).map(|mut s| {
-            s.woken_by(wake);
-            if *share_screen {
-                s.host_is_cipher_desk();
-            }
-            Remote::Rdp(Box::new(s))
-        })
-    };
+    let connect_again =
+        || connect(pin.clone(), PlaceWish::BackAgain).map(|s| Remote::Rdp(Box::new(s)));
     keep_running(
         Remote::Rdp(Box::new(session)),
         &connect_again,
@@ -913,6 +933,18 @@ fn run(
         policy.max_auto_reconnects,
         *chip_colours,
     );
+}
+
+/// Connects; again when the shared computer says that it is free now (another
+/// device was disconnected for this one, or left just then).
+fn in_turn<S>(mut connect: impl FnMut() -> Result<S, ConnectFailure>) -> Result<S, ConnectFailure> {
+    for _ in 0..3 {
+        match connect() {
+            Err(ConnectFailure::Failed(ConnectionError::FreeNow)) => {}
+            other => return other,
+        }
+    }
+    connect()
 }
 
 /// Runs a session until it ends, reconnecting after network drops.

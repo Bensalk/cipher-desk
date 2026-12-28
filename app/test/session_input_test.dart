@@ -35,6 +35,9 @@ class FakeSession implements RdpSession {
       sent.add('button $button ${down ? 'down' : 'up'} $x,$y');
 
   @override
+  void approveCertificate({required bool approve}) => sent.add('answer $approve');
+
+  @override
   void wheel({required bool vertical, required int delta}) => sent.add('wheel $delta');
 
   @override
@@ -348,6 +351,36 @@ void main() {
     await settle(t);
     expect(find.textContaining('older Cipher Desk'), findsNothing);
     await close(t);
+  });
+
+  testWidgets('a computer in use: this device takes over only when the user says so', (t) async {
+    for (final (button, answer) in [('button-take-over', true), ('button-no-take-over', false)]) {
+      api.session = FakeSession();
+      await t.pumpWidget(MaterialApp(
+        key: UniqueKey(),
+        home: const SessionScreen(
+          pinsPath: '/nowhere/pins.json',
+          password: 'x',
+          profile: ConnectionProfile(
+            id: 'test',
+            name: 'Test computer',
+            host: 'pc.example.com',
+            port: 3390,
+            username: 'viewer',
+            method: ConnectionMethod.shareScreen,
+          ),
+        ),
+      ));
+      await t.pump();
+      api.session.updates.add(update(UpdateKind.inUse));
+      await settle(t);
+      expect(find.textContaining('Test computer is in use by another device'), findsOneWidget);
+      expect(api.session.sent, isEmpty);
+      await t.tap(find.byKey(Key(button)));
+      await settle(t);
+      expect(api.session.sent, ['answer $answer']);
+      await close(t);
+    }
   });
 
   testWidgets('the chosen view is there again next time', (t) async {

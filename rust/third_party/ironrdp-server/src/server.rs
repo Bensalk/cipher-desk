@@ -29,12 +29,20 @@ use ironrdp_tokio::{FramedRead, FramedWrite, TokioFramed, split_tokio_framed, un
 use rdpsnd::server::{RdpsndServer, RdpsndServerMessage};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpSocket;
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
 
 /// Cipher Desk: longest a connection may take for each step before the
 /// session starts (TLS, sign-in, setup). The server takes one connection at a
 /// time, so a silent one must not block everyone else.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Cipher Desk: how long somebody who came meanwhile may still take to sign
+/// in once the place is free (then it is dropped, and can connect again).
+const LATECOMER_LIMIT: Duration = Duration::from_secs(10);
+
+/// Cipher Desk: how long the last message to a client may take, and how long
+/// it then has to read it before the connection is closed.
+const LAST_WORD_LIMIT: Duration = Duration::from_secs(2);
 
 /// Cipher Desk: how long a new connection may stay silent before its first
 /// bytes. A real viewer starts talking at once; an "is it online?" check
@@ -509,6 +517,13 @@ pub struct RdpServer {
     creds: Option<Credentials>,
     credential_validator: Option<Arc<dyn CredentialValidator>>,
     cookie_check: Option<Arc<dyn CookieCheck>>,
+    /// Cipher Desk: answers others while somebody is being served.
+    door: Option<Door>,
+    /// Cipher Desk: who is being served, as the door sees it, and that
+    /// client's address.
+    seat: Option<(Seat, Option<SocketAddr>)>,
+    /// Cipher Desk: set in the server behind a door.
+    latecomers: Option<Latecomers>,
     local_addr: Option<SocketAddr>,
     autodetect: Option<AutoDetectManager>,
     connection_handler: Option<Box<dyn ConnectionHandler>>,
@@ -609,6 +624,9 @@ impl RdpServer {
             credential_validator: None,
             cookie_check: None,
             local_addr: None,
+            door: None,
+            seat: None,
+            latecomers: None,
             autodetect: None,
             connection_handler,
             display_suppressed: display_suppressed.unwrap_or_else(|| Arc::new(AtomicBool::new(false))),
@@ -649,6 +667,20 @@ impl RdpServer {
     /// refused client is told `ServerFreshCredentialsRequired` and closed.
     pub fn set_cookie_check(&mut self, check: Option<Arc<dyn CookieCheck>>) {
         self.cookie_check = check;
+    }
+
+    /// Cipher Desk: `door` signs in clients that come while this server serves
+    /// somebody, and `policy` says what they get (see [`LatecomerPolicy`]).
+    /// It must have the same security, credentials and checks as this server.
+    pub fn set_door(&mut self, mut door: RdpServer, policy: Arc<dyn LatecomerPolicy>) {
+        let seat = Seat::new();
+        door.latecomers = Some(Latecomers {
+            policy,
+            seat: seat.clone(),
+            peer: None,
+        });
+        self.seat = Some((seat, None));
+        self.door = Some(Door { server: Box::new(door) });
     }
 
     pub fn event_sender(&self) -> &mpsc::UnboundedSender<ServerEvent> {
@@ -979,8 +1011,11 @@ impl RdpServer {
         let framed = self.accept_finalize(framed, acceptor).await?;
         debug!("Shutting down {}", shutdown_label);
         let (mut inner, _) = framed.into_inner();
-        if let Err(e) = inner.shutdown().await {
-            debug!(?e, "{} shutdown error", shutdown_label);
+        // Cipher Desk: not longer than needed on a line that is gone.
+        match tokio::time::timeout(LAST_WORD_LIMIT, inner.shutdown()).await {
+            Ok(Err(e)) => debug!(?e, "{} shutdown error", shutdown_label),
+            Ok(Ok(())) => {}
+            Err(_) => debug!("{} shutdown timed out", shutdown_label),
         }
 
         Ok(())
@@ -1068,12 +1103,7 @@ impl RdpServer {
                     // stays silent is closed and reported to the handler, which
                     // counts it like a wrong password.
                     let first = if accepted {
-                        let mut byte = [0u8; 1];
-                        match tokio::time::timeout(FIRST_BYTES_TIMEOUT, stream.peek(&mut byte)).await {
-                            Ok(Ok(n)) if n > 0 => FirstBytes::Arrived,
-                            Ok(_) => FirstBytes::Closed,
-                            Err(_) => FirstBytes::Silent,
-                        }
+                        first_bytes(&stream).await
                     } else {
                         FirstBytes::Closed
                     };
@@ -1097,8 +1127,31 @@ impl RdpServer {
                         }
                     } else {
                         let started = tokio::time::Instant::now();
-                        let result = self.run_connection(stream).await;
+                        // Cipher Desk: meanwhile the door answers others.
+                        let mut door = self.door.take();
+                        let seat = self.seat.as_mut().map(|(seat, served)| {
+                            *served = Some(peer);
+                            seat.clone()
+                        });
+                        let mut turning_away = Box::pin(async {
+                            match (door.as_mut(), &seat) {
+                                (Some(door), Some(seat)) => door.server.turn_away(&listener, local_addr, seat).await,
+                                _ => core::future::pending().await,
+                            }
+                        });
+                        if let Some(seat) = &seat {
+                            seat.set(Place::Entering);
+                        }
+                        let result = tokio::select! {
+                            biased;
+                            result = self.run_connection(stream) => result,
+                            // (It ends only once the place is free.)
+                            () = &mut turning_away => Ok(()),
+                        };
                         let duration = started.elapsed();
+                        if let Some(seat) = &seat {
+                            seat.set(Place::Free);
+                        }
 
                         if let Err(ref error) = result {
                             // Cipher Desk: one line; probes and dropped
@@ -1119,12 +1172,116 @@ impl RdpServer {
                                 break;
                             }
                         }
+
+                        // Cipher Desk: somebody who is just signing in is told
+                        // that the place is free now.
+                        if seat.is_some() {
+                            let _ = tokio::time::timeout(LATECOMER_LIMIT, &mut turning_away).await;
+                        }
+                        drop(turning_away);
+                        self.door = door;
                     }
                 }
                 else => break,
             }
         }
 
+        Ok(())
+    }
+
+    /// Cipher Desk: signs in everybody who connects while `seat` is taken (one
+    /// at a time) and gives them the policy's answer; see `client_accepted`.
+    /// Returns when the place is free again.
+    async fn turn_away(&mut self, listener: &tokio::net::TcpListener, local_addr: SocketAddr, seat: &Seat) {
+        loop {
+            let (stream, peer) = tokio::select! {
+                biased;
+                () = seat.until(|p| *p == Place::Free) => return,
+                accepted = listener.accept() => match accepted {
+                    Ok(accepted) => accepted,
+                    Err(error) => {
+                        debug!(%error, "accept");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        continue;
+                    }
+                },
+            };
+            let _ = set_keepalive(&stream);
+            let _ = send_at_once(&stream);
+            let conn_local = stream.local_addr().unwrap_or(local_addr);
+            let accepted = self
+                .connection_handler
+                .as_mut()
+                .is_none_or(|h| h.on_accept(peer, conn_local));
+            if !accepted {
+                continue;
+            }
+            let started = tokio::time::Instant::now();
+            let result = match first_bytes(&stream).await {
+                FirstBytes::Closed => continue,
+                FirstBytes::Silent => Err(anyhow::anyhow!(SILENT_CONNECTION)),
+                FirstBytes::Arrived => {
+                    if let Some(l) = self.latecomers.as_mut() {
+                        l.peer = Some(peer);
+                    }
+                    self.run_connection(stream).await
+                }
+            };
+            if let Err(error) = &result {
+                warn!(error = %format!("{error:#}"), "Connection beside the session ended");
+            }
+            self.static_channels = StaticChannelSet::new();
+            if let Some(handler) = self.connection_handler.as_mut() {
+                let _ = handler.on_disconnected(peer, started.elapsed(), result.as_ref().err());
+            }
+        }
+    }
+
+    /// Cipher Desk: answers a client that signed in while another one is
+    /// being served.
+    async fn answer_latecomer<R, W>(
+        latecomers: &Latecomers,
+        reader: &mut Framed<R>,
+        writer: &mut Framed<W>,
+        result: &AcceptorResult,
+    ) -> Result<()>
+    where
+        R: FramedRead,
+        W: FramedWrite,
+    {
+        use rdp::server_error_info::ProtocolIndependentConnectionBrokerCode as Broker;
+
+        let seat = &latecomers.seat;
+        // Whoever has the place may still be signing in.
+        let _ = tokio::time::timeout(LATECOMER_LIMIT / 2, seat.until(|p| *p != Place::Entering)).await;
+        let come_again = ErrorInfo::ProtocolIndependentConnectionBrokerCode(Broker::RedirectingToDestination);
+        let answer = match (seat.now(), latecomers.peer) {
+            (Place::Taken(served), Some(peer)) => {
+                let answer = latecomers
+                    .policy
+                    .answer(&result.client_name, result.client_build, peer, served);
+                info!(?answer, "somebody signed in while the computer is in use");
+                match answer {
+                    LatecomerAnswer::InUse => Some(ErrorInfo::ProtocolIndependentConnectionBrokerCode(
+                        Broker::DestinationPoolNotFree,
+                    )),
+                    LatecomerAnswer::Refuse => Some(ErrorInfo::ProtocolIndependentCode(
+                        ProtocolIndependentCode::ServerDeniedConnection,
+                    )),
+                    LatecomerAnswer::TakeOver | LatecomerAnswer::TakeOverQuietly => {
+                        seat.ask_to_leave(served);
+                        let _ = tokio::time::timeout(LATECOMER_LIMIT, seat.until(|p| *p == Place::Free)).await;
+                        (answer == LatecomerAnswer::TakeOver).then_some(come_again)
+                    }
+                }
+            }
+            _ => Some(come_again),
+        };
+        if let Some(info) = answer {
+            send_error_info(result.io_channel_id, result.user_channel_id, info, writer).await?;
+            // Closing with something unread would throw the answer away.
+            let _ = tokio::time::timeout(LAST_WORD_LIMIT, async { while reader.read_pdu().await.is_ok() {} }).await;
+        }
         Ok(())
     }
 
@@ -1398,6 +1555,33 @@ impl RdpServer {
         let mut writer = SharedWriter::new(writer);
         let mut display_writer = writer.clone();
         let mut event_writer = writer.clone();
+        // Cipher Desk: the client sees the screen from here on, until somebody
+        // else takes its place.
+        let mut last_word = writer.clone();
+        let seat = self.seat.as_ref().map(|(seat, served)| {
+            if let Some(peer) = served {
+                seat.taken_by(*peer);
+            }
+            seat.clone()
+        });
+        let asked_to_leave = async move {
+            match seat {
+                Some(seat) => seat.until(|p| *p == Place::Leaving).await,
+                None => core::future::pending().await,
+            }
+            info!("another device takes over; this one is disconnected");
+            let told = send_error_share_data(
+                io_channel_id,
+                user_channel_id,
+                ProtocolIndependentCode::DisconnectedByOtherconnection,
+                &mut last_word,
+            );
+            if let Ok(Ok(())) = tokio::time::timeout(LAST_WORD_LIMIT, told).await {
+                // It closes the connection when it has read that.
+                tokio::time::sleep(LAST_WORD_LIMIT).await;
+            }
+            Ok(RunState::Disconnect)
+        };
         let ev_receiver = Arc::clone(&self.ev_receiver);
         let s = Rc::new(Mutex::new(self));
 
@@ -1491,6 +1675,7 @@ impl RdpServer {
             state = dispatch_pdu => state,
             state = dispatch_display => state,
             state = dispatch_events => state,
+            state = asked_to_leave => state,
         );
 
         debug!("End of client loop: {state:?}");
@@ -1549,6 +1734,12 @@ impl RdpServer {
                 .await;
                 bail!("second factor refused");
             }
+        }
+
+        // Cipher Desk: only signing in, because somebody is being served.
+        if let Some(latecomers) = &self.latecomers {
+            Self::answer_latecomer(latecomers, reader, writer, &result).await?;
+            return Ok(RunState::Disconnect);
         }
 
         // Cipher Desk: input a client sends while the connection is still
@@ -2014,10 +2205,19 @@ async fn send_error_share_data(
     code: ProtocolIndependentCode,
     writer: &mut impl FramedWrite,
 ) -> Result<(), anyhow::Error> {
+    let info = ErrorInfo::ProtocolIndependentCode(code);
+    send_error_info(io_channel_id, user_channel_id, info, writer).await
+}
+
+/// Cipher Desk: see [`send_error_share_data`].
+async fn send_error_info(
+    io_channel_id: u16,
+    user_channel_id: u16,
+    info: ErrorInfo,
+    writer: &mut impl FramedWrite,
+) -> Result<(), anyhow::Error> {
     let data = rdp::headers::ShareDataHeader {
-        share_data_pdu: rdp::headers::ShareDataPdu::ServerSetErrorInfo(ServerSetErrorInfoPdu(
-            ErrorInfo::ProtocolIndependentCode(code),
-        )),
+        share_data_pdu: rdp::headers::ShareDataPdu::ServerSetErrorInfo(ServerSetErrorInfoPdu(info)),
         stream_priority: rdp::headers::StreamPriority::Medium,
         compression_flags: rdp::headers::CompressionFlags::empty(),
         compression_type: rdp::client_info::CompressionType::K8,
@@ -2036,6 +2236,16 @@ async fn send_error_share_data(
     let msg = encode_vec(&X224(pdu))?;
     writer.write_all(&msg).await?;
     Ok(())
+}
+
+/// Cipher Desk: waits briefly for the first bytes of a connection.
+async fn first_bytes(stream: &tokio::net::TcpStream) -> FirstBytes {
+    let mut byte = [0u8; 1];
+    match tokio::time::timeout(FIRST_BYTES_TIMEOUT, stream.peek(&mut byte)).await {
+        Ok(Ok(n)) if n > 0 => FirstBytes::Arrived,
+        Ok(_) => FirstBytes::Closed,
+        Err(_) => FirstBytes::Silent,
+    }
 }
 
 struct SharedWriter<'w, W: FramedWrite> {
@@ -2133,4 +2343,104 @@ fn slow_update_note(area: (u16, u16), encoded: Duration, sent: Duration, bytes: 
             area.1,
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Cipher Desk: a second client while somebody is being served.
+//
+// Upstream serves one connection at a time and leaves others unanswered until
+// it ends. With a [`Door`], somebody else can sign in meanwhile (same
+// certificate, password and second factor), and only then is told that the
+// computer is in use, or takes the place of the client being served.
+
+/// Who has the one place in front of the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    Free,
+    /// Somebody is signing in.
+    Entering,
+    /// This client sees the screen.
+    Taken(SocketAddr),
+    /// The client was asked to leave.
+    Leaving,
+}
+
+/// The one place, seen by the server itself and by its [`Door`].
+#[derive(Clone)]
+pub(crate) struct Seat(Arc<watch::Sender<Place>>);
+
+impl Seat {
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(watch::Sender::new(Place::Free)))
+    }
+
+    pub(crate) fn now(&self) -> Place {
+        *self.0.borrow()
+    }
+
+    pub(crate) fn set(&self, place: Place) {
+        self.0.send_replace(place);
+    }
+
+    /// The client that signed in sees the screen now.
+    pub(crate) fn taken_by(&self, peer: SocketAddr) {
+        self.0.send_if_modified(|p| {
+            let entering = *p == Place::Entering;
+            if entering {
+                *p = Place::Taken(peer);
+            }
+            entering
+        });
+    }
+
+    /// Asks the client at `peer` to leave.
+    pub(crate) fn ask_to_leave(&self, peer: SocketAddr) {
+        self.0.send_if_modified(|p| {
+            let there = *p == Place::Taken(peer);
+            if there {
+                *p = Place::Leaving;
+            }
+            there
+        });
+    }
+
+    /// Waits until the place is as `wanted` says.
+    pub(crate) async fn until(&self, wanted: impl FnMut(&Place) -> bool) {
+        let mut seen = self.0.subscribe();
+        // (An error means the sender is gone; it can't be, we hold it.)
+        let _ = seen.wait_for(wanted).await;
+    }
+}
+
+/// What a client that signed in while another one is being served gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LatecomerAnswer {
+    /// It is told that the computer is in use (`DestinationPoolNotFree`).
+    InUse,
+    /// It is told that the connection was denied.
+    Refuse,
+    /// The other client is disconnected (`DisconnectedByOtherconnection`);
+    /// this one is told to connect again (`RedirectingToDestination`).
+    TakeOver,
+    /// Like `TakeOver`, but this client's connection just ends.
+    TakeOverQuietly,
+}
+
+/// Decides about a client that passed every sign-in check while the client at
+/// `served` is being served.
+pub trait LatecomerPolicy: Send + Sync {
+    fn answer(&self, client_name: &str, client_build: u32, peer: SocketAddr, served: SocketAddr) -> LatecomerAnswer;
+}
+
+/// Answers clients that come while the server serves somebody.
+pub(crate) struct Door {
+    /// Signs them in; never shows the screen or takes input.
+    pub(crate) server: Box<RdpServer>,
+}
+
+/// Set in the server behind a [`Door`].
+pub(crate) struct Latecomers {
+    pub(crate) policy: Arc<dyn LatecomerPolicy>,
+    pub(crate) seat: Seat,
+    pub(crate) peer: Option<SocketAddr>,
 }

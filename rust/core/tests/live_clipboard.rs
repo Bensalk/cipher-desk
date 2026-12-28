@@ -38,6 +38,7 @@ fn open(direction: ClipboardDirection, max_bytes: usize) -> Result<Session, Stri
             receive_dir: None,
             quality: rdpv_core::profiles::Quality::Balanced,
             second_factor: None,
+            place: rdpv_core::session::PlaceWish::IfFree,
         })
     };
     let fp = match connect(params(None)?) {
