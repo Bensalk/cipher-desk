@@ -9,6 +9,7 @@ import '../src/rust/api/store.dart' show defaultPortFor, ConnectionMethod;
 import '../src/rust/api/vault.dart' show VaultResult;
 import 'host_service.dart';
 import 'persistence.dart';
+import 'trusted_device.dart';
 
 /// Where sharing stands, for the Share page and the "being shared" banner.
 enum ShareStatus {
@@ -230,22 +231,58 @@ class ShareController extends ChangeNotifier {
   Future<File> _allowedFile() async =>
       File('${(await _paths()).dir}${Platform.pathSeparator}allowed-devices.txt');
 
-  Future<bool> _isRemembered(String address) async {
+  /// The always-allowed devices.
+  Future<List<TrustedDevice>> trustedDevices() async {
     try {
       final f = await _allowedFile();
-      if (!await f.exists()) return false;
-      return (await f.readAsLines()).any((l) => l.trim() == address);
-    } catch (_) {
-      return false;
+      return await f.exists() ? TrustedDevice.parseFile(await f.readAsString()) : [];
+    } on FileSystemException {
+      return [];
     }
   }
 
+  Future<bool> _isRemembered(String address) async =>
+      (await trustedDevices()).any((d) => d.address == address);
+
   Future<void> _remember(String address) async {
+    final list = await trustedDevices();
+    if (list.any((d) => d.address == address)) return;
+    String? name;
     try {
-      if (await _isRemembered(address)) return;
-      final f = await _allowedFile();
-      await f.writeAsString('$address\n', mode: FileMode.append, flush: true);
-    } catch (_) {}
+      name = (await InternetAddress(address).reverse().timeout(const Duration(seconds: 3))).host;
+    } on Object {
+      // No name: the list shows the address.
+    }
+    if (name == address) name = null;
+    try {
+      final device =
+          TrustedDevice(id: 'ask:$address', address: address, name: name, added: DateTime.now());
+      await (await _allowedFile())
+          .writeAsString(TrustedDevice.fileText([...list, device]), flush: true);
+    } on FileSystemException {
+      // It will be asked for again.
+    }
+  }
+
+  /// Stops always allowing a device, or all of them (`all`). If one of
+  /// them is connected, sharing stops, which disconnects it. Returns the ones
+  /// left, or null if that did not work.
+  Future<List<TrustedDevice>?> removeTrusted(String id) async {
+    final before = await trustedDevices();
+    final left = id == 'all' ? <TrustedDevice>[] : before.where((d) => d.id != id).toList();
+    try {
+      await (await _allowedFile()).writeAsString(TrustedDevice.fileText(left), flush: true);
+    } on FileSystemException {
+      return null;
+    }
+    final address = askingAddress;
+    if (status == ShareStatus.viewing &&
+        askBeforeConnecting &&
+        before.any((d) => d.address == address) &&
+        !left.any((d) => d.address == address)) {
+      stop();
+    }
+    return left;
   }
 
   void setAlwaysAllow(bool on) {

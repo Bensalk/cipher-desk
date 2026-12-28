@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 
 import '../src/rust/api/vault.dart';
+import '../state/ask_again_setting.dart';
 
 /// Result of a vault operation.
 enum VaultOutcome { ok, notFound, unavailable, locked, invalidId }
@@ -15,6 +16,7 @@ enum VaultOutcome { ok, notFound, unavailable, locked, invalidId }
 ///   the user before every save and read.
 class PasswordVault {
   static const _channel = MethodChannel('rdpv/vault');
+  static final _lastConfirmed = LastConfirmed();
 
   static bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   static bool get _isWindows => !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
@@ -110,12 +112,20 @@ class PasswordVault {
   /// [required] comes from the "Confirm before using a saved password" setting.
   /// It only affects Windows: on Android the Keystore key itself demands the
   /// confirmation, and on Linux the keyring decides.
-  static Future<bool> confirmUser(String reason, {bool required = true}) async {
-    if (!_isWindows || !required) return true;
+  ///
+  /// [lasts]: not asked again for this long after the last time.
+  static Future<bool> confirmUser(
+    String reason, {
+    bool required = true,
+    Duration lasts = Duration.zero,
+  }) async {
+    if (!_isWindows || !required || _lastConfirmed.within(lasts)) return true;
     final auth = LocalAuthentication();
     try {
       if (!await auth.isDeviceSupported()) return false;
-      return await auth.authenticate(localizedReason: reason);
+      final ok = await auth.authenticate(localizedReason: reason);
+      if (ok) _lastConfirmed.now();
+      return ok;
     } on PlatformException {
       return false;
     }

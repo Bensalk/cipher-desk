@@ -92,6 +92,16 @@ impl Default for SecurityDefaults {
     }
 }
 
+/// Fewest characters of a sharing password the person makes up (Share screen).
+/// Ones set before this rule keep working.
+pub const MIN_SHARING_PASSWORD: usize = 10;
+
+/// Whether `password` is long enough to share a computer with.
+#[must_use]
+pub fn sharing_password_ok(password: &str) -> bool {
+    password.trim().chars().count() >= MIN_SHARING_PASSWORD
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -10,7 +10,7 @@
 //! see `rdpv_core::second_factor`.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -176,8 +176,9 @@ pub type SecretSource = Box<dyn Fn() -> Option<Totp> + Send + Sync>;
 /// Decides whether a viewer that passed the password may in.
 pub struct Gate {
     totp: SecretSource,
-    /// File of remembered devices: one `hex(sha256(device id)) expiry-secs`
-    /// per line. Only hashes are kept.
+    /// File of remembered devices: one `hex(sha256(device id)) expiry-secs
+    /// address` per line (older entries have no address). Only hashes of the
+    /// device ids are kept.
     store: PathBuf,
     state: Mutex<GateState>,
 }
@@ -189,6 +190,80 @@ struct GateState {
     /// The step of the last code accepted: that code, and any earlier one,
     /// is never accepted again (someone who saw it typed cannot reuse it).
     last_step: Option<u64>,
+    /// Remembered devices that were let in: address, device, and until when
+    /// it is remembered ([`Gate::was_forgotten`]).
+    inside: HashMap<String, (String, SystemTime)>,
+}
+
+/// A device remembered after a correct code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Remembered {
+    /// Hash of its device id.
+    pub id: String,
+    /// Not asked for a code until then.
+    pub until: SystemTime,
+    /// Where it connected from last (missing on entries of older versions).
+    pub address: Option<String>,
+}
+
+impl Remembered {
+    /// When its code was entered.
+    pub fn added(&self) -> SystemTime {
+        self.until.checked_sub(REMEMBER).unwrap_or(UNIX_EPOCH)
+    }
+}
+
+/// The devices in the file `store` that are still remembered at `now`.
+pub fn remembered(store: &Path, now: SystemTime) -> std::io::Result<Vec<Remembered>> {
+    let text = match std::fs::read_to_string(store) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let mut list: Vec<Remembered> = text
+        .lines()
+        .filter_map(|l| {
+            let mut parts = l.split_whitespace();
+            let id = parts.next()?.to_owned();
+            let secs: u64 = parts.next()?.parse().ok()?;
+            Some(Remembered {
+                id,
+                until: UNIX_EPOCH.checked_add(Duration::from_secs(secs))?,
+                address: parts.next().map(str::to_owned),
+            })
+        })
+        .filter(|d| d.until > now)
+        .collect();
+    list.sort_by_key(|d| d.until);
+    Ok(list)
+}
+
+/// Forgets one remembered device: it needs a new code. `false` if it was not
+/// in the list.
+pub fn forget(store: &Path, id: &str) -> std::io::Result<bool> {
+    let mut list = remembered(store, SystemTime::now())?;
+    let before = list.len();
+    list.retain(|d| d.id != id);
+    let found = list.len() < before;
+    if found {
+        write_remembered(store, &list)?;
+    }
+    Ok(found)
+}
+
+fn write_remembered(store: &Path, list: &[Remembered]) -> std::io::Result<()> {
+    let text: String = list
+        .iter()
+        .map(|d| {
+            let secs = d
+                .until
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |t| t.as_secs());
+            let address = d.address.as_deref().unwrap_or_default();
+            format!("{} {secs} {address}", d.id).trim_end().to_owned() + "\n"
+        })
+        .collect();
+    rdpv_core::fsutil::write_atomically(store, text.as_bytes())
 }
 
 impl Gate {
@@ -208,12 +283,35 @@ impl Gate {
         }
     }
 
-    /// `cookie`: the viewer's sign-in cookie, if any. `true` lets it in.
-    pub fn check(&self, cookie: Option<&[u8]>) -> bool {
-        self.check_at(cookie, SystemTime::now())
+    /// `cookie`: the viewer's sign-in cookie, if any; `address`: where it
+    /// connects from. `true` lets it in.
+    pub fn check(&self, cookie: Option<&[u8]>, address: Option<&str>) -> bool {
+        self.check_at(cookie, address, SystemTime::now())
     }
 
-    fn check_at(&self, cookie: Option<&[u8]>, now: SystemTime) -> bool {
+    /// Whether the device let in from `address` has been removed from the
+    /// remembered ones since.
+    pub fn was_forgotten(&self, address: &str) -> bool {
+        let Ok(mut st) = self.state.lock() else {
+            return false;
+        };
+        let Some((id, until)) = st.inside.get(address) else {
+            return false;
+        };
+        let now = SystemTime::now();
+        if *until <= now {
+            return false; // its 30 days are over; it may finish
+        }
+        if (self.totp)().is_none() {
+            // Two-step verification was turned off, which forgets everybody.
+            st.inside.clear();
+            return false;
+        }
+        // (An unreadable file says nothing.)
+        remembered(&self.store, now).is_ok_and(|list| !list.iter().any(|d| d.id == *id))
+    }
+
+    fn check_at(&self, cookie: Option<&[u8]>, address: Option<&str>, now: SystemTime) -> bool {
         let Some(totp) = (self.totp)() else {
             return true; // two-step verification is off
         };
@@ -221,9 +319,16 @@ impl Gate {
             return false;
         };
         let device = device_key(&factor.device);
-        let mut remembered = self.load();
-        remembered.retain(|_, expiry| *expiry > now);
-        if remembered.contains_key(&device) {
+        let mut list = remembered(&self.store, now).unwrap_or_default();
+        if let Some(known) = list.iter_mut().find(|d| d.id == device) {
+            let until = known.until;
+            if address.is_some() && known.address.as_deref() != address {
+                known.address = address.map(str::to_owned);
+                self.save(&list);
+            }
+            if let (Some(address), Ok(mut st)) = (address, self.state.lock()) {
+                st.inside.insert(address.to_owned(), (device, until));
+            }
             return true;
         }
         let Some(code) = factor.code else {
@@ -242,8 +347,17 @@ impl Gate {
         if let Some(step) = step {
             st.last_step = Some(step);
             st.fails.clear();
-            remembered.insert(device, now + REMEMBER);
-            self.save(&remembered);
+            let until = now + REMEMBER;
+            if let Some(address) = address {
+                st.inside
+                    .insert(address.to_owned(), (device.clone(), until));
+            }
+            list.push(Remembered {
+                id: device,
+                until,
+                address: address.map(str::to_owned),
+            });
+            self.save(&list);
             true
         } else {
             st.fails
@@ -257,34 +371,17 @@ impl Gate {
         }
     }
 
-    fn load(&self) -> HashMap<String, SystemTime> {
-        let text = std::fs::read_to_string(&self.store).unwrap_or_default();
-        text.lines()
-            .filter_map(|l| {
-                let (k, v) = l.split_once(' ')?;
-                let secs: u64 = v.trim().parse().ok()?;
-                Some((k.to_owned(), UNIX_EPOCH + Duration::from_secs(secs)))
-            })
-            .collect()
-    }
-
-    fn save(&self, map: &HashMap<String, SystemTime>) {
-        let text: String = map
-            .iter()
-            .map(|(k, t)| {
-                let secs = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                format!("{k} {secs}\n")
-            })
-            .collect();
-        if let Err(e) = rdpv_core::fsutil::write_atomically(&self.store, text.as_bytes()) {
+    fn save(&self, list: &[Remembered]) {
+        if let Err(e) = write_remembered(&self.store, list) {
             tracing::warn!(error = %e, "remembered devices could not be saved");
         }
     }
 }
 
 impl ironrdp_server::CookieCheck for Gate {
-    fn check(&self, cookie: Option<&[u8]>) -> bool {
-        Gate::check(self, cookie)
+    fn check(&self, cookie: Option<&[u8]>, peer: Option<std::net::SocketAddr>) -> bool {
+        let address = peer.map(|p| p.ip().to_canonical().to_string());
+        Gate::check(self, cookie, address.as_deref())
     }
 }
 
@@ -360,21 +457,27 @@ mod tests {
         let now = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
         let code = totp.code_at_step(1_800_000_000 / STEP);
 
-        assert!(!gate.check_at(None, now), "no cookie: refused");
-        assert!(!gate.check_at(Some(&cookie(1, None)), now), "no code yet");
+        assert!(!gate.check_at(None, None, now), "no cookie: refused");
         assert!(
-            gate.check_at(Some(&cookie(1, Some(code))), now),
+            !gate.check_at(Some(&cookie(1, None)), None, now),
+            "no code yet"
+        );
+        assert!(
+            gate.check_at(Some(&cookie(1, Some(code))), None, now),
             "right code"
         );
         let later = now + Duration::from_secs(29 * 24 * 3600);
-        assert!(gate.check_at(Some(&cookie(1, None)), later), "remembered");
         assert!(
-            !gate.check_at(Some(&cookie(2, None)), later),
+            gate.check_at(Some(&cookie(1, None)), None, later),
+            "remembered"
+        );
+        assert!(
+            !gate.check_at(Some(&cookie(2, None)), None, later),
             "another device"
         );
         let expired = now + REMEMBER + Duration::from_secs(1);
         assert!(
-            !gate.check_at(Some(&cookie(1, None)), expired),
+            !gate.check_at(Some(&cookie(1, None)), None, expired),
             "forgotten after 30 days"
         );
     }
@@ -388,26 +491,26 @@ mod tests {
         let step = 1_850_000_000 / STEP;
         let code = totp.code_at_step(step);
 
-        assert!(gate.check_at(Some(&cookie(1, Some(code.clone()))), now));
+        assert!(gate.check_at(Some(&cookie(1, Some(code.clone()))), None, now));
         // Someone who saw it typed tries it from another device.
         assert!(
-            !gate.check_at(Some(&cookie(2, Some(code))), now),
+            !gate.check_at(Some(&cookie(2, Some(code))), None, now),
             "the same code again"
         );
         // An older code that is still within the drift window is refused too.
         let older = totp.code_at_step(step - 1);
-        assert!(!gate.check_at(Some(&cookie(3, Some(older))), now));
+        assert!(!gate.check_at(Some(&cookie(3, Some(older))), None, now));
         // The next code works.
         let next_time = now + Duration::from_secs(STEP);
         let next = totp.code_at_step(step + 1);
-        assert!(gate.check_at(Some(&cookie(4, Some(next))), next_time));
+        assert!(gate.check_at(Some(&cookie(4, Some(next))), None, next_time));
     }
 
     #[test]
     fn gate_is_open_while_two_step_is_off() {
         let dir = tempfile::tempdir().expect("dir");
         let gate = Gate::with_source(Box::new(|| None), dir.path().join("devices.txt"));
-        assert!(gate.check(None));
+        assert!(gate.check(None, None));
     }
 
     #[test]
@@ -423,17 +526,67 @@ mod tests {
             "000000"
         };
         for _ in 0..MAX_FAILS {
-            assert!(!gate.check_at(Some(&cookie(5, Some(wrong.into()))), now));
+            assert!(!gate.check_at(Some(&cookie(5, Some(wrong.into()))), None, now));
         }
         assert!(
-            !gate.check_at(Some(&cookie(5, Some(right.clone()))), now),
+            !gate.check_at(Some(&cookie(5, Some(right.clone()))), None, now),
             "locked"
         );
         let after = now + LOCKOUT + Duration::from_secs(STEP * 2);
         let right_then = totp.code_at_step((1_900_000_000 + LOCKOUT.as_secs() + STEP * 2) / STEP);
         assert!(
-            gate.check_at(Some(&cookie(5, Some(right_then))), after),
+            gate.check_at(Some(&cookie(5, Some(right_then))), None, after),
             "unlocked again"
         );
+    }
+
+    #[test]
+    fn the_remembered_devices_can_be_listed_and_removed() {
+        let dir = tempfile::tempdir().expect("dir");
+        let store = dir.path().join("devices.txt");
+        let totp = Totp::new(vec![8; 20]);
+        let gate = Gate::new(totp.clone(), store.clone());
+        let now = SystemTime::now();
+        let step = now.duration_since(UNIX_EPOCH).expect("now").as_secs() / STEP;
+        let (tablet, laptop) = ("100.64.0.1", "100.64.0.2");
+
+        // An entry an older version wrote: no address yet.
+        let secs = step * STEP + 1000;
+        std::fs::write(
+            &store,
+            format!("{} {secs}\n", device_key(&[2; DEVICE_ID_LEN])),
+        )
+        .expect("write");
+        let list = remembered(&store, now).expect("list");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].address, None);
+
+        // It gets one when the device connects; a new device comes with one.
+        assert!(gate.check_at(Some(&cookie(2, None)), Some(laptop), now));
+        let code = totp.code_at_step(step);
+        assert!(gate.check_at(Some(&cookie(1, Some(code))), Some(tablet), now));
+        let list = remembered(&store, now).expect("list");
+        let addresses: Vec<_> = list.iter().map(|d| d.address.as_deref()).collect();
+        assert_eq!(addresses, [Some(laptop), Some(tablet)]);
+        let added = list[1].added().duration_since(UNIX_EPOCH).expect("added");
+        assert!(added.as_secs() / STEP <= step && added.as_secs() / STEP + 1 >= step);
+        assert!(!gate.was_forgotten(tablet) && !gate.was_forgotten(laptop));
+        assert!(!gate.was_forgotten("100.64.0.3"), "never came in");
+
+        // Removing one leaves the other alone.
+        assert!(forget(&store, &list[1].id).expect("forget"));
+        assert!(
+            !forget(&store, &list[1].id).expect("forget"),
+            "already gone"
+        );
+        assert!(gate.was_forgotten(tablet));
+        assert!(!gate.was_forgotten(laptop));
+        assert!(!gate.check_at(Some(&cookie(1, None)), Some(tablet), now));
+        assert!(gate.check_at(Some(&cookie(2, None)), Some(laptop), now));
+
+        // Removing all.
+        std::fs::remove_file(&store).expect("remove");
+        assert!(gate.was_forgotten(laptop));
+        assert_eq!(remembered(&store, now).expect("list"), []);
     }
 }

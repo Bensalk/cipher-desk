@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../platform/password_vault.dart';
 import '../src/rust/api/store.dart';
+import 'ask_again_setting.dart';
 import 'profiles.dart';
 import 'settings.dart';
 import 'touch_pointer_setting.dart';
@@ -22,6 +23,7 @@ class AppPaths {
   String get connections => '$dir${Platform.pathSeparator}connections.json';
   String get settings => '$dir${Platform.pathSeparator}settings.json';
   String get pins => '$dir${Platform.pathSeparator}certificate_pins.json';
+  String get askAgain => '$dir${Platform.pathSeparator}ask_again.json';
   String get touchPointer => '$dir${Platform.pathSeparator}touch_pointer.json';
   String get views => '$dir${Platform.pathSeparator}views.json';
   String get received => '$dir${Platform.pathSeparator}received.json';
@@ -173,6 +175,8 @@ class SettingsPersistence {
     );
     settings.loadTouchPointer(loadTouchPointerSize(paths.touchPointer));
     _savedTouchPointer = settings.touchPointer;
+    settings.loadAskAgain(loadAskAgainSeconds(paths.askAgain));
+    _savedAskAgain = settings.askAgainSeconds;
     settings.addListener(() {
       if (!save()) onSaveFailed?.call();
     });
@@ -180,7 +184,17 @@ class SettingsPersistence {
 
   TouchPointerSize _savedTouchPointer = TouchPointerSize.normal;
 
-  bool save() => _saveTouchPointer() && _saveMain();
+  int _savedAskAgain = 0;
+
+  bool save() => _saveTouchPointer() && _saveAskAgain() && _saveMain();
+
+  /// Writes its file only when that setting changed.
+  bool _saveAskAgain() {
+    if (settings.askAgainSeconds == _savedAskAgain) return true;
+    if (!saveAskAgainSeconds(paths.askAgain, settings.askAgainSeconds)) return false;
+    _savedAskAgain = settings.askAgainSeconds;
+    return true;
+  }
 
   /// Writes the touch pointer file only when that setting changed.
   bool _saveTouchPointer() {

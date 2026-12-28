@@ -124,6 +124,7 @@ class _HomeScreenState extends State<HomeScreen> {
       } else if (await PasswordVault.confirmUser(
         'Confirm to use the saved password',
         required: widget.settings.confirmSavedPassword,
+        lasts: Duration(seconds: widget.settings.askAgainSeconds),
       )) {
         // Windows / Linux: Rust reads the vault itself; the password never enters Dart.
         useSaved = true;

@@ -34,11 +34,13 @@ const FOLDER_SDDL: &str =
 const SECRET_SDDL: &str = "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;OW)";
 
 /// Secrets older versions kept in the main folder; moved into `secrets`.
-const OLD_SECRETS: [&str; 4] = [
+/// (The last one: the names of the files copied to a viewer last.)
+const OLD_SECRETS: [&str; 5] = [
     "password.bin",
     "twostep.bin",
     "twostep-pending.bin",
     "twostep-devices.txt",
+    "last-sent.txt",
 ];
 
 /// Applies the folder permissions to `ProgramData\Cipher Desk` and the

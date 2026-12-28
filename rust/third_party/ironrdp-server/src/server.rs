@@ -254,8 +254,8 @@ pub trait CredentialValidator: Send + Sync {
 /// Cipher Desk: checks the cookie a client sends in its Client Info PDU (the
 /// password field, when it is not text), after the password was accepted.
 pub trait CookieCheck: Send + Sync {
-    /// `true` lets the client in.
-    fn check(&self, cookie: Option<&[u8]>) -> bool;
+    /// `true` lets the client at `peer` in.
+    fn check(&self, cookie: Option<&[u8]>, peer: Option<SocketAddr>) -> bool;
 }
 
 /// A built-in [`CredentialValidator`] that accepts exactly one fixed set of credentials.
@@ -1723,7 +1723,12 @@ impl RdpServer {
         // Cipher Desk: two-step verification, after the password.
         if let Some(check) = self.cookie_check.clone() {
             let cookie = result.password_cookie.as_ref().map(|c| c.0.as_slice());
-            if !check.check(cookie) {
+            let peer = match (&self.latecomers, &self.seat) {
+                (Some(latecomers), _) => latecomers.peer,
+                (None, Some((_, served))) => *served,
+                (None, None) => None,
+            };
+            if !check.check(cookie, peer) {
                 warn!("Sign-in cookie check refused the client");
                 let _ = send_error_share_data(
                     result.io_channel_id,

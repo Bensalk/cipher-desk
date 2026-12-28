@@ -48,6 +48,53 @@ fn who_is(address: &str) -> String {
     }
 }
 
+/// How often a connected device is checked against the trusted ones.
+const TRUST_CHECK: Duration = Duration::from_secs(2);
+
+/// Who is connected on each listener, to disconnect a device that is removed
+/// from the trusted ones.
+struct Trust {
+    gate: std::sync::Arc<rdpv_host::totp::Gate>,
+    with_password: Option<String>,
+    /// The address, and whether it was always allowed at some time since it
+    /// came (else the person here let it in just this once).
+    asked: Option<(String, bool)>,
+    checked: std::time::Instant,
+}
+
+impl Trust {
+    fn connected(&mut self, door: Door, address: Option<String>) {
+        match door {
+            Door::Password => self.with_password = address,
+            Door::Ask => self.asked = address.map(|a| (a, false)),
+        }
+    }
+
+    /// The listener whose viewer is not trusted any more, if any.
+    fn lost(&mut self) -> Option<Door> {
+        if self.checked.elapsed() < TRUST_CHECK {
+            return None;
+        }
+        self.checked = std::time::Instant::now();
+        if let Some(address) = &self.with_password {
+            if self.gate.was_forgotten(address) {
+                return Some(Door::Password);
+            }
+        }
+        if let Some((address, was_allowed)) = &mut self.asked {
+            // (A list that can't be read says nothing.)
+            if let Ok(list) = crate::config::allowed_devices() {
+                let allowed = list.iter().any(|d| d.address == *address);
+                if *was_allowed && !allowed {
+                    return Some(Door::Ask);
+                }
+                *was_allowed |= allowed;
+            }
+        }
+        None
+    }
+}
+
 pub fn run() -> anyhow::Result<()> {
     // Real screen pixels at any Windows display scale (picture and clicks).
     rdpv_host::win::make_dpi_aware();
@@ -79,6 +126,18 @@ pub fn run() -> anyhow::Result<()> {
     rdpv_host::clipboard::read_files_as_signed_in_user();
 
     let (tx, rx) = mpsc::channel::<(Door, HostEvent)>();
+    // Two-step verification (read at each sign-in, so turning it on or off
+    // applies at once).
+    let gate = std::sync::Arc::new(rdpv_host::totp::Gate::with_source(
+        Box::new(crate::config::load_twostep),
+        crate::config::twostep_devices_file()?,
+    ));
+    let mut trust = Trust {
+        gate: std::sync::Arc::clone(&gate),
+        with_password: None,
+        asked: None,
+        checked: std::time::Instant::now(),
+    };
     let password_host = start(
         Door::Password,
         HostConfig {
@@ -87,12 +146,7 @@ pub fn run() -> anyhow::Result<()> {
             password,
             data_dir: data_dir.clone(),
             require_approval: false,
-            // Two-step verification (read at each sign-in, so turning it on
-            // or off applies at once).
-            second_factor: Some(std::sync::Arc::new(rdpv_host::totp::Gate::with_source(
-                Box::new(crate::config::load_twostep),
-                crate::config::twostep_devices_file()?,
-            ))),
+            second_factor: Some(gate),
             tailnet_only: settings.tailnet_only,
         },
         settings.graphics,
@@ -147,7 +201,19 @@ pub fn run() -> anyhow::Result<()> {
 
     // Stay alive, logging what happens, until the service ends this process.
     loop {
-        match rx.recv_timeout(Duration::from_secs(5)) {
+        if let Some(door) = trust.lost() {
+            tracing::info!(
+                ?door,
+                "the connected device was removed from the trusted ones"
+            );
+            if let Some(who) = link.viewer_disconnected(door as u32) {
+                let time = crate::history::local_time();
+                crate::history::record(&time, "Disconnected (removed)", &who, door.label());
+            }
+            // Ends the connection; the service starts sharing again at once.
+            std::process::exit(i32::try_from(crate::link::EXIT_RESTART).unwrap_or(1));
+        }
+        match rx.recv_timeout(TRUST_CHECK) {
             Ok((door, HostEvent::Listening { port })) => {
                 tracing::info!(?door, port, "service host listening");
             }
@@ -155,6 +221,7 @@ pub fn run() -> anyhow::Result<()> {
                 tracing::info!(?door, %address, "viewer connected");
                 let time = crate::history::local_time();
                 link.viewer_connected(door as u32, address.clone());
+                trust.connected(door, Some(address.clone()));
                 let link = std::sync::Arc::clone(&link);
                 // The name lookup can take a few seconds; do not hold up events.
                 std::thread::spawn(move || {
@@ -166,6 +233,7 @@ pub fn run() -> anyhow::Result<()> {
             Ok((door, HostEvent::ViewerDisconnected)) => {
                 // Also sent for refused attempts: only real sessions go in
                 // the history.
+                trust.connected(door, None);
                 if let Some(who) = link.viewer_disconnected(door as u32) {
                     tracing::info!(?door, "viewer disconnected");
                     let time = crate::history::local_time();
@@ -207,7 +275,8 @@ pub fn run() -> anyhow::Result<()> {
                             !ip.is_loopback() && rdpv_host::is_tailnet_or_local(ip)
                         });
                         if allow && tailnet && ask_always_allow(&who) {
-                            match crate::config::allow_device(&address) {
+                            let name = crate::history::device_name(&address);
+                            match crate::config::allow_device(&address, name) {
                                 Ok(()) => tracing::info!(%address, "device will always be allowed"),
                                 Err(e) => {
                                     tracing::warn!(error = %format!("{e:#}"), "could not remember the device")
@@ -302,8 +371,8 @@ fn ask_always_allow(who: &str) -> bool {
         &format!(
             "Always allow this device without asking?\n\n\
              Device: {who}\n\n\
-             Choose No to be asked every time. Turning \"Ask to connect\" off in \
-             Cipher Desk forgets all always-allowed devices."
+             Choose No to be asked every time. You can remove it later under \
+             \"Trusted devices\" on Cipher Desk's Share screen page."
         ),
         30,
     )

@@ -10,6 +10,7 @@
 //!   set ask=on|off  set networks=tailscale|any  set graphics=on|off
 //!   set smooth=on|off  set video=auto|N          (from the app, with the prompt;
 //!                       N: the encoder's number in the status list, from 1)
+//!   trusted-list | trusted-forget ask:ADDRESS|code:ID|all  (the same way)
 //!   video-info    (this computer's video encoders and decoder; no prompt)
 //!
 //! Admin commands the app runs take `--result <file>`: where to write the
@@ -40,6 +41,8 @@ mod secure;
 mod service;
 #[cfg(windows)]
 mod tray;
+// Not Windows-gated, for the same reason as `result_path`.
+mod trusted;
 #[cfg(windows)]
 mod worker;
 
@@ -71,6 +74,8 @@ fn main() {
             | "twostep-begin"
             | "twostep-finish"
             | "twostep-off"
+            | "trusted-list"
+            | "trusted-forget"
             | "set"
     );
     if admin {
@@ -102,10 +107,12 @@ fn main() {
         "twostep-begin" => manage::twostep_begin(),
         "twostep-finish" => manage::twostep_finish(std::env::args().nth(2)),
         "twostep-off" => manage::twostep_off(),
+        "trusted-list" => manage::trusted_list(),
+        "trusted-forget" => manage::trusted_forget(std::env::args().nth(2)),
         other => {
             eprintln!("unknown command: {other:?}");
             eprintln!(
-                "use: install | uninstall | start | stop | status | new-password | import-password | show-password | twostep-begin | twostep-finish CODE | twostep-off | set ask=on|off | set networks=tailscale|any | set graphics=on|off | set smooth=on|off | set video=auto|N | video-info | go-online"
+                "use: install | uninstall | start | stop | status | new-password | import-password | show-password | twostep-begin | twostep-finish CODE | twostep-off | trusted-list | trusted-forget ask:ADDRESS|code:ID|all | set ask=on|off | set networks=tailscale|any | set graphics=on|off | set smooth=on|off | set video=auto|N | video-info | go-online"
             );
             std::process::exit(2);
         }

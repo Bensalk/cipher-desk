@@ -389,7 +389,7 @@ mod tests {
     fn only_tailscale_and_this_computer_when_asked() {
         let ok = [
             "100.64.0.1",
-            "100.112.147.20",
+            "100.64.0.20",
             "100.127.255.254",
             "127.0.0.1",
             "::1",
@@ -425,7 +425,7 @@ mod tests {
             any_local
         ));
         assert!(l.may_enter(
-            "100.112.147.20:5000".parse().unwrap_or_else(|_| panic!()),
+            "100.64.0.20:5000".parse().unwrap_or_else(|_| panic!()),
             any_local
         ));
     }
@@ -445,7 +445,7 @@ mod tests {
         // address in it is treated the same as a real Tailscale one here —
         // this check is about which interface received the connection, not
         // about telling Tailscale apart from CGNAT on the IP alone.
-        assert!(local_address_allowed(ip("100.112.147.20"), true));
+        assert!(local_address_allowed(ip("100.64.0.20"), true));
         // "Any network": every interface is allowed, same as before.
         assert!(local_address_allowed(ip("192.168.1.5"), false));
         assert!(local_address_allowed(ip("8.8.8.8"), false));
@@ -459,13 +459,13 @@ mod tests {
         // connection actually came in on this computer's plain LAN address —
         // refused.
         assert!(!l.may_enter(
-            "100.112.147.20:5000".parse().unwrap_or_else(|_| panic!()),
+            "100.64.0.20:5000".parse().unwrap_or_else(|_| panic!()),
             "192.168.1.10:3389".parse().unwrap_or_else(|_| panic!())
         ));
         // Same peer address, but arriving on the Tailscale interface this
         // time — accepted.
         assert!(l.may_enter(
-            "100.112.147.20:5001".parse().unwrap_or_else(|_| panic!()),
+            "100.64.0.20:5001".parse().unwrap_or_else(|_| panic!()),
             "100.64.0.5:3389".parse().unwrap_or_else(|_| panic!())
         ));
     }

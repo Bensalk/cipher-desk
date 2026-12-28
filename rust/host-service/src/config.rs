@@ -12,6 +12,8 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use rdpv_core::secret::SecretString;
 
+use crate::trusted::Allowed;
+
 /// Default sharing port (same as the in-session Share screen).
 pub const DEFAULT_PORT: u16 = 3395;
 /// Default viewer sign-in name.
@@ -193,38 +195,71 @@ pub fn twostep_devices_file() -> anyhow::Result<PathBuf> {
 }
 
 /// Devices (Tailscale addresses) allowed through "ask to connect" without
-/// asking, one per line.
+/// asking (see [`crate::trusted`]).
 fn allowed_devices_file() -> anyhow::Result<PathBuf> {
     secret_file("allowed-devices.txt")
 }
 
+/// The "always allow" devices. An error means the file can't be read now, not
+/// that there are none.
+pub fn allowed_devices() -> anyhow::Result<Vec<Allowed>> {
+    match std::fs::read_to_string(allowed_devices_file()?) {
+        Ok(text) => Ok(crate::trusted::parse_allowed(&text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e).context("read the allowed devices"),
+    }
+}
+
+fn save_allowed_devices(list: &[Allowed]) -> anyhow::Result<()> {
+    let text = crate::trusted::allowed_text(list);
+    rdpv_core::fsutil::write_atomically(&allowed_devices_file()?, text.as_bytes())
+        .context("save the allowed devices")
+}
+
 /// Whether `address` was set to "always allow" for ask-to-connect.
 pub fn is_allowed_device(address: &str) -> bool {
-    allowed_devices_file()
-        .ok()
-        .and_then(|f| std::fs::read_to_string(f).ok())
-        .is_some_and(|t| t.lines().any(|l| l.trim() == address))
+    allowed_devices().is_ok_and(|l| l.iter().any(|d| d.address == address))
 }
 
 /// Remembers `address` as "always allow" for ask-to-connect.
-pub fn allow_device(address: &str) -> anyhow::Result<()> {
-    use std::io::Write as _;
-    if is_allowed_device(address) {
+pub fn allow_device(address: &str, name: Option<String>) -> anyhow::Result<()> {
+    let mut list = allowed_devices()?;
+    if list.iter().any(|d| d.address == address) {
         return Ok(());
     }
-    let mut f = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(allowed_devices_file()?)
-        .context("save the allowed device")?;
-    writeln!(f, "{address}").context("save the allowed device")?;
-    Ok(())
+    list.push(Allowed {
+        address: address.to_owned(),
+        added: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|d| d.as_secs()),
+        name,
+    });
+    save_allowed_devices(&list)
+}
+
+/// Forgets one "always allow" device.
+pub fn forget_allowed_device(address: &str) -> anyhow::Result<()> {
+    let mut list = allowed_devices()?;
+    list.retain(|d| d.address != address);
+    save_allowed_devices(&list)
 }
 
 /// Forgets every "always allow" device.
 pub fn forget_allowed_devices() -> anyhow::Result<()> {
-    let _ = std::fs::remove_file(allowed_devices_file()?);
-    Ok(())
+    remove_if_there(&allowed_devices_file()?).context("forget the allowed devices")
+}
+
+/// Forgets every device remembered after a two-step code.
+pub fn forget_twostep_devices() -> anyhow::Result<()> {
+    remove_if_there(&twostep_devices_file()?).context("forget the remembered devices")
+}
+
+fn remove_if_there(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// Records in the (readable) settings whether two-step is on, so the app can

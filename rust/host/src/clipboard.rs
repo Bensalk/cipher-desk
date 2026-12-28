@@ -123,6 +123,8 @@ impl HostClipboard {
     ) -> Self {
         let receive_dir_str = receive_dir.to_string_lossy().into_owned();
         let last_sent = load_last_sent(&receive_dir);
+        // Files left there by an earlier run go after the usual time too.
+        drop(xfer::InUse::received(&receive_dir));
         Self {
             inner: Arc::new(Inner {
                 sender: Mutex::new(None),
@@ -414,9 +416,13 @@ fn now_ms() -> u64 {
 
 /// Where the last files sent to the viewer are remembered, so that a
 /// restarted host (go offline/online, a service update) does not send the
-/// same copied files again on the next connection. Beside the Received folder.
+/// same copied files again on the next connection. Beside the Received folder,
+/// or in the service's locked folder for secrets, as names can be private.
 fn last_sent_file(receive_dir: &std::path::Path) -> Option<PathBuf> {
-    receive_dir.parent().map(|d| d.join("last-sent.txt"))
+    let beside = receive_dir.parent()?;
+    let locked = beside.join("secrets");
+    let dir = if locked.is_dir() { &locked } else { beside };
+    Some(dir.join("last-sent.txt"))
 }
 
 fn load_last_sent(receive_dir: &std::path::Path) -> Vec<PathBuf> {

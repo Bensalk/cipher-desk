@@ -673,6 +673,12 @@ pub fn import_password(path: Option<String>) -> anyhow::Result<()> {
         anyhow::bail!("not a pending-password file");
     }
     let plain = rdpv_host::winsecret::read_pending(path)?;
+    if !rdpv_core::policy::sharing_password_ok(&plain) {
+        anyhow::bail!(
+            "the password needs at least {} characters",
+            rdpv_core::policy::MIN_SHARING_PASSWORD
+        );
+    }
     crate::config::save_password(&rdpv_core::secret::SecretString::new(plain))?;
     let mut r = Report::default();
     r.set("PASSWORD_SET", "1");
@@ -734,4 +740,68 @@ pub fn twostep_off() -> anyhow::Result<()> {
     r.set("TWOSTEP", "0");
     r.finish("Two-step verification is off.");
     Ok(())
+}
+
+/// Lists the devices this computer trusts, for the Share screen page: allowed
+/// without asking, and remembered after a two-step code.
+pub fn trusted_list() -> anyhow::Result<()> {
+    use crate::trusted::{line, Kind};
+
+    let secs = |t: std::time::SystemTime| {
+        t.duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|d| d.as_secs())
+    };
+    let mut lines = Vec::new();
+    let mut lookups = Vec::new();
+    // Names are looked up all at once: each can take 3 seconds.
+    let mut look_up = |address: Option<String>, name: Option<String>| {
+        lookups.push(std::thread::spawn(move || {
+            name.or_else(|| crate::history::device_name(&address?))
+        }));
+    };
+    for d in crate::config::allowed_devices()? {
+        look_up(Some(d.address.clone()), d.name.clone());
+        lines.push((Kind::Ask, d.address.clone(), d.added, Some(d.address)));
+    }
+    let file = crate::config::twostep_devices_file()?;
+    for d in rdpv_host::totp::remembered(&file, std::time::SystemTime::now())
+        .context("read the remembered devices")?
+    {
+        look_up(d.address.clone(), None);
+        let added = secs(d.added());
+        lines.push((Kind::Code, d.id, added, d.address));
+    }
+    let mut r = Report::default();
+    r.set("TRUSTED", &lines.len().to_string());
+    for (n, ((kind, id, added, address), name)) in lines.into_iter().zip(lookups).enumerate() {
+        let name = name.join().ok().flatten();
+        let text = line(kind, &id, added, address.as_deref(), name.as_deref());
+        r.set(&format!("TRUSTED_{}", n + 1), &text);
+    }
+    r.finish("");
+    Ok(())
+}
+
+/// Stops trusting a device (or all of them) and lists the ones left. The
+/// worker disconnects a removed one that is connected.
+pub fn trusted_forget(which: Option<String>) -> anyhow::Result<()> {
+    use crate::trusted::{parse_which, Kind, Which};
+
+    match which
+        .as_deref()
+        .and_then(parse_which)
+        .context("which device?")?
+    {
+        Which::All => {
+            crate::config::forget_allowed_devices()?;
+            crate::config::forget_twostep_devices()?;
+        }
+        Which::One(Kind::Ask, address) => crate::config::forget_allowed_device(&address)?,
+        Which::One(Kind::Code, id) => {
+            rdpv_host::totp::forget(&crate::config::twostep_devices_file()?, &id)
+                .context("forget the device")?;
+        }
+    }
+    trusted_list()
 }

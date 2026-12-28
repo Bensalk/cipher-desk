@@ -16,6 +16,22 @@ class AppSettings extends ChangeNotifier {
   bool get blockScreenshots => _blockScreenshots;
   bool get clipboardDefault => _clipboardDefault;
   bool get confirmSavedPassword => _confirmSavedPassword;
+
+  /// Windows: seconds until Windows Hello is asked again (0: every time).
+  int get askAgainSeconds => _askAgainSeconds;
+  int _askAgainSeconds = 0;
+
+  /// Sets it without notifying (used when loading from disk; it is kept in
+  /// its own file, see `ask_again_setting.dart`).
+  void loadAskAgain(int seconds) => _askAgainSeconds = seconds;
+
+  /// Whether, and how often, a saved password needs Windows Hello.
+  void setAskAgain({required bool ask, required int seconds}) {
+    if (ask == _confirmSavedPassword && seconds == _askAgainSeconds) return;
+    _confirmSavedPassword = ask;
+    _askAgainSeconds = seconds;
+    notifyListeners();
+  }
   int get idleMinutes => _idleMinutes;
 
   /// Whether the tablet draws its own pointer where you touch, and its size.

@@ -120,7 +120,9 @@ fn supervise(running: &AtomicBool, offline: &AtomicBool, hidden: &AtomicBool) {
                         "sharing turned off from the tray icon (until Go online or a restart)"
                     );
                 }
-                Some(EXIT_RESTART) => tracing::info!("viewer disconnected from the tray icon"),
+                Some(EXIT_RESTART) => {
+                    tracing::info!("the viewer was disconnected (tray icon or trusted devices)")
+                }
                 code => tracing::warn!(?code, "the sharing worker ended"),
             }
         }

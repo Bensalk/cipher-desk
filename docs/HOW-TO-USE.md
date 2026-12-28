@@ -46,7 +46,7 @@ empty for the method's usual port) and the username (`user`, `DOMAIN\user` or
 - **Save password** — tick it and type the password to keep it in this device's secure
   storage (Windows Credential Manager, the Linux keyring, the Android Keystore), never
   in the app's files. Windows asks for Windows Hello and Android for your
-  fingerprint/face/screen lock before it is used. Without it, you type the password
+  fingerprint/face/screen lock before it is used; Settings has a choice for how often. Without it, you type the password
   each time you connect.
 - **Copy and paste (text and files)** (Share screen and Private Remote Desktop) — off by
   default, except that a new Share screen connection starts with it on. When it is on,
@@ -162,7 +162,10 @@ computer itself.
 - **List of received files:** the button with the tick over a line, beside the search box on
   the first page and in the session's panel, shows the last 100 files with date and
   connection. On Android tap one to open it; on Windows *Copy* puts it on the clipboard
-  again, until a newer copy replaces it. *Clear this list* deletes no files.
+  again while Cipher Desk still has it. *Clear this list* deletes no files.
+- **Files copied to a Windows computer** wait in Cipher Desk's Received folder until you
+  paste them. They are deleted there one hour after the last file arrived, or when a newer
+  copy replaces them. What you have pasted stays where you put it.
 - **Computer in use** (Share screen, password): if another device is connected to the shared
   computer, you are asked whether to take over. *Take over* disconnects that device, which
   is told so and doesn't come back by itself; *Cancel* leaves it alone. A file being copied
@@ -179,8 +182,9 @@ computer itself.
 ## 5. Settings
 
 Theme · touch pointer (Off, Normal or Larger) · block screenshots (Android and Windows, on by default) · share clipboard for new
-connections · Windows Hello confirmation (Windows) · when to ask again for the fingerprint or
-screen lock for saved passwords (Android: every time, or after 15 minutes, 1 hour or 8 hours) · idle disconnect · **trusted
+connections · when to ask again for Windows Hello, the fingerprint or the screen lock for
+saved passwords (every time, or after 15 minutes, 1 hour or 8 hours; on Windows also never, for a
+computer only you use) · idle disconnect · **trusted
 computers** (view or forget fingerprints) · **remove all saved passwords** ·
 connection history · export / import · what each error message means.
 

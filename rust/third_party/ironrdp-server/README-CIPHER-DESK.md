@@ -45,7 +45,8 @@ Changes from 0.13.0:
   reconnect by itself.
 - `server.rs`, `lib.rs`: `CookieCheck` / `set_cookie_check`: after the
   password (CredSSP) is accepted, the client's Client Info cookie is checked
-  (two-step verification); a refused client gets
+  (two-step verification), together with the client's address, so a
+  remembered device can be shown in a list; a refused client gets
   `ServerSetErrorInfo(ServerFreshCredentialsRequired)` and is closed.
 - `server.rs`: `ConnectionHandler::on_accept` also receives the accepted
   connection's own local address (`stream.local_addr()`), not just the

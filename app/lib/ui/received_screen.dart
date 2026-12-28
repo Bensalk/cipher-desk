@@ -91,7 +91,7 @@ class ReceivedScreen extends StatelessWidget {
           ? FileClipboard.supported
               ? about
               : '$about\n${item.place}'
-          : '$about\nOnly where you pasted it: a newer copy has replaced it here.'),
+          : '$about\nOnly where you pasted it: it is no longer kept here.'),
       trailing: here && FileClipboard.supported
           ? TextButton.icon(
               onPressed: () => _copyAgain(context, item),

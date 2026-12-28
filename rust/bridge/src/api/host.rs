@@ -101,11 +101,11 @@ pub fn host_new_password() -> VaultResult {
     }
 }
 
-/// Saves a sharing password the user typed (in-session Share screen). Empty is
-/// rejected. The caller (UI) checks strength first.
+/// Saves a sharing password the user typed (in-session Share screen). A short
+/// one is rejected; the caller (UI) says so before.
 #[flutter_rust_bridge::frb(sync)]
 pub fn host_set_password(password: String) -> VaultResult {
-    if password.trim().is_empty() {
+    if !rdpv_core::policy::sharing_password_ok(&password) {
         return VaultResult::NotFound;
     }
     vault::save(VAULT_ID, &SecretString::new(password)).into()
@@ -126,7 +126,7 @@ pub fn host_reveal_password() -> Option<String> {
 pub fn host_service_stash_password(pending_path: String, password: String) -> bool {
     #[cfg(windows)]
     {
-        if password.trim().is_empty() {
+        if !rdpv_core::policy::sharing_password_ok(&password) {
             return false;
         }
         rdpv_host::winsecret::write_pending(std::path::Path::new(&pending_path), &password).is_ok()

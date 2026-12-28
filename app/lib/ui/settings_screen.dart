@@ -10,6 +10,7 @@ import '../platform/secure_window.dart';
 import '../src/rust/api/errors.dart';
 import '../src/rust/api/info.dart';
 import '../src/rust/api/store.dart';
+import '../state/ask_again_setting.dart';
 import '../state/host_service.dart';
 import '../state/persistence.dart';
 import '../state/profiles.dart';
@@ -44,11 +45,15 @@ class SettingsScreen extends StatelessWidget {
         _ => '$m minutes',
       };
 
-  Future<void> _setConfirm(BuildContext context, bool value) async {
-    if (value) {
-      settings.confirmSavedPassword = true;
+  /// The dropdown's value for "Never": Windows Hello is not asked at all.
+  static const _neverAsk = -1;
+
+  Future<void> _setAskAgain(BuildContext context, int seconds) async {
+    if (seconds != _neverAsk) {
+      settings.setAskAgain(ask: true, seconds: seconds);
       return;
     }
+    if (!settings.confirmSavedPassword) return;
     // Turning it off: explain what that means first.
     final ok = await showDialog<bool>(
       context: context,
@@ -64,7 +69,7 @@ class SettingsScreen extends StatelessWidget {
         ],
       ),
     );
-    if (ok == true) settings.confirmSavedPassword = false;
+    if (ok == true) settings.setAskAgain(ask: false, seconds: 0);
   }
 
   Future<void> _removeAllPasswords(BuildContext context) async {
@@ -216,12 +221,24 @@ class SettingsScreen extends StatelessWidget {
                 'Text and files. On by default for new connections. You can change it for each connection.'),
           ),
           if (_isWindows)
-            SwitchListTile(
-              key: const Key('setting-confirm-saved-password'),
-              value: settings.confirmSavedPassword,
-              onChanged: (v) => _setConfirm(context, v),
-              title: const Text('Confirm with Windows Hello before using a saved password'),
-              subtitle: const Text('Recommended. On Android the screen-lock check is always used.'),
+            ListTile(
+              key: const Key('setting-ask-again-windows'),
+              leading: const Icon(Icons.fingerprint),
+              title: const Text('Ask again for saved passwords'),
+              subtitle: const Text('Windows Hello (fingerprint, face or PIN) is asked before a saved '
+                  'password is used. Until it asks again, anyone who has this PC unlocked can connect. '
+                  'After Cipher Desk was closed it asks once again, except with Never.'),
+              trailing: DropdownButton<int>(
+                value: settings.confirmSavedPassword ? settings.askAgainSeconds : _neverAsk,
+                items: [
+                  for (final c in askAgainChoices.entries)
+                    DropdownMenuItem(value: c.key, child: Text(c.value)),
+                  const DropdownMenuItem(value: _neverAsk, child: Text('Never (trusted PC)')),
+                ],
+                onChanged: (v) {
+                  if (v != null) _setAskAgain(context, v);
+                },
+              ),
             ),
           if (isAndroid) const AskAgainTile(),
           ListTile(

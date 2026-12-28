@@ -426,6 +426,8 @@ pub struct Receiver {
     /// Last progress reported ([`Receiver::progress`]), in percent.
     reported: u8,
     pace: Pace,
+    /// `None` once the copy has stopped half-way ([`Receiver::pause`]).
+    in_use: Option<InUse>,
 }
 
 impl Receiver {
@@ -484,6 +486,7 @@ impl Receiver {
             received: 0,
             reported: 0,
             pace: Pace::new(),
+            in_use: Some(InUse::received(dir)),
         };
         let step = r.advance();
         (r, step)
@@ -608,6 +611,7 @@ impl Receiver {
                 top_level: std::mem::take(&mut self.top_level),
                 total_bytes: self.total_bytes,
                 received: self.received,
+                in_use: self.in_use.take(),
             }),
         })
     }
@@ -639,6 +643,7 @@ impl Receiver {
             total_bytes: left.total_bytes,
             reported: 0,
             pace: Pace::new(),
+            in_use: left.in_use,
         };
         let step = Step::Request(r.requests());
         Some((r, step))
@@ -751,6 +756,111 @@ impl Drop for Receiver {
     }
 }
 
+/// How long finished files stay in the Received folder: time to paste them.
+/// Only on Windows; elsewhere that folder is where the person finds them.
+const KEEP_RECEIVED: Option<std::time::Duration> = if cfg!(windows) {
+    Some(std::time::Duration::from_secs(60 * 60))
+} else {
+    None
+};
+
+/// A Received folder: how many copies are arriving there, when the last one
+/// was over, and whether somebody waits to empty it.
+struct Folder {
+    dir: PathBuf,
+    arriving: usize,
+    over: std::time::Instant,
+    timer: bool,
+}
+
+static FOLDERS: std::sync::Mutex<Vec<Folder>> = std::sync::Mutex::new(Vec::new());
+
+/// Held while a copy arrives in a Received folder. The folder is emptied some
+/// time after the last one was dropped.
+pub struct InUse {
+    dir: PathBuf,
+    keep: Option<std::time::Duration>,
+}
+
+impl InUse {
+    /// For the Received folder `dir`.
+    #[must_use]
+    pub fn received(dir: &Path) -> Self {
+        Self::keeping(dir, KEEP_RECEIVED)
+    }
+
+    fn keeping(dir: &Path, keep: Option<std::time::Duration>) -> Self {
+        if keep.is_some() {
+            if let Ok(mut folders) = FOLDERS.lock() {
+                match folders.iter_mut().find(|f| f.dir == dir) {
+                    Some(f) => f.arriving += 1,
+                    None => folders.push(Folder {
+                        dir: dir.to_owned(),
+                        arriving: 1,
+                        over: std::time::Instant::now(),
+                        timer: false,
+                    }),
+                }
+            }
+        }
+        Self {
+            dir: dir.to_owned(),
+            keep,
+        }
+    }
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        let Some(keep) = self.keep else { return };
+        let Ok(mut folders) = FOLDERS.lock() else {
+            return;
+        };
+        let Some(f) = folders.iter_mut().find(|f| f.dir == self.dir) else {
+            return;
+        };
+        f.arriving = f.arriving.saturating_sub(1);
+        f.over = std::time::Instant::now();
+        if f.arriving > 0 || f.timer {
+            return;
+        }
+        let dir = self.dir.clone();
+        f.timer = std::thread::Builder::new()
+            .name("received-files".to_owned())
+            .spawn(move || empty_later(&dir, keep))
+            .is_ok();
+    }
+}
+
+/// Empties `dir` once nothing has arrived there for `keep`.
+fn empty_later(dir: &Path, keep: std::time::Duration) {
+    let mut wait = keep;
+    loop {
+        std::thread::sleep(wait);
+        // (Locked while deleting: a new copy waits until that is done.)
+        let Ok(mut folders) = FOLDERS.lock() else {
+            return;
+        };
+        let Some(f) = folders.iter_mut().find(|f| f.dir == dir) else {
+            return;
+        };
+        let since = f.over.elapsed();
+        if f.arriving == 0 && since < keep {
+            wait = keep - since;
+            continue;
+        }
+        f.timer = false;
+        if f.arriving == 0 {
+            let removed = clear_received(dir);
+            if removed > 0 {
+                tracing::info!(removed, "copy: received files deleted, their time is over");
+            }
+        }
+        // (Else the copy that arrives now starts the clock when it is over.)
+        return;
+    }
+}
+
 /// How long an unfinished copy is kept after the connection broke.
 pub const KEEP_HALF: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 /// The end of an unfinished file that is compared before a copy goes on.
@@ -782,6 +892,7 @@ struct Left {
     done: u64,
     total_bytes: u64,
     received: u64,
+    in_use: Option<InUse>,
 }
 
 impl Left {
@@ -1888,6 +1999,44 @@ mod tests {
         assert!(stays_inside(dir, &dir.join("a").join("b.txt")));
         assert!(!stays_inside(dir, &dir.join("..").join("b.txt")));
         assert!(!stays_inside(dir, Path::new("elsewhere/b.txt")));
+    }
+
+    #[test]
+    fn received_files_go_some_time_after_the_last_copy() {
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().expect("dir");
+        let dir = tmp.path().join("Received");
+        std::fs::create_dir(&dir).expect("dir");
+        let file = dir.join("a.txt");
+        let keep = Some(Duration::from_millis(400));
+        let sleep = |ms| std::thread::sleep(Duration::from_millis(ms));
+
+        // Not while a copy arrives, however long that takes.
+        let first = InUse::keeping(&dir, keep);
+        std::fs::write(&file, "a").expect("write");
+        sleep(600);
+        assert!(file.exists());
+        drop(first);
+        // Another copy in between: the time starts again after it.
+        sleep(250);
+        drop(InUse::keeping(&dir, keep));
+        sleep(250);
+        assert!(file.exists(), "too early");
+        sleep(500);
+        assert!(!file.exists(), "still there");
+        assert!(dir.exists(), "the folder itself stays");
+
+        // And again for the next one.
+        std::fs::write(&file, "b").expect("write");
+        drop(InUse::keeping(&dir, keep));
+        sleep(700);
+        assert!(!file.exists());
+
+        // Elsewhere than on Windows nothing is deleted.
+        std::fs::write(&file, "c").expect("write");
+        drop(InUse::keeping(&dir, None));
+        sleep(100);
+        assert!(file.exists());
     }
 
     #[test]

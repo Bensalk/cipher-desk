@@ -13,6 +13,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 rdpv-core = { path = "../core", features = ["fuzzing"] }
+rdpv-media = { path = "../media", features = ["fuzzing"] }
 
 [workspace]
 
@@ -58,6 +59,12 @@ doc = false
 [[bin]]
 name = "safe_file_name"
 path = "fuzz_targets/safe_file_name.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "video_header"
+path = "fuzz_targets/video_header.rs"
 test = false
 doc = false
 

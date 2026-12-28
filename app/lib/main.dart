@@ -8,6 +8,7 @@ import 'src/rust/frb_generated.dart';
 import 'state/host_service.dart';
 import 'state/persistence.dart';
 import 'state/profiles.dart';
+import 'state/received_cleanup.dart';
 import 'state/settings.dart';
 import 'ui/home_screen.dart';
 
@@ -45,6 +46,10 @@ Future<void> main(List<String> args) async {
   // result or pending-password file behind; neither should sit on disk
   // longer than it has to.
   HostService.cleanupLeftoverSecrets();
+  // Received files stay an hour, also when the app was closed meanwhile.
+  if (Platform.isWindows) {
+    sweepReceivedWhenDue('${paths.dir}${Platform.pathSeparator}Received');
+  }
 }
 
 class CipherDeskApp extends StatelessWidget {

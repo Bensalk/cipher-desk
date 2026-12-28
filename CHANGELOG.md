@@ -2,6 +2,20 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.70 (29 Dec 2026) — test build
+
+### Added
+- **Trusted devices** (Share screen page): shows the devices that may connect without asking and the ones remembered after the authenticator code, with name and date, and removes one or all of them. A removed device is disconnected. Entries from older versions may show an address only, or no name until the device connects again.
+- **Windows: choose when to ask again for saved passwords** (Settings): every time, after 15 minutes, 1 hour or 8 hours, or never on a computer only you use. It replaces the on/off switch for Windows Hello; if that was off, it is now *Never*. Except with *Never*, it asks once again after the app was closed.
+
+### Changed
+- **Windows: received files are deleted from Cipher Desk's Received folder one hour after the last one arrived.** What you have pasted stays where you put it.
+
+### Security
+- A sharing password you make up yourself needs at least 10 characters. One you set earlier keeps working.
+- The names of the files copied last from a shared computer are kept in the sharing service's locked folder (press Update on the sharing PC).
+- The reader for the header of the video stream is now part of the automatic tests with random damaged data.
+
 ## v1.2.69 (28 Dec 2026) — test build
 
 ### Added

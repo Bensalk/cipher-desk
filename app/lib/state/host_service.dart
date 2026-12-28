@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../src/rust/api/host.dart' show hostFingerprint, hostServiceStashPassword;
+import 'trusted_device.dart';
 
 /// What the sign-in-screen service looks like right now.
 class HostServiceStatus {
@@ -298,6 +299,20 @@ class HostService {
   static Future<HostServiceStatus> update() async {
     await _elevated('install');
     return _statusFrom(await _readResult());
+  }
+
+  /// The devices this PC trusts (admin prompt). Null if that did not work.
+  static Future<List<TrustedDevice>?> trustedDevices() async {
+    await _elevated('trusted-list');
+    return TrustedDevice.parseAll(await _readResult());
+  }
+
+  /// Stops trusting a device, or all of them (`all`), and disconnects it.
+  /// Returns the ones left, or null if that did not work.
+  static Future<List<TrustedDevice>?> removeTrusted(String id) async {
+    if (!TrustedDevice.isSafeId(id)) return null;
+    await _elevated('trusted-forget $id');
+    return TrustedDevice.parseAll(await _readResult());
   }
 
   /// Turns "Ask to connect" on or off (restarts sharing).

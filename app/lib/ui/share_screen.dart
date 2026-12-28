@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 
 import '../state/host_service.dart';
 import '../state/share.dart';
+import '../state/trusted_device.dart';
+import 'trusted_devices_dialog.dart';
 
 /// "Share this screen" (Windows): lets a phone or another computer see and
 /// control this screen with the Share screen method, while it stays visible
@@ -126,7 +128,7 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
   }
 
   /// Asks the user to type their own sharing password. Returns it, or null if
-  /// cancelled. Warns (but allows) if it looks weak.
+  /// cancelled. A short one can't be saved.
   Future<String?> _askCustomPassword() async {
     final result = await showDialog<String>(
       context: context,
@@ -166,6 +168,51 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
     }
     await widget.share.update(username: _user.text, port: port);
     _snack(widget.share.isOn ? 'Saved. Stop and start sharing to use the new settings.' : 'Saved');
+  }
+
+  /// The devices the background service trusts. Showing and removing them
+  /// needs the admin prompt: the list is kept in its locked folder.
+  Future<void> _serviceTrustedDevices() async {
+    Future<List<TrustedDevice>?> ask(Future<List<TrustedDevice>?> Function() action) async {
+      try {
+        final list = await action();
+        if (list == null) _snack('That did not work. Update the background service, then try again.');
+        return list;
+      } on ElevationCancelled {
+        _snack('The admin prompt was declined.');
+        return null;
+      }
+    }
+
+    setState(() => _serviceBusy = true);
+    final devices = await ask(HostService.trustedDevices);
+    if (!mounted) return;
+    setState(() => _serviceBusy = false);
+    if (devices == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => TrustedDevicesDialog(
+        devices: devices,
+        remove: (id) => ask(() => HostService.removeTrusted(id)),
+      ),
+    );
+  }
+
+  /// The devices always allowed when sharing is started by hand.
+  Future<void> _ownTrustedDevices() async {
+    final devices = await widget.share.trustedDevices();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => TrustedDevicesDialog(
+        devices: devices,
+        remove: (id) async {
+          final left = await widget.share.removeTrusted(id);
+          if (left == null) _snack('That did not work. Please try again.');
+          return left;
+        },
+      ),
+    );
   }
 
   /// "Smooth" picture level: which graphics chip makes the video here.
@@ -496,6 +543,16 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
           onChanged: (on) => _runService(() => HostService.setAsk(on),
               'Not changed (the admin prompt was declined).'),
         ),
+        ListTile(
+          key: const Key('service-trusted'),
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.devices_outlined),
+          title: const Text('Trusted devices'),
+          subtitle: const Text('Devices always allowed without asking, or remembered after the '
+              '6-digit code. Look at them, or remove one. Asks for administrator approval.'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _serviceTrustedDevices,
+        ),
         SwitchListTile(
           key: const Key('service-tailscale-only'),
           contentPadding: EdgeInsets.zero,
@@ -759,6 +816,15 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
             value: s.askBeforeConnecting,
             onChanged: (v) => s.update(askBeforeConnecting: v),
           ),
+          if (s.askBeforeConnecting)
+            ListTile(
+              key: const Key('share-trusted'),
+              leading: const Icon(Icons.devices_outlined),
+              title: const Text('Trusted devices'),
+              subtitle: const Text('Devices always allowed without asking. Look at them, or remove one.'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _ownTrustedDevices,
+            ),
           const SizedBox(height: 8),
           if (Platform.isWindows)
             Align(
@@ -956,6 +1022,10 @@ class _CustomPasswordDialog extends StatefulWidget {
 }
 
 class _CustomPasswordDialogState extends State<_CustomPasswordDialog> {
+  /// The same number as `MIN_SHARING_PASSWORD` in `rust/core/src/policy.rs`.
+  /// Passwords set before this rule keep working.
+  static const _fewest = 10;
+
   final _controller = TextEditingController();
   var _obscure = true;
 
@@ -968,7 +1038,7 @@ class _CustomPasswordDialogState extends State<_CustomPasswordDialog> {
   @override
   Widget build(BuildContext context) {
     final pw = _controller.text;
-    final weak = pw.length < 10;
+    final weak = pw.trim().runes.length < _fewest;
     return AlertDialog(
       title: const Text('Set your own password'),
       content: Column(
@@ -997,9 +1067,9 @@ class _CustomPasswordDialogState extends State<_CustomPasswordDialog> {
           const SizedBox(height: 8),
           Text(
             pw.isEmpty
-                ? 'Anyone connecting will type this. Use at least 10 characters.'
+                ? 'Anyone connecting will type this. It needs at least $_fewest characters.'
                 : weak
-                    ? '⚠ That is short. A longer password is much safer over a network.'
+                    ? '⚠ Too short: it needs at least $_fewest characters.'
                     : '✓ Looks reasonable.',
             style: TextStyle(
               color: weak && pw.isNotEmpty ? Theme.of(context).colorScheme.error : null,
@@ -1011,7 +1081,7 @@ class _CustomPasswordDialogState extends State<_CustomPasswordDialog> {
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
         FilledButton(
           key: const Key('custom-password-save'),
-          onPressed: pw.isEmpty ? null : () => Navigator.pop(context, pw),
+          onPressed: weak ? null : () => Navigator.pop(context, pw),
           child: const Text('Save'),
         ),
       ],

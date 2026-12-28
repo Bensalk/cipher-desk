@@ -12,6 +12,7 @@ IronRDP's protocol parsers are fuzzed upstream (`ironrdp-fuzzing`).
 | `files` | app data / imported files | connections, import, settings and pin files: limits respected, only valid entries kept, imports never enable clipboard |
 | `form_fields` | the user | addresses, usernames, names, ports and MAC addresses parse safely and round-trip |
 | `safe_file_name` | remote computer (clipboard file transfer, host and viewer sides) | a name turned safe never has a separator, `..`, a reserved Windows device name, or any character Windows itself would refuse |
+| `video_header` | remote computer (H.264 stream, Android) | any header is read safely; what is written back is understood and has the same size |
 
 Run (stable Rust; needs a C++ compiler for libFuzzer):
 

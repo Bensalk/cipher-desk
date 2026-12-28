@@ -107,7 +107,7 @@ void main() {
       home: ReceivedScreen(list: list, onCopied: (s) => sequence = s),
     ));
     expect(find.text('Copy'), findsOneWidget);
-    expect(find.textContaining('a newer copy has replaced it'), findsOneWidget);
+    expect(find.textContaining('it is no longer kept here'), findsOneWidget);
     await t.tap(find.text('Copy'));
     await t.pumpAndSettle();
     expect(copied, [

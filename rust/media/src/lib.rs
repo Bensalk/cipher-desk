@@ -28,8 +28,22 @@ pub mod chip;
 #[cfg(windows)]
 mod mf;
 // Android's decoder needs it; the tests run everywhere.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", test, feature = "fuzzing"))]
+#[cfg_attr(all(feature = "fuzzing", not(target_os = "android")), allow(dead_code))]
 mod sps;
+
+/// For the fuzzer in `rust/fuzz` only: the video stream's header, which comes
+/// from the other computer, is read and written again.
+#[cfg(feature = "fuzzing")]
+pub fn fuzz_video_header(data: &[u8]) {
+    let first = sps::prepare(data);
+    if let Some(size) = first.size {
+        assert!(size.width > 0 && size.height > 0);
+        // What was written is understood, and says the same.
+        let again = sps::prepare(&first.data);
+        assert_eq!(again.size, first.size);
+    }
+}
 
 use std::sync::Arc;
 
