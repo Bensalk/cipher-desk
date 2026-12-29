@@ -543,6 +543,20 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
           onChanged: (on) => _runService(() => HostService.setAsk(on),
               'Not changed (the admin prompt was declined).'),
         ),
+        SwitchListTile(
+          key: const Key('service-ask-control'),
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.mouse_outlined),
+          title: const Text('Ask before another device takes control'),
+          subtitle: Text(_service.askControl
+              ? 'On — whoever is in control is asked first; no answer in 30 seconds means No. '
+                  'Turn off if you use this PC alone from several devices: nobody can answer on '
+                  'a device you left connected.'
+              : 'Off — a device that knows the password can take control at once.'),
+          value: _service.askControl,
+          onChanged: (on) => _runService(() => HostService.setAskControl(on),
+              'Not changed (the admin prompt was declined).'),
+        ),
         ListTile(
           key: const Key('service-trusted'),
           contentPadding: EdgeInsets.zero,

@@ -3897,7 +3897,8 @@ class RdpSessionImpl extends RustOpaque implements RdpSession {
   );
 
   /// Answers the question on the screen: the certificate prompt, or whether
-  /// to take over ([`UpdateKind::InUse`]).
+  /// to take over ([`UpdateKind::InUse`]) or to give control to another
+  /// device ([`UpdateKind::ControlAsked`]).
   void approveCertificate({required bool approve}) =>
       RustLib.instance.api.crateApiSessionRdpSessionApproveCertificate(
         that: this,

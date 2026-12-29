@@ -259,6 +259,8 @@ impl ShareHost {
             second_factor: None,
             // Manual sharing: the person chose to start it, on any network.
             tailnet_only: false,
+            // The switch for it belongs to always-on sharing.
+            ask_control: false,
         };
         match rdpv_host::start(
             config,

@@ -88,6 +88,15 @@ fn start_gated<S: rdpv_host::FrameSource + Send + 'static>(
     require_approval: bool,
     second_factor: Option<Arc<rdpv_host::totp::Gate>>,
 ) -> Running {
+    start_config(source, require_approval, second_factor, false)
+}
+
+fn start_config<S: rdpv_host::FrameSource + Send + 'static>(
+    source: S,
+    require_approval: bool,
+    second_factor: Option<Arc<rdpv_host::totp::Gate>>,
+    ask_control: bool,
+) -> Running {
     let dir = tempfile::tempdir().expect("temp dir");
     let port = free_port();
     let password = test_password();
@@ -102,6 +111,7 @@ fn start_gated<S: rdpv_host::FrameSource + Send + 'static>(
             require_approval,
             second_factor,
             tailnet_only: false,
+            ask_control,
         },
         "127.0.0.1".parse().expect("ip"),
         source,
@@ -1287,7 +1297,7 @@ fn several_devices_connecting_at_once_only_one_gets_in() {
         handles.push(std::thread::spawn(move || {
             let mut s = connect(params(port, &password, pin)).map_err(|f| f.error())?;
             s.host_is_cipher_desk();
-            s.admitted().map(|()| s)
+            s.admitted(&|| true).map(|()| s)
         }));
     }
     let results: Vec<_> = handles
@@ -1903,7 +1913,7 @@ fn come(r: &Running, place: PlaceWish) -> Result<Session, ConnectionError> {
     p.place = place;
     let mut s = connect(p).map_err(|f| f.error())?;
     s.host_is_cipher_desk();
-    s.admitted()?;
+    s.admitted(&|| true)?;
     Ok(s)
 }
 
@@ -2330,6 +2340,101 @@ fn the_place_is_kept_for_the_one_that_takes_control() {
     going_on.join().expect("goes on");
 }
 
+/// The one in control goes on until it is asked, and answers (or not).
+fn asked(
+    mut s: Session,
+    answer: Option<bool>,
+) -> std::thread::JoinHandle<(Session, Vec<SessionEvent>)> {
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut seen = Vec::new();
+        loop {
+            assert!(Instant::now() < deadline, "{seen:?}");
+            for e in s.poll().0 {
+                match e {
+                    SessionEvent::ControlAsked => {
+                        seen.push(e);
+                        if let Some(yes) = answer {
+                            s.answer_control(yes).expect("answers");
+                        }
+                        if answer == Some(false) {
+                            return (s, seen);
+                        }
+                    }
+                    SessionEvent::ControlAskedNoMore | SessionEvent::Ended(_) => {
+                        seen.push(e);
+                        return (s, seen);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    })
+}
+
+#[test]
+fn the_one_in_control_is_asked_when_the_computer_says_so() {
+    let r = start_config(SyntheticSource::new(640, 480), false, None, true);
+    let mut first = come(&r, PlaceWish::IfFree).expect("first device");
+    sees_pictures(&mut first, 3);
+    // Watching needs no question, and a second device still hears about it.
+    let staying = std::thread::spawn(move || {
+        sees_pictures(&mut first, 60);
+        first
+    });
+    watch(&r).disconnect();
+    let mut first = staying.join().expect("stays");
+
+    // No: it stays in control, whichever way the other one asks.
+    for wish in [PlaceWish::TakeControl, PlaceWish::TakeOver] {
+        let answers = asked(first, Some(false));
+        assert_eq!(
+            come(&r, wish).err(),
+            Some(ConnectionError::ControlDeclined),
+            "{wish:?}"
+        );
+        first = answers.join().expect("answers").0;
+    }
+    assert!(moves_the_mouse(&r, &mut first, (33, 44)));
+
+    // Whoever asked goes away: the question is taken back.
+    let waits = asked(first, None);
+    let mut p = params(r.port, &r.password, Some(r.fingerprint.clone()));
+    p.place = PlaceWish::TakeControl;
+    let mut asks = connect(p).expect("signs in");
+    asks.host_is_cipher_desk();
+    let started = Instant::now();
+    let _ = asks.admitted(&|| started.elapsed() < Duration::from_secs(2));
+    asks.disconnect();
+    let (first, seen) = waits.join().expect("waits");
+    assert_eq!(
+        seen,
+        [SessionEvent::ControlAsked, SessionEvent::ControlAskedNoMore]
+    );
+
+    // Yes: they change places.
+    let answers = asked(first, Some(true));
+    let mut second = come_in(&r, PlaceWish::TakeControl).expect("takes control");
+    let (_, seen) = answers.join().expect("answers");
+    assert_eq!(
+        seen,
+        [
+            SessionEvent::ControlAsked,
+            SessionEvent::Ended(Some(ConnectionError::ControlTaken))
+        ]
+    );
+    assert!(moves_the_mouse(&r, &mut second, (34, 45)));
+    // The answers never became mouse movements.
+    let inputs = r.inputs.lock().expect("inputs").clone();
+    assert!(
+        !inputs
+            .iter()
+            .any(|i| matches!(i, Input::MoveTo { x, .. } if *x > 60_000)),
+        "{inputs:?}"
+    );
+    second.disconnect();
+}
+
 #[test]
 fn watching_a_free_computer_is_an_ordinary_connection() {
     let r = start();
@@ -2369,7 +2474,7 @@ fn video_level_for_a_watcher_too_with_a_resolution_change() {
     p.place = PlaceWish::Watch;
     let mut second = connect(p).expect("second device");
     second.host_is_cipher_desk();
-    second.admitted().expect("may watch");
+    second.admitted(&|| true).expect("may watch");
     sees(&mut second, 10, "second");
     let first = going_on.join().expect("goes on");
     switched.store(true, std::sync::atomic::Ordering::SeqCst);

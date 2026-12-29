@@ -542,6 +542,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   bool _takes = false;
   bool _tookIt = false;
 
+  /// The other device's user was asked, and kept control.
+  bool _declined = false;
+
   void _takeControl() {
     if (_takes && !_tookIt) return;
     _takes = true;
@@ -960,7 +963,13 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       case UpdateKind.certificateApproval:
         _askApproval(u.fingerprint ?? '');
       case UpdateKind.inUse:
-        _askTakeOver(mayWatch: u.label != 'no-watching');
+        _askTakeOver(mayWatch: u.label != 'no-watching', declined: u.label == 'declined');
+      case UpdateKind.controlAsked:
+        if (u.label == 'over') {
+          _closeControlQuestion();
+        } else {
+          _askGiveControl();
+        }
       case UpdateKind.watching:
         if (_watching) return;
         _clipTimer?.cancel();
@@ -974,12 +983,19 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         _watchTold = null;
         if (_tookIt) {
           _takes = _tookIt = false;
-          _notice(const SnackBar(
-            key: Key('no-control'),
-            content: Text('Taking control was not possible, you are still watching. '
-                'The shared computer needs the newest Cipher Desk: press Update there.'),
-            duration: Duration(seconds: 8),
-          ));
+          _notice(_declined
+              ? const SnackBar(
+                  key: Key('control-declined'),
+                  content: Text('The other device kept control (its user said no or did not '
+                      'answer). You are still watching.'),
+                  duration: Duration(seconds: 8),
+                )
+              : const SnackBar(
+                  key: Key('no-control'),
+                  content: Text('Taking control was not possible, you are still watching. '
+                      'The shared computer needs the newest Cipher Desk: press Update there.'),
+                  duration: Duration(seconds: 8),
+                ));
         } else {
           _onlyWatching(null);
         }
@@ -1014,6 +1030,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         // The new session starts with no keys held.
         _clipTimer?.cancel();
         if (_tookIt) _takes = _tookIt = false;
+        _declined = u.text == 'declined';
+        _closeControlQuestion();
         setState(() {
           _heldModifiers.clear();
           _state = RdpConnectionState.reconnecting;
@@ -1223,6 +1241,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _perSecondTimer?.cancel();
     if (_serviceStarted) SessionService.stop();
     SessionService.keepScreenOn(this, on: false);
+    _closeControlQuestion();
     if (_ended) return;
     widget.onOutcome?.call(error?.id ?? (_wasConnected ? 'connected' : 'cancelled'));
     final hint = _trackLockout(error);
@@ -1389,8 +1408,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   }
 
   /// Another device is connected to the shared computer. [mayWatch]: false
-  /// when that was tried and isn't possible.
-  Future<void> _askTakeOver({required bool mayWatch}) async {
+  /// when that was tried and isn't possible. [declined]: its user was asked,
+  /// and kept control.
+  Future<void> _askTakeOver({required bool mayWatch, bool declined = false}) async {
     if (!mounted) return;
     final choice = await showDialog<_InUseChoice>(
       context: context,
@@ -1399,7 +1419,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         icon: const Icon(Icons.devices_other_outlined),
         title: const Text('Computer in use'),
         content: Text(mayWatch
-            ? '${widget.profile.displayName} is in use by another device.\n\n'
+            ? '${declined ? 'The other device kept control: its user said no or did not answer.' : '${widget.profile.displayName} is in use by another device.'}\n\n'
                 'Watch: you only see the screen, and that device stays in control.\n\n'
                 'Take over: that device is disconnected.'
             : 'Watching is not possible now: another device is watching already, or '
@@ -1430,6 +1450,59 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     } else {
       _session.approveCertificate(approve: choice == _InUseChoice.takeOver);
     }
+  }
+
+  /// The question whether another device may take control, while it is open.
+  BuildContext? _controlQuestion;
+
+  void _closeControlQuestion() {
+    final open = _controlQuestion;
+    _controlQuestion = null;
+    // (Not while it slides out already: that would close this page.)
+    if (open == null || !open.mounted || ModalRoute.of(open)?.isCurrent != true) return;
+    Navigator.pop(open);
+  }
+
+  /// Another device wants to take control. No answer within 30 seconds is a
+  /// no (the shared computer counts them).
+  Future<void> _askGiveControl() async {
+    if (!mounted || _controlQuestion != null) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        _controlQuestion = ctx;
+        return AlertDialog(
+          icon: const Icon(Icons.mouse_outlined),
+          title: const Text('Give control?'),
+          content: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 30, end: 0),
+            duration: const Duration(seconds: 30),
+            onEnd: _closeControlQuestion,
+            builder: (_, left, __) => Text(
+              'Another device wants to control ${widget.profile.displayName}.\n\n'
+              'Yes: it gets the mouse and keyboard, and you go on watching if it was watching.\n\n'
+              'No answer in ${left.ceil()} seconds means No.',
+            ),
+          ),
+          actions: [
+            TextButton(
+              key: const Key('button-keep-control'),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('No'),
+            ),
+            FilledButton(
+              key: const Key('button-give-control'),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Yes'),
+            ),
+          ],
+        );
+      },
+    );
+    _controlQuestion = null;
+    if (yes != null) _session.approveCertificate(approve: yes);
+    if (mounted) _refocus();
   }
 
   /// After a certificate change: the user has checked the new fingerprint on

@@ -79,11 +79,16 @@ pub enum UpdateKind {
     /// whether to take over or to watch, then call
     /// [`RdpSession::approve_certificate`] with the answer, or
     /// [`RdpSession::watch`]. With `label` "no-watching" that was tried, and
-    /// isn't possible now.
+    /// isn't possible now; with "declined" the other device's user was asked
+    /// and kept control.
     InUse,
     /// Share screen: this device only watches since the last `Status` with
     /// `connected`; what it sends goes nowhere.
     Watching,
+    /// Share screen: another device wants to take control. Ask the user, and
+    /// call [`RdpSession::approve_certificate`] with the answer within 30
+    /// seconds. With `label` "over" the question is no longer open.
+    ControlAsked,
 }
 
 /// Something the UI should show. Only the fields named for its `kind` are set.
@@ -552,7 +557,8 @@ impl RdpSession {
     }
 
     /// Answers the question on the screen: the certificate prompt, or whether
-    /// to take over ([`UpdateKind::InUse`]).
+    /// to take over ([`UpdateKind::InUse`]) or to give control to another
+    /// device ([`UpdateKind::ControlAsked`]).
     #[flutter_rust_bridge::frb(sync)]
     pub fn approve_certificate(&self, approve: bool) {
         let _ = self.tx.send(Command::ApproveCertificate(approve));
@@ -754,6 +760,12 @@ impl Remote {
         Some(video_note_text(&s.video_status()?))
     }
 
+    fn answer_control(&mut self, yes: bool) -> Result<(), ConnectionError> {
+        match self {
+            Self::Rdp(s) => s.answer_control(yes),
+            Self::Vnc(_) => Ok(()),
+        }
+    }
     fn cancel_incoming_files(&mut self) -> bool {
         match self {
             Self::Rdp(s) => s.cancel_incoming_files(),
@@ -889,13 +901,28 @@ fn run(
         second_factor: second_factor.clone(),
         place,
     };
+    let role = Role::new();
     let connect = |pin: Option<String>, place: PlaceWish| {
         in_turn(place, || {
             let mut s = connect(params(pin.clone(), place))?;
             s.woken_by(wake);
             if *share_screen {
                 s.host_is_cipher_desk();
-                s.admitted().map_err(ConnectFailure::Failed)?;
+                // The other device's user may be asked: this one's can still
+                // leave meanwhile.
+                let waits = || match pending_disconnect(rx) {
+                    Some(reason) => {
+                        role.left.set(Some(reason));
+                        false
+                    }
+                    None => true,
+                };
+                let admitted = s.admitted(&waits);
+                if role.left.get().is_some() {
+                    s.disconnect();
+                    return Err(ConnectFailure::Failed(ConnectionError::Unexpected));
+                }
+                admitted.map_err(ConnectFailure::Failed)?;
             }
             Ok(s)
         })
@@ -903,19 +930,33 @@ fn run(
 
     let mut place = PlaceWish::IfFree;
     let session = loop {
-        match connect(pin.clone(), place) {
+        let result = connect(pin.clone(), place);
+        if let Some(reason) = role.left.take() {
+            send(SessionUpdate::ended(reason));
+            return;
+        }
+        match result {
             Ok(s) => break s,
-            Err(ConnectFailure::Failed(ConnectionError::InUse)) => {
+            Err(ConnectFailure::Failed(
+                e @ (ConnectionError::InUse | ConnectionError::ControlDeclined),
+            )) => {
                 send(SessionUpdate::status("In use by another device", false));
                 send(SessionUpdate {
-                    label: (place == PlaceWish::Watch).then(|| "no-watching".to_owned()),
+                    label: if e == ConnectionError::ControlDeclined {
+                        Some("declined".to_owned())
+                    } else {
+                        (place == PlaceWish::Watch).then(|| "no-watching".to_owned())
+                    },
                     ..SessionUpdate::new(UpdateKind::InUse)
                 });
                 match wait_for_answer(rx) {
                     Some(Answer::Yes) => {
                         tracing::info!("taking over from the other device");
                         place = PlaceWish::TakeOver;
-                        send(SessionUpdate::status("Taking over…", false));
+                        send(SessionUpdate::status(
+                            "Taking over… The other device may be asked first.",
+                            false,
+                        ));
                     }
                     Some(Answer::Watch) => {
                         tracing::info!("watching beside the other device");
@@ -956,7 +997,6 @@ fn run(
             Err(ConnectFailure::Failed(e)) => return fail(e),
         }
     };
-    let role = Role::new();
     let connect_again = || connect(pin.clone(), role.next.get()).map(|s| Remote::Rdp(Box::new(s)));
     keep_running(
         Remote::Rdp(Box::new(session)),
@@ -1001,6 +1041,8 @@ struct Role {
     watching: AtomicBool,
     /// What it wants when it connects the next time.
     next: std::cell::Cell<PlaceWish>,
+    /// The user left while this device waited to be let in, and why.
+    left: std::cell::Cell<Option<Option<ConnectionError>>>,
 }
 
 impl Role {
@@ -1008,6 +1050,7 @@ impl Role {
         Self {
             watching: AtomicBool::new(false),
             next: std::cell::Cell::new(PlaceWish::BackAgain),
+            left: std::cell::Cell::new(None),
         }
     }
 }
@@ -1098,18 +1141,22 @@ fn change_places(
         send(SessionUpdate::ended(err));
         Reconnect::Stopped
     };
+    let mut declined = false;
     loop {
         let takes = role.next.get() == PlaceWish::TakeControl;
         tracing::info!(takes, "changing places with the other device");
         let told = send(SessionUpdate {
             label: Some(
                 if takes {
-                    "Taking control…"
+                    "Taking control… The other device may be asked first."
+                } else if declined {
+                    "The other device kept control. You will go on watching…"
                 } else {
                     "Another device takes control. You will go on watching…"
                 }
                 .to_owned(),
             ),
+            text: declined.then(|| "declined".to_owned()),
             ..SessionUpdate::new(UpdateKind::Reconnecting)
         });
         if !told {
@@ -1121,7 +1168,7 @@ fn change_places(
             return stop(reason);
         }
         let result = connect_again();
-        if let Some(reason) = pending_disconnect(rx) {
+        if let Some(reason) = role.left.take().or_else(|| pending_disconnect(rx)) {
             if let Ok(s) = result {
                 s.disconnect();
             }
@@ -1132,10 +1179,14 @@ fn change_places(
             Err(ConnectFailure::Failed(e)) if e.auto_reconnect_allowed() => {
                 return reconnect(connect_again, send, rx, max, delay, e);
             }
-            // It isn't possible (an older Cipher Desk there): back to watching.
-            Err(ConnectFailure::Failed(ConnectionError::InUse | ConnectionError::FreeNow))
-                if takes =>
-            {
+            // It isn't possible (an older Cipher Desk there), or the other
+            // device keeps control: back to watching.
+            Err(ConnectFailure::Failed(
+                e @ (ConnectionError::InUse
+                | ConnectionError::FreeNow
+                | ConnectionError::ControlDeclined),
+            )) if takes => {
+                declined = e == ConnectionError::ControlDeclined;
                 role.next.set(PlaceWish::Watch);
             }
             Err(ConnectFailure::CertificateChanged { pinned, presented }) => {
@@ -1545,7 +1596,13 @@ fn drive_loop(
                     s.disconnect();
                     return Drive::Change(PlaceWish::TakeControl);
                 }
-                Ok(Command::ApproveCertificate(_) | Command::Watch | Command::TakeControl) => {}
+                // (Only when asked; else it does nothing.)
+                Ok(Command::ApproveCertificate(yes)) => {
+                    if let Err(e) = s.answer_control(yes) {
+                        return ended(e);
+                    }
+                }
+                Ok(Command::Watch | Command::TakeControl) => {}
                 Ok(Command::Disconnect(reason)) => {
                     s.disconnect();
                     return Drive::Ended(reason);
@@ -1664,6 +1721,15 @@ fn drive_loop(
                         tracing::info!("this device only watches");
                     }
                     send(SessionUpdate::new(UpdateKind::Watching));
+                }
+                SessionEvent::ControlAsked => {
+                    send(SessionUpdate::new(UpdateKind::ControlAsked));
+                }
+                SessionEvent::ControlAskedNoMore => {
+                    send(SessionUpdate {
+                        label: Some("over".to_owned()),
+                        ..SessionUpdate::new(UpdateKind::ControlAsked)
+                    });
                 }
                 SessionEvent::OlderHost { version } => {
                     send(SessionUpdate {
@@ -2009,6 +2075,9 @@ mod tests {
         // The network fails: it still wants control when it is back.
         let (asked, _) = try_to_change(vec![ConnectionError::Timeout]);
         assert_eq!(asked, [TakeControl, TakeControl]);
+        // The other device's user said no.
+        let (asked, _) = try_to_change(vec![ConnectionError::ControlDeclined]);
+        assert_eq!(asked, [TakeControl, Watch]);
         let (asked, _) = try_to_change(vec![ConnectionError::WrongCredentials]);
         assert_eq!(asked, [TakeControl]);
     }

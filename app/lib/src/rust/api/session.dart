@@ -15,7 +15,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<RdpSession>>
 abstract class RdpSession implements RustOpaqueInterface {
   /// Answers the question on the screen: the certificate prompt, or whether
-  /// to take over ([`UpdateKind::InUse`]).
+  /// to take over ([`UpdateKind::InUse`]) or to give control to another
+  /// device ([`UpdateKind::ControlAsked`]).
   void approveCertificate({required bool approve});
 
   /// Stops a copy of files arriving from the remote computer right now.
@@ -308,10 +309,16 @@ enum UpdateKind {
   /// whether to take over or to watch, then call
   /// [`RdpSession::approve_certificate`] with the answer, or
   /// [`RdpSession::watch`]. With `label` "no-watching" that was tried, and
-  /// isn't possible now.
+  /// isn't possible now; with "declined" the other device's user was asked
+  /// and kept control.
   inUse,
 
   /// Share screen: this device only watches since the last `Status` with
   /// `connected`; what it sends goes nowhere.
   watching,
+
+  /// Share screen: another device wants to take control. Ask the user, and
+  /// call [`RdpSession::approve_certificate`] with the answer within 30
+  /// seconds. With `label` "over" the question is no longer open.
+  controlAsked,
 }

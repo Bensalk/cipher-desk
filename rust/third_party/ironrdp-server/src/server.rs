@@ -1286,6 +1286,14 @@ impl RdpServer {
                 LatecomerAnswer::Refuse => Some(ErrorInfo::ProtocolIndependentCode(
                     ProtocolIndependentCode::ServerDeniedConnection,
                 )),
+                LatecomerAnswer::TakeOver | LatecomerAnswer::TakeOverQuietly | LatecomerAnswer::Swap
+                    if !Self::agreed(latecomers, reader, result, served).await =>
+                {
+                    info!("the one being served keeps its place");
+                    Some(ErrorInfo::ProtocolIndependentConnectionBrokerCode(
+                        Broker::ConnectionCancelled,
+                    ))
+                }
                 LatecomerAnswer::TakeOver | LatecomerAnswer::TakeOverQuietly | LatecomerAnswer::Swap => {
                     if answer == LatecomerAnswer::Swap {
                         // The other one goes on watching: this client's own
@@ -1309,6 +1317,29 @@ impl RdpServer {
             let _ = tokio::time::timeout(LAST_WORD_LIMIT, async { while reader.read_pdu().await.is_ok() {} }).await;
         }
         Ok(false)
+    }
+
+    /// Cipher Desk: whether a client may take the place of the one at `served`
+    /// ([`LatecomerPolicy::agrees`]). True as well when that one leaves
+    /// meanwhile. False when the client itself doesn't wait for it.
+    async fn agreed<R: FramedRead>(
+        latecomers: &Latecomers,
+        reader: &mut Framed<R>,
+        result: &AcceptorResult,
+        served: SocketAddr,
+    ) -> bool {
+        let answer = latecomers
+            .policy
+            .agrees(&result.client_name, result.client_build, latecomers.peer, served);
+        let Some(answer) = answer else {
+            return true;
+        };
+        tokio::select! {
+            biased;
+            yes = answer => yes,
+            () = latecomers.seat.until(|p| *p != Place::Taken(served)) => true,
+            () = async { while reader.read_pdu().await.is_ok() {} } => false,
+        }
     }
 
     pub fn get_svc_processor<T: SvcProcessor + 'static>(&mut self) -> Option<&mut T> {
@@ -2552,6 +2583,18 @@ pub enum LatecomerAnswer {
 /// `served` is being served.
 pub trait LatecomerPolicy: Send + Sync {
     fn answer(&self, client_name: &str, client_build: u32, peer: SocketAddr, served: SocketAddr) -> LatecomerAnswer;
+
+    /// Asked before it gets the place of the one at `served`, when `answer`
+    /// says so. `None`: nobody has to agree; else whether they did.
+    fn agrees(
+        &self,
+        _client_name: &str,
+        _client_build: u32,
+        _peer: SocketAddr,
+        _served: SocketAddr,
+    ) -> Option<core::pin::Pin<Box<dyn Future<Output = bool> + Send>>> {
+        None
+    }
 
     /// Whether this client comes back by itself to watch when it is told that
     /// another one takes control.

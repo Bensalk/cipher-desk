@@ -502,7 +502,7 @@ pub fn elevate_self(args: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Changes one setting (`ask=on|off`, `networks=tailscale|any`,
+/// Changes one setting (`ask=on|off`, `askcontrol=on|off`, `networks=tailscale|any`,
 /// `graphics=on|off`, `smooth=on|off` or `video=auto|<number in the list>`) and
 /// restarts sharing so it applies (a connected viewer is dropped).
 pub fn set(change: Option<String>) -> anyhow::Result<()> {
@@ -515,6 +515,8 @@ pub fn set(change: Option<String>) -> anyhow::Result<()> {
             // Turning it off also forgets devices that were always allowed.
             crate::config::forget_allowed_devices()?;
         }
+        "askcontrol=on" => settings.ask_control = true,
+        "askcontrol=off" => settings.ask_control = false,
         "networks=tailscale" => settings.tailnet_only = true,
         "networks=any" => settings.tailnet_only = false,
         "graphics=on" => settings.graphics = true,
@@ -552,6 +554,7 @@ pub fn set(change: Option<String>) -> anyhow::Result<()> {
     }
     let mut r = Report::default();
     r.set("ASK", if settings.ask { "1" } else { "0" });
+    r.set("ASK_CONTROL", if settings.ask_control { "1" } else { "0" });
     r.set(
         "TAILSCALE_ONLY",
         if settings.tailnet_only { "1" } else { "0" },
@@ -619,6 +622,7 @@ pub fn status() -> anyhow::Result<()> {
             }
             r.set("TWOSTEP", if settings.twostep { "1" } else { "0" });
             r.set("ASK", if settings.ask { "1" } else { "0" });
+            r.set("ASK_CONTROL", if settings.ask_control { "1" } else { "0" });
             r.set(
                 "TAILSCALE_ONLY",
                 if settings.tailnet_only { "1" } else { "0" },

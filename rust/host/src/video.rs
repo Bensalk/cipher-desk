@@ -25,7 +25,7 @@ use ironrdp_server::{
 use ironrdp_svc::ChannelFlags;
 
 use crate::ahead::Colours;
-use crate::beat::{Beat, Change};
+use crate::beat::{Beat, Change, Past, Speeds, USUAL};
 use crate::frames::{Frame, Shot, SCREEN_PICTURES};
 use crate::giveway::{GiveWay, Judge, SPARING};
 use crate::sharp::{self, Batches, Tiles};
@@ -58,9 +58,6 @@ struct Link {
     batches: Batches,
     /// The line's own round trip (ms), as the capture thread knows it.
     line_ms: Option<f32>,
-    /// 60 pictures a second have worked in this connection: still known when
-    /// the picture restarts.
-    fast_worked: bool,
 }
 
 /// Pictures on their way, the round trips of the confirmed ones and how
@@ -145,7 +142,6 @@ impl GfxServerFactory for VideoFactory {
             l.pace = Pace::default();
             l.batches = Batches::default();
             l.line_ms = None;
-            l.fast_worked = false;
         }
         Some((GfxDvcBridge::new(Arc::clone(&handle)), handle))
     }
@@ -247,7 +243,15 @@ const MAX_IN_FLIGHT: u32 = 16;
 /// round trip's worth of pictures (one `every` so often), plus two for the
 /// viewer's own time to show them. A slow viewer does not raise it: its
 /// queue would only grow, and with it the delay of every picture and key.
+///
+/// At 60 a second that would be only half as long as at 30, and every short
+/// stop of a wireless line (they are common) would cost pictures: a tablet
+/// lost 5 of 60 a second that way. So then it is as long as at 30, which means
+/// twice as many pictures.
 fn in_flight_for(line_ms: Option<f32>, every: Duration) -> u32 {
+    if every < USUAL {
+        return (in_flight_for(line_ms, USUAL) * 2).min(MAX_IN_FLIGHT);
+    }
     let Some(ms) = line_ms.filter(|m| m.is_finite() && *m > 0.0) else {
         return MIN_IN_FLIGHT;
     };
@@ -265,6 +269,17 @@ const FAST_PICTURES_PER_SECOND: f32 = 20.0;
 const SPEED_OVER: Duration = Duration::from_secs(2);
 /// No speed is given for a shorter stretch than this.
 const SPEED_AFTER: Duration = Duration::from_secs(1);
+
+/// What the pictures for one viewer have to do with everything else.
+#[derive(Clone, Default)]
+pub(crate) struct Around {
+    /// The one in control comes first.
+    pub(crate) give_way: GiveWay,
+    /// How fast each device was before.
+    pub(crate) speeds: Speeds,
+    /// This viewer's address.
+    pub(crate) device: String,
+}
 
 /// So many pictures without trouble: the way that never leaves the graphics
 /// chip works on this computer.
@@ -839,8 +854,6 @@ pub(crate) struct VideoSender {
     speed: PictureRate,
     /// 30 or 60 pictures a second.
     beat: Beat,
-    /// The link knows that 60 has worked in this connection.
-    fast_worked: bool,
     /// Waiting for the viewer in the current [`Self::send`].
     waited: Duration,
     started: Instant,
@@ -848,7 +861,9 @@ pub(crate) struct VideoSender {
     /// trouble.
     watches: bool,
     judge: Judge,
-    give_way: GiveWay,
+    around: Around,
+    /// What [`Around::speeds`] says about this viewer.
+    past: Past,
     /// (For the log.)
     gives_way: bool,
     /// The connection had video before: it begins again with a new surface.
@@ -858,8 +873,8 @@ pub(crate) struct VideoSender {
 impl VideoSender {
     /// `watches`: for a viewer that only watches, never more than 30 pictures
     /// a second.
-    pub(crate) fn new(link: VideoLink, watches: bool, give_way: GiveWay) -> Self {
-        let (generation, fast_worked, restarts) = link
+    pub(crate) fn new(link: VideoLink, watches: bool, around: Around) -> Self {
+        let (generation, restarts) = link
             .0
             .lock()
             .map(|mut l| {
@@ -872,9 +887,10 @@ impl VideoSender {
                     l.pace = Pace::default();
                     l.batches = Batches::default();
                 }
-                (l.generation, l.fast_worked, restarts)
+                (l.generation, restarts)
             })
             .unwrap_or_default();
+        let past = around.speeds.of(&around.device);
         Self {
             link,
             generation,
@@ -894,13 +910,13 @@ impl VideoSender {
             rate: None,
             watch: LineWatch::default(),
             speed: PictureRate::default(),
-            beat: Beat::new(Instant::now(), SCREEN_PICTURES.load(Relaxed), fast_worked),
-            fast_worked,
+            beat: Beat::new(Instant::now(), SCREEN_PICTURES.load(Relaxed), past),
+            past,
             waited: Duration::ZERO,
             started: Instant::now(),
             watches,
-            judge: Judge::new(give_way.clone(), Instant::now()),
-            give_way,
+            judge: Judge::new(around.give_way.clone(), Instant::now()),
+            around,
             gives_way: false,
             restarts,
         }
@@ -948,7 +964,8 @@ impl VideoSender {
     /// Shortest time between two pictures now.
     pub(crate) fn interval(&mut self) -> Duration {
         if self.watches {
-            let gives_way = self.give_way.now(Instant::now());
+            let gives_way = self.around.give_way.now(Instant::now())
+                && self.around.give_way.somebody_is_in_control();
             if gives_way != self.gives_way {
                 self.gives_way = gives_way;
                 tracing::info!(
@@ -1119,18 +1136,23 @@ impl VideoSender {
                 rate.note_work(work.as_secs_f32() * 1000.0);
             }
         }
-        if self.watches {
+        if !self.watches {
+            self.judge.look(now);
+        } else if self.around.give_way.somebody_is_in_control() {
+            // 30 at most beside the one in control.
+            if self.beat.fast() {
+                self.beat.rest(now);
+                tracing::info!("video: back to 30 pictures a second, another device is in control");
+            }
             return sent;
         }
-        self.judge.look(now);
         if let Some(change) = self.beat.look(now, SCREEN_PICTURES.load(Relaxed)) {
             tracing::info!("video: {}", change.text());
         }
-        if self.beat.proven() && !self.fast_worked {
-            self.fast_worked = true;
-            if let Ok(mut l) = self.link.0.lock() {
-                l.fast_worked = true;
-            }
+        let past = self.beat.past();
+        if past != self.past {
+            self.past = past;
+            self.around.speeds.note(&self.around.device, past);
         }
         if let Some(why) = self.beat.why_not_60(now) {
             tracing::info!("video: {why}");
@@ -1205,7 +1227,6 @@ impl VideoSender {
                 if let Some(state) = self.watch.update(now, &round_trips, delivered) {
                     if let Some(q) = state.queue_ms {
                         self.beat.note_waiting(q);
-                        self.judge.waited(q);
                         self.stats.queue_sum += q;
                         self.stats.queue_checks += 1;
                     }
@@ -1658,16 +1679,23 @@ pub(crate) fn available() -> bool {
 #[allow(clippy::expect_used)]
 mod tests {
     use super::*;
-    use crate::beat::USUAL;
 
     #[test]
     fn at_60_a_second_more_pictures_cover_the_same_round_trip() {
         let fast = Duration::from_millis(16);
-        assert_eq!(in_flight_for(None, fast), MIN_IN_FLIGHT);
-        assert_eq!(in_flight_for(Some(1.0), fast), 3);
+        assert_eq!(in_flight_for(None, fast), 2 * MIN_IN_FLIGHT);
+        assert_eq!(in_flight_for(Some(1.0), fast), 6);
         assert_eq!(in_flight_for(Some(33.0), USUAL), 3);
-        assert_eq!(in_flight_for(Some(33.0), fast), 5);
-        assert_eq!(pictures_on_the_way(Some(100.0), Some(55.0), fast), 9);
+        assert_eq!(in_flight_for(Some(33.0), fast), 6);
+        assert_eq!(pictures_on_the_way(Some(100.0), Some(55.0), fast), 12);
+        // Never a longer queue, in time, than at 30.
+        for line in [1.0, 20.0, 60.0, 150.0] {
+            let (at_60, at_30) = (
+                in_flight_for(Some(line), fast) * 16,
+                in_flight_for(Some(line), USUAL) * 33,
+            );
+            assert!(at_60 <= at_30, "{line}");
+        }
     }
 
     #[test]
@@ -2060,7 +2088,7 @@ mod tests {
 
     #[test]
     fn without_a_viewer_pipeline_pictures_stay_as_before() {
-        let mut v = VideoSender::new(VideoLink::default(), false, GiveWay::default());
+        let mut v = VideoSender::new(VideoLink::default(), false, Around::default());
         let frame = Frame {
             width: 64,
             height: 64,

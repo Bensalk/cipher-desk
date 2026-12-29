@@ -155,6 +155,7 @@ pub fn run() -> anyhow::Result<()> {
             require_approval: false,
             second_factor: Some(gate),
             tailnet_only: settings.tailnet_only,
+            ask_control: settings.ask_control,
         },
         settings.graphics,
         settings.smooth,
@@ -178,6 +179,7 @@ pub fn run() -> anyhow::Result<()> {
                 // The person at the computer decides; no code is asked here.
                 second_factor: None,
                 tailnet_only: settings.tailnet_only,
+                ask_control: false,
             },
             settings.graphics,
             settings.smooth,

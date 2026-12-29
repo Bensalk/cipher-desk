@@ -112,7 +112,7 @@ fn main() {
         other => {
             eprintln!("unknown command: {other:?}");
             eprintln!(
-                "use: install | uninstall | start | stop | status | new-password | import-password | show-password | twostep-begin | twostep-finish CODE | twostep-off | trusted-list | trusted-forget ask:ADDRESS|code:ID|all | set ask=on|off | set networks=tailscale|any | set graphics=on|off | set smooth=on|off | set video=auto|N | video-info | go-online"
+                "use: install | uninstall | start | stop | status | new-password | import-password | show-password | twostep-begin | twostep-finish CODE | twostep-off | trusted-list | trusted-forget ask:ADDRESS|code:ID|all | set ask=on|off | set askcontrol=on|off | set networks=tailscale|any | set graphics=on|off | set smooth=on|off | set video=auto|N | video-info | go-online"
             );
             std::process::exit(2);
         }

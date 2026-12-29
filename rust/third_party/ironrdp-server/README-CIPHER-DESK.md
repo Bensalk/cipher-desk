@@ -87,7 +87,8 @@ Changes from 0.13.0:
   the client gets a session of its own beside the other one (one at a time;
   meant for watching: that server is built without input and clipboard). With
   `Swap` the two change places: the one being served is told to come back to
-  watch (`LoadingDestination`), and its place is kept for the new one.
+  watch (`LoadingDestination`), and its place is kept for the new one. The policy can
+  ask somebody first (`agrees`); a no is `ConnectionCancelled`.
   Upstream leaves the others unanswered until the session ends.
 - `server.rs`: closing a connection's TLS may take at most 2 seconds.
 - `helper.rs`: `cert.tbs_certificate` / `.subject_public_key_info` are now

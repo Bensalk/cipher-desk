@@ -77,6 +77,7 @@ fn a_failing_encoder_still_leaves_the_whole_screen_on_the_viewer() {
             require_approval: false,
             second_factor: None,
             tailnet_only: false,
+            ask_control: false,
         },
         "127.0.0.1".parse().expect("ip"),
         StillPicture { width, height },

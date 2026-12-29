@@ -74,6 +74,8 @@ pub(crate) struct Handler<S: InputSink> {
     pub sink: S,
     /// Told of every movement.
     pub moved_to: crate::pointer::MovedTo,
+    /// Told of its user's answers.
+    pub consent: crate::consent::Consent,
 }
 
 impl<S: InputSink> RdpServerInputHandler for Handler<S> {
@@ -105,6 +107,12 @@ impl<S: InputSink> RdpServerInputHandler for Handler<S> {
 
     fn mouse(&mut self, event: MouseEvent) {
         let input = match event {
+            MouseEvent::Move { x, y } if (x, y) == rdpv_core::session::YES_PLACE => {
+                return self.consent.answered(true);
+            }
+            MouseEvent::Move { x, y } if (x, y) == rdpv_core::session::NO_PLACE => {
+                return self.consent.answered(false);
+            }
             MouseEvent::Move { x, y } => {
                 self.moved_to.note(x, y);
                 Input::MoveTo { x, y }

@@ -4,6 +4,8 @@
 //! are good, and left again, with the picture as sharp as before, as soon as
 //! something can't keep up.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Shortest time between pictures at the usual 30 a second.
@@ -39,11 +41,17 @@ const WAITING_TO_TRY_MS: f32 = 16.0;
 /// ... but waits at 30 say little about 60: graphics chips save power while
 /// they have little to do. A tablet waited 18 to 23 ms at 30 and 12 at 60.
 /// So a viewer that did 60 before in this connection may wait this long,
-const WAITING_PROVEN_MS: f32 = 30.0;
+const WAITING_PROVEN_MS: f32 = 45.0;
 /// and one whose usual wait (over about [`USUAL_LOOKS`] looks) stays below
 /// this gets a try as well. (The old laptop's never came below 30.)
 const WAITING_USUAL_MS: f32 = 23.0;
 const USUAL_LOOKS: u32 = 20;
+/// Even longer waits (on busy Wi-Fi, for example) don't mean that 60 can't
+/// work: a tablet had 35 ms at 60 and showed nearly all. So one try is worth
+/// it up to this usual wait, known over this many looks. If it fails, the next
+/// one comes only after [`HOLD_VIEWER`], also when the device connects again.
+const WAITING_BOLD_MS: f32 = 45.0;
+const BOLD_LOOKS: u32 = 10;
 /// Pictures skipped in a look that don't speak against such a try.
 const SKIPPED_TO_TRY: u32 = 1;
 /// Share of the screen's pictures that must go out at 60.
@@ -51,7 +59,7 @@ const KEEPS_UP: f64 = 0.8;
 /// Pictures skipped in one look (of about 30), and waiting on the way, that
 /// show the viewer or the line is behind.
 const SKIPPED: u32 = 4;
-const WAITING_MS: f32 = 50.0;
+const WAITING_MS: f32 = 70.0;
 /// After 60 did not work: how long until it is tried again (doubling).
 const HOLD: Duration = Duration::from_secs(30);
 /// ... when the viewer or the line could not: that seldom changes.
@@ -71,6 +79,40 @@ const HOLD_MOST: Duration = Duration::from_secs(60 * 60);
 /// How often the log says why 60 is not used: the same reason, and another.
 const TELL_AGAIN: Duration = Duration::from_secs(60);
 const TELL_OTHER: Duration = Duration::from_secs(10);
+/// For how long it is remembered that a device could show 60.
+const REMEMBERED: Duration = Duration::from_secs(60 * 60);
+
+/// What is known about a device from earlier connections.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Past {
+    /// 60 worked, and when.
+    proven: Option<Instant>,
+    /// 60 did not work: not before this, and the rest after the next failure.
+    refused: Option<(Instant, Duration)>,
+}
+
+/// [`Past`] for every device (by address) while sharing goes on.
+#[derive(Clone, Default)]
+pub(crate) struct Speeds(Arc<Mutex<HashMap<String, Past>>>);
+
+impl Speeds {
+    pub(crate) fn of(&self, device: &str) -> Past {
+        (self.0.lock()).map_or_else(
+            |_| Past::default(),
+            |m| m.get(device).copied().unwrap_or_default(),
+        )
+    }
+
+    pub(crate) fn note(&self, device: &str, past: Past) {
+        if let Ok(mut m) = self.0.lock() {
+            // (Addresses that came by over a long time.)
+            if m.len() >= 100 && !m.contains_key(device) {
+                m.clear();
+            }
+            m.insert(device.to_owned(), past);
+        }
+    }
+}
 
 /// Why the pace changed, for the log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +162,9 @@ pub(crate) struct Beat {
     proven: bool,
     /// 60 failed because of the viewer or the line before.
     failed: bool,
+    /// This try was made although pictures wait long.
+    bold: bool,
+    past: Past,
     good: u32,
     bad: u32,
     slower: u32,
@@ -156,7 +201,7 @@ impl Obstacle {
         match self {
             Self::Host(ms) => format!("this computer is too busy ({ms} ms work per picture, or too few pictures made)"),
             Self::Behind => "the viewer or the line was behind and pictures were skipped".to_owned(),
-            Self::Waiting(ms) => format!("pictures wait {ms} ms on their way to the viewer (up to {WAITING_TO_TRY_MS:.0} ms is fast enough)"),
+            Self::Waiting(ms) => format!("pictures wait {ms} ms on their way to the viewer (up to {WAITING_BOLD_MS:.0} ms it is tried)"),
             Self::Unknown => "the viewer has not said yet how fast it is".to_owned(),
             Self::Tried => "it did not work a while ago; tried again later".to_owned(),
         }
@@ -164,9 +209,11 @@ impl Obstacle {
 }
 
 impl Beat {
-    /// `proven`: 60 has worked in this connection before (the picture
+    /// `past`: what is known about this device already (the picture also
     /// starts anew when the screen gets another size).
-    pub(crate) fn new(now: Instant, screen: u32, proven: bool) -> Self {
+    pub(crate) fn new(now: Instant, screen: u32, past: Past) -> Self {
+        let proven = (past.proven).is_some_and(|t| now.saturating_duration_since(t) < REMEMBERED);
+        let refused = past.refused.filter(|_| !proven);
         Self {
             fast: false,
             since: now,
@@ -179,12 +226,14 @@ impl Beat {
             last_waiting_ms: None,
             usual_waiting: (0.0, 0),
             proven,
-            failed: false,
+            failed: refused.is_some(),
+            bold: false,
+            past,
             good: 0,
             bad: 0,
             slower: 0,
-            hold: if proven { HOLD_PROVEN } else { HOLD },
-            not_before: None,
+            hold: refused.map_or(if proven { HOLD_PROVEN } else { HOLD }, |r| r.1),
+            not_before: refused.map(|r| r.0),
             obstacle: None,
             told: None,
         }
@@ -194,9 +243,16 @@ impl Beat {
         self.fast
     }
 
-    /// 60 has worked for a while in this connection.
-    pub(crate) const fn proven(&self) -> bool {
-        self.proven
+    /// What is known about this device now.
+    pub(crate) const fn past(&self) -> Past {
+        self.past
+    }
+
+    /// 30 at most for now (somebody else comes first).
+    pub(crate) fn rest(&mut self, now: Instant) {
+        if self.fast {
+            self.set(false, now);
+        }
     }
 
     /// Shortest time between two pictures now.
@@ -265,6 +321,7 @@ impl Beat {
             if self.good < GOOD_LOOKS {
                 return None;
             }
+            self.bold = !self.proven && self.usual_waiting.0 > WAITING_USUAL_MS;
             self.set(true, now);
             return Some(Change::Up);
         }
@@ -275,8 +332,7 @@ impl Beat {
         }
         let lasted = now.saturating_duration_since(self.since);
         if lasted >= PROVEN {
-            self.proven = true;
-            self.hold = HOLD_PROVEN;
+            self.worked(now);
         }
         self.slower = if shown < SCREEN_USUAL {
             self.slower + 1
@@ -310,6 +366,21 @@ impl Beat {
         })
     }
 
+    /// Its usual wait at 30 is short enough.
+    fn steady(&self) -> bool {
+        let (usual, looks) = self.usual_waiting;
+        looks >= USUAL_LOOKS && usual <= WAITING_USUAL_MS
+    }
+
+    fn worked(&mut self, now: Instant) {
+        self.proven = true;
+        self.hold = HOLD_PROVEN;
+        self.past = Past {
+            proven: Some(now),
+            refused: None,
+        };
+    }
+
     /// What speaks against trying 60 now; `None`: nothing.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn in_the_way(&self, now: Instant, sent: f64, work_ms: f64, skipped: u32) -> Option<Obstacle> {
@@ -320,8 +391,8 @@ impl Beat {
             return Some(Obstacle::Host(work_ms.round() as u32));
         }
         let (usual, looks) = self.usual_waiting;
-        let steady = looks >= USUAL_LOOKS && usual <= WAITING_USUAL_MS;
-        if skipped > u32::from(self.proven || steady) * SKIPPED_TO_TRY {
+        let easy = self.steady() || (looks >= BOLD_LOOKS && usual <= WAITING_BOLD_MS);
+        if skipped > u32::from(self.proven || easy) * SKIPPED_TO_TRY {
             return Some(Obstacle::Behind);
         }
         if sent < FULL_USUAL {
@@ -330,9 +401,7 @@ impl Beat {
         match self.last_waiting_ms {
             None => Some(Obstacle::Unknown),
             Some(ms)
-                if ms <= WAITING_TO_TRY_MS
-                    || steady
-                    || (self.proven && ms <= WAITING_PROVEN_MS) =>
+                if ms <= WAITING_TO_TRY_MS || easy || (self.proven && ms <= WAITING_PROVEN_MS) =>
             {
                 None
             }
@@ -371,10 +440,9 @@ impl Beat {
 
     fn did_not_work(&mut self, now: Instant, viewer: bool) {
         if now.saturating_duration_since(self.since) >= PROVEN {
-            self.proven = true;
-            self.hold = HOLD_PROVEN;
+            self.worked(now);
         }
-        let first = !self.failed;
+        let first = !self.failed && !self.bold;
         self.failed |= viewer;
         let (hold, next) = if !viewer {
             // This computer was too busy: other programs come and go.
@@ -391,6 +459,9 @@ impl Beat {
         };
         self.not_before = Some(now + hold);
         self.hold = next;
+        if viewer && !self.proven {
+            self.past.refused = Some((now + hold, next));
+        }
         self.set(false, now);
     }
 
@@ -423,7 +494,7 @@ mod tests {
         fn new() -> Self {
             let start = Instant::now();
             Self {
-                beat: Beat::new(start, u32::MAX - 100, false),
+                beat: Beat::new(start, u32::MAX - 100, Past::default()),
                 now: start,
                 screen: u32::MAX - 100,
                 changes: Vec::new(),
@@ -574,7 +645,11 @@ mod tests {
     #[test]
     fn another_screen_size_does_not_forget_that_60_works() {
         let mut b = Bench::new();
-        b.beat = Beat::new(b.now, b.screen, true);
+        let past = Past {
+            proven: Some(b.now),
+            refused: None,
+        };
+        b.beat = Beat::new(b.now, b.screen, past);
         // Longer waits at 30, as at 2K, are no obstacle then ...
         b.waits = 28.0;
         b.run(3, 60.0, 8.0, 200.0);
@@ -674,7 +749,7 @@ mod tests {
     }
 
     #[test]
-    fn a_viewer_that_needs_long_for_a_picture_is_never_tried() {
+    fn a_viewer_that_needs_long_for_a_picture_is_hardly_ever_tried() {
         // The old laptop: its waits every 5 s at 30 a second, 25 December.
         let mut b = Bench::new();
         for ms in [
@@ -682,14 +757,59 @@ mod tests {
             41.0, 29.0, 30.0, 40.0, 70.0, 83.0, 68.0, 30.0, 34.0,
         ] {
             b.waits = ms;
-            b.run(5, 60.0, 7.0, 200.0);
+            b.run(5, 60.0, 7.0, 32.0);
         }
-        assert_eq!(b.kinds(), []);
+        assert!(b.changes.len() <= 2, "one short try: {:?}", b.changes);
         // Nothing known about the viewer: not tried either.
         let mut b = Bench::new();
         b.waits = 0.0;
         b.run(30, 60.0, 7.0, 200.0);
         assert_eq!(b.kinds(), []);
+    }
+
+    #[test]
+    fn busy_wi_fi_gets_one_try_and_keeps_60_if_that_works() {
+        // The tablet, 29 December: its waits at 30 on the office network.
+        let waits = [32.0, 49.0, 50.0, 44.0, 30.0, 32.0, 24.0, 35.0, 32.0, 34.0];
+        let mut b = Bench::new();
+        for ms in waits {
+            b.waits = ms;
+            b.run(5, 60.0, 7.0, 200.0);
+        }
+        assert_eq!(b.kinds(), [Change::Up]);
+
+        // It doesn't work: back at once, and a long rest ...
+        let mut b = Bench::new();
+        for ms in waits.into_iter().cycle().take(100) {
+            b.waits = ms;
+            b.run(5, 60.0, 7.0, 40.0);
+        }
+        assert_eq!(b.kinds(), [Change::Up, Change::ViewerBehind]);
+        assert!(b.changes[1].0 - b.changes[0].0 <= 2.0, "{:?}", b.changes);
+        // ... also when the device connects again.
+        let past = b.beat.past();
+        b.beat = Beat::new(b.now, b.screen, past);
+        b.changes.clear();
+        for ms in waits {
+            b.waits = ms;
+            b.run(5, 60.0, 7.0, 200.0);
+        }
+        assert_eq!(b.kinds(), [], "too soon");
+        for ms in waits.into_iter().cycle().take(20) {
+            b.waits = ms;
+            b.run(5, 60.0, 7.0, 200.0);
+        }
+        assert_eq!(b.kinds(), [Change::Up], "ten minutes later");
+        // That worked, and it is remembered for the next connection.
+        let speeds = Speeds::default();
+        speeds.note("a", b.beat.past());
+        assert_eq!(speeds.of("b"), Past::default());
+        b.beat = Beat::new(b.now, b.screen, speeds.of("a"));
+        b.waits = 40.0;
+        b.run(3, 60.0, 7.0, 200.0);
+        assert!(b.beat.fast());
+        b.beat.rest(b.now);
+        assert_eq!(b.beat.interval(), USUAL);
     }
 
     #[test]
@@ -704,10 +824,10 @@ mod tests {
     fn the_log_says_why_60_is_not_used() {
         // A viewer that needs long.
         let mut b = Bench::new();
-        b.waits = 34.0;
+        b.waits = 64.0;
         b.run(5, 60.0, 7.0, 200.0);
         let why = b.beat.why_not_60(b.now).unwrap();
-        assert!(why.contains("wait 34 ms on their way"), "{why}");
+        assert!(why.contains("wait 64 ms on their way"), "{why}");
         // Not again right away, but a minute later.
         b.run(5, 60.0, 7.0, 200.0);
         assert_eq!(b.beat.why_not_60(b.now), None);

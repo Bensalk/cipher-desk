@@ -14,6 +14,7 @@ class HostServiceStatus {
     this.fingerprint,
     this.twoStep = false,
     this.ask = false,
+    this.askControl = false,
     this.tailscaleOnly = true,
     this.graphics = false,
     this.smooth = true,
@@ -34,6 +35,9 @@ class HostServiceStatus {
 
   /// "Ask to connect" (no password; the person at this PC allows it) is on.
   final bool ask;
+
+  /// The device in control is asked before another one takes control.
+  final bool askControl;
 
   /// Connections are accepted only over Tailscale.
   final bool tailscaleOnly;
@@ -189,6 +193,7 @@ class HostService {
       fingerprint: m['FINGERPRINT'],
       twoStep: m['TWOSTEP'] == '1',
       ask: m['ASK'] == '1',
+      askControl: m['ASK_CONTROL'] == '1',
       tailscaleOnly: m['TAILSCALE_ONLY'] != '0',
       graphics: m['GRAPHICS'] == '1',
       smooth: m['SMOOTH'] == '1',
@@ -318,6 +323,13 @@ class HostService {
   /// Turns "Ask to connect" on or off (restarts sharing).
   static Future<void> setAsk(bool on) async {
     await _elevated('set ask=${on ? 'on' : 'off'}');
+    await _readResult();
+  }
+
+  /// Ask the device in control before another one takes control
+  /// (restarts sharing).
+  static Future<void> setAskControl(bool on) async {
+    await _elevated('set askcontrol=${on ? 'on' : 'off'}');
     await _readResult();
   }
 

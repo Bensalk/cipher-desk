@@ -21,6 +21,7 @@ mod ahead;
 mod beat;
 #[cfg(windows)]
 pub mod clipboard;
+mod consent;
 pub mod frames;
 mod giveway;
 #[cfg(any(windows, test))]
@@ -117,6 +118,9 @@ pub struct HostConfig {
     /// Accept connections only from the Tailscale network (and this computer
     /// itself); anything else is closed before sign-in.
     pub tailnet_only: bool,
+    /// The user of the device in control is asked before another one takes
+    /// its place (only without `require_approval`).
+    pub ask_control: bool,
 }
 
 /// How long to wait for the person at the computer to allow a viewer before
@@ -322,11 +326,15 @@ where
     let clip_peer = peer.clone();
     let screen = shared::Screen::new(source);
     let give_way = giveway::GiveWay::default();
+    let speeds = beat::Speeds::default();
+    let consent = consent::Consent::default();
     let approvals = Arc::new(tokio::sync::Mutex::new(approve_rx));
     let display = ScreenDisplay {
         source: Arc::new(Mutex::new(screen.in_control())),
         watching: None,
+        consent: consent.clone(),
         give_way: give_way.clone(),
+        speeds: speeds.clone(),
         captures: Arc::default(),
         events: events.clone(),
         require_approval: config.require_approval,
@@ -338,6 +346,7 @@ where
         own_pointer: false,
         goes_on: Arc::clone(&goes_on),
         tell_version: false,
+        can_ask: false,
         moved_to: moved_to.clone(),
     };
     let username = config.username.trim().to_owned();
@@ -353,6 +362,9 @@ where
     // Only where the password alone opens the screen: where the person at this
     // computer decides, nobody else may end what they allowed.
     let others_may_take_over = !config.require_approval;
+    let latecomers = Latecomers {
+        asks: config.ask_control.then(|| consent.clone()),
+    };
 
     // Text + file clipboard bridge (Windows only). Files the viewer sends land
     // in a "Received" folder beside the app's data; `clip` lets the app offer
@@ -394,7 +406,7 @@ where
             // may watch. Each door has a thread of its own, so nobody waits
             // for anybody else.
             let entrance =
-                others_may_take_over.then(|| ironrdp_server::Entrance::new(Arc::new(Latecomers)));
+                others_may_take_over.then(|| ironrdp_server::Entrance::new(Arc::new(latecomers)));
             let mut threads = Vec::new();
             for door in 0..DOORS {
                 let Some((_, doors)) = &entrance else { break };
@@ -406,7 +418,9 @@ where
                 let display = ScreenDisplay {
                     source: Arc::new(Mutex::new(screen.watching(door))),
                     watching: Some(watching),
+                    consent: consent::Consent::default(),
                     give_way: give_way.clone(),
+                    speeds: speeds.clone(),
                     captures: Arc::default(),
                     events: ev.clone(),
                     require_approval: false,
@@ -418,6 +432,7 @@ where
                     own_pointer: false,
                     goes_on: Arc::default(),
                     tell_version: false,
+                    can_ask: false,
                     moved_to: pointer::MovedTo::default(),
                 };
                 let (acceptor, pub_key) = (acceptor.clone(), identity.pub_key.clone());
@@ -462,7 +477,11 @@ where
             let builder = RdpServer::builder()
                 .with_addr(SocketAddr::new(ip, port))
                 .with_hybrid(acceptor, identity.pub_key.clone())
-                .with_input_handler(input::Handler { sink, moved_to })
+                .with_input_handler(input::Handler {
+                    sink,
+                    moved_to,
+                    consent,
+                })
                 .with_display_handler(display)
                 .with_connection_handler(Some(Box::new(guard)));
             // Clipboard and file transfer are Windows-only (only Windows hosts).
@@ -522,7 +541,10 @@ where
 const DOORS: usize = 2;
 
 /// What another device gets that signed in while a viewer is connected.
-struct Latecomers;
+struct Latecomers {
+    /// Set when the one in control is asked first.
+    asks: Option<consent::Consent>,
+}
 
 impl ironrdp_server::LatecomerPolicy for Latecomers {
     fn answer(
@@ -534,6 +556,29 @@ impl ironrdp_server::LatecomerPolicy for Latecomers {
     ) -> LatecomerAnswer {
         let same_device = peer.ip().to_canonical() == served.ip().to_canonical();
         latecomer_answer(place_wish(client_name, client_build), same_device)
+    }
+
+    fn agrees(
+        &self,
+        client_name: &str,
+        client_build: u32,
+        peer: SocketAddr,
+        served: SocketAddr,
+    ) -> Option<std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send>>> {
+        let asks = self.asks.as_ref()?;
+        // (After its own line broke, a device gets its place back unasked.)
+        if !matches!(
+            place_wish(client_name, client_build),
+            Some(PlaceWish::TakeOver | PlaceWish::TakeControl)
+        ) {
+            return None;
+        }
+        // An older viewer doesn't wait for an answer.
+        if !rdpv_core::session::asks_for_control(client_name, client_build) {
+            return Some(Box::pin(std::future::ready(false)));
+        }
+        let same_device = peer.ip().to_canonical() == served.ip().to_canonical();
+        Some(Box::pin(asks.ask(same_device)))
     }
 
     fn may_watch(&self, client_name: &str, client_build: u32) -> bool {
@@ -569,6 +614,12 @@ struct ScreenDisplay<S: FrameSource> {
     watching: Option<Arc<AtomicBool>>,
     /// How a watcher gives way to the one in control.
     give_way: giveway::GiveWay,
+    /// How fast each device was before.
+    speeds: beat::Speeds,
+    /// Asks the user of the viewer in control.
+    consent: consent::Consent,
+    /// This viewer can ask its user.
+    can_ask: bool,
     /// Counts the capture threads started, so only the last one lets go of
     /// the screen when it ends.
     captures: Arc<AtomicU32>,
@@ -613,6 +664,7 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         let goes_on = rdpv_core::session::goes_on_with_copies(name, build);
         self.goes_on.store(goes_on, Ordering::SeqCst);
         self.tell_version = rdpv_core::session::wants_host_version(name, build);
+        self.can_ask = rdpv_core::session::asks_for_control(name, build);
     }
 
     async fn request_initial_size(&mut self, client_size: DesktopSize) -> DesktopSize {
@@ -665,7 +717,12 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         let captures = Arc::clone(&self.captures);
         let this = captures.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         let video = self.video.clone();
-        let give_way = self.give_way.clone();
+        let around = video::Around {
+            give_way: self.give_way.clone(),
+            speeds: self.speeds.clone(),
+            device: self.peer.ip(),
+        };
+        self.consent.viewer_is(self.can_ask.then(|| tx.downgrade()));
         if let Some((x, y)) = rdpv_core::session::host_version_place().filter(|_| self.tell_version)
         {
             let place = ironrdp_pdu::pointer::PointerPositionAttribute { x, y };
@@ -695,7 +752,9 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
                     about_this_device();
                 }
                 let _line = rdpv_core::line::watch(None);
-                capture_loop(&source, &tx, size, video, watches, give_way);
+                let in_control = (!watches).then(|| around.give_way.in_control());
+                capture_loop(&source, &tx, size, video, watches, around);
+                drop(in_control);
                 // (A change of the screen's size starts a new thread while
                 // this one ends: the screen is in use then.)
                 if let Ok(mut s) = source.lock() {
@@ -759,7 +818,7 @@ fn capture_loop<S: FrameSource + Send>(
     size: DesktopSize,
     video: video::VideoLink,
     watches: bool,
-    give_way: giveway::GiveWay,
+    around: video::Around,
 ) {
     // Watching must not slow down the viewer in control.
     let hurry = || {
@@ -794,7 +853,7 @@ fn capture_loop<S: FrameSource + Send>(
             source,
             tx,
             size,
-            video::VideoSender::new(video, watches, give_way),
+            video::VideoSender::new(video, watches, around),
             ahead,
         );
     });

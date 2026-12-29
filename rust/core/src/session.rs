@@ -95,6 +95,9 @@ pub struct ConnectParams {
 /// How long [`Session::admitted`] waits (the host gives another device a few
 /// seconds to leave).
 const ADMIT_WAIT: Duration = Duration::from_secs(20);
+/// How long the user of the device in control has to say whether another one
+/// may take control. No answer is a no.
+pub const ANSWER_WAIT: Duration = Duration::from_secs(30);
 
 /// What a viewer wants when another device is connected to the shared computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -209,6 +212,11 @@ pub enum SessionEvent {
     PointerAt { x: u16, y: u16 },
     /// Share screen: this device only watches; another one is in control.
     Watching,
+    /// Share screen: another device wants to take control. Ask the user, and
+    /// tell the answer with [`Session::answer_control`].
+    ControlAsked,
+    /// That question is over (nobody waits for an answer any more).
+    ControlAskedNoMore,
     /// The host is a Cipher Desk older than this one; `version` if it said so
     /// (hosts before 1.2.67 don't).
     OlderHost { version: Option<String> },
@@ -335,6 +343,10 @@ pub struct Session {
     slow_notes: (Option<std::time::Instant>, u32),
     /// Something came from the host since the session began.
     heard: bool,
+    /// The user is asked whether another device may take control.
+    control_asked: bool,
+    /// Another device's user may have to agree first.
+    may_wait: bool,
     /// Events from [`Session::admitted`], for the next poll.
     early: Vec<SessionEvent>,
     /// "Video" level only: what video is doing (see [`Session::video_status`]).
@@ -610,6 +622,8 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         clip,
         slow_notes: (None, 0),
         heard: false,
+        control_asked: false,
+        may_wait: matches!(place, PlaceWish::TakeOver | PlaceWish::TakeControl),
         early: Vec::new(),
         loop_stats: LoopStats::default(),
         awake: LineAwake::default(),
@@ -1239,16 +1253,25 @@ impl Session {
     /// Share screen: after signing in, waits until it is clear whether this
     /// device gets the screen (any other message comes first then) or another
     /// one has it. Nothing is lost: the next [`Session::poll`] has it all.
-    pub fn admitted(&mut self) -> Result<(), ConnectionError> {
+    /// The other device's user may be asked first. `waits`: whether this
+    /// device's user still does; when not, the session is of no use.
+    pub fn admitted(&mut self, waits: &dyn Fn() -> bool) -> Result<(), ConnectionError> {
         let started = std::time::Instant::now();
-        while !self.heard && !self.ended && started.elapsed() < ADMIT_WAIT {
+        let most = if self.may_wait {
+            ADMIT_WAIT + ANSWER_WAIT
+        } else {
+            ADMIT_WAIT
+        };
+        while !self.heard && !self.ended && started.elapsed() < most && waits() {
             let (events, _) = self.poll();
             self.early = events;
         }
         let answer = self.early.iter().find_map(|e| match e {
-            SessionEvent::Ended(Some(e @ (ConnectionError::InUse | ConnectionError::FreeNow))) => {
-                Some(*e)
-            }
+            SessionEvent::Ended(Some(
+                e @ (ConnectionError::InUse
+                | ConnectionError::FreeNow
+                | ConnectionError::ControlDeclined),
+            )) => Some(*e),
             _ => None,
         });
         answer.map_or(Ok(()), Err)
@@ -1819,6 +1842,14 @@ impl Session {
                 ActiveStageOutput::PointerPosition { x, y } if (x, y) == WATCHING_PLACE => {
                     events.push(SessionEvent::Watching);
                 }
+                ActiveStageOutput::PointerPosition { x, y } if (x, y) == ASKED_PLACE => {
+                    self.control_asked = true;
+                    events.push(SessionEvent::ControlAsked);
+                }
+                ActiveStageOutput::PointerPosition { x, y } if (x, y) == NOT_ASKED_PLACE => {
+                    self.control_asked = false;
+                    events.push(SessionEvent::ControlAskedNoMore);
+                }
                 ActiveStageOutput::PointerPosition { x, y } => {
                     events.push(SessionEvent::PointerAt { x, y });
                 }
@@ -1945,6 +1976,28 @@ impl Session {
             .map_err(|_| ConnectionError::Unexpected)?;
         let mut ignored = Vec::new();
         self.handle_outputs(outputs, &mut ignored)
+    }
+
+    /// Tells the host what the user said after [`SessionEvent::ControlAsked`].
+    /// Does nothing when nobody asks (any more).
+    pub fn answer_control(&mut self, yes: bool) -> Result<(), ConnectionError> {
+        use ironrdp_pdu::input::fast_path::{FastPathInput, FastPathInputEvent};
+        use ironrdp_pdu::input::mouse::{MousePdu, PointerFlags};
+
+        if self.ended || !std::mem::take(&mut self.control_asked) {
+            return Ok(());
+        }
+        let (x_position, y_position) = if yes { YES_PLACE } else { NO_PLACE };
+        // (Not through `send_input`, which would take it for the mouse's.)
+        let event = FastPathInputEvent::MouseEvent(MousePdu {
+            flags: PointerFlags::MOVE,
+            number_of_wheel_rotation_units: 0,
+            x_position,
+            y_position,
+        });
+        let input = FastPathInput::new(vec![event]).map_err(|_| ConnectionError::Unexpected)?;
+        let message = ironrdp_core::encode_vec(&input).map_err(|_| ConnectionError::Unexpected)?;
+        self.write(&message)
     }
 
     /// Ends the session politely: releases held keys/buttons, asks the server to
@@ -2229,6 +2282,14 @@ const NOT_A_PLACE: u16 = u16::MAX;
 /// What a host tells a device that only watches: again a pointer place that
 /// can't be one.
 pub const WATCHING_PLACE: (u16, u16) = (NOT_A_PLACE - 1, 1);
+/// ... and the one in control: its user is asked whether another device may
+/// take control, and is no longer asked.
+pub const ASKED_PLACE: (u16, u16) = (NOT_A_PLACE - 1, 2);
+pub const NOT_ASKED_PLACE: (u16, u16) = (NOT_A_PLACE - 1, 3);
+/// The answers: places a mouse can't move to. (Only sent when asked, so only
+/// to hosts that know them.)
+pub const YES_PLACE: (u16, u16) = (NOT_A_PLACE - 1, 1);
+pub const NO_PLACE: (u16, u16) = (NOT_A_PLACE - 1, 2);
 
 /// A Cipher Desk version in 16 bits: three for the first number, five for the
 /// second, eight for the third.
@@ -2300,7 +2361,7 @@ fn copy_is_over(clip: &ClipState, rx: &crate::xfer::Receiver) {
 /// The name every viewer gives.
 const CLIENT_NAME: &str = "rdpv";
 /// The build number this viewer gives: the version it last changed with.
-const CLIENT_BUILD: u32 = 1273;
+const CLIENT_BUILD: u32 = 1274;
 /// The build number of a viewer that draws the mouse pointer itself (older
 /// viewers say 0).
 const POINTER_BUILD: u32 = 1258;
@@ -2315,6 +2376,13 @@ pub fn draws_pointer(client_name: &str, client_build: u32) -> bool {
 /// copy after the connection broke (since build 1266).
 pub fn goes_on_with_copies(client_name: &str, client_build: u32) -> bool {
     client_name == CLIENT_NAME && client_build >= 1266
+}
+
+/// Share screen: whether the viewer that announced this asks its user before
+/// another device takes control, and waits for such an answer (since build
+/// 1274).
+pub fn asks_for_control(client_name: &str, client_build: u32) -> bool {
+    client_name == CLIENT_NAME && (client_build & 0xFFFF) >= 1274
 }
 
 /// Share screen: whether the viewer that announced this goes on watching by
@@ -2581,6 +2649,8 @@ pub(crate) fn classify_disconnect_reason(text: &str) -> ConnectionError {
         ConnectionError::FreeNow
     } else if t.contains("disconnecting from the connection broker") {
         ConnectionError::ControlTaken
+    } else if t.contains("connection has been canceled") {
+        ConnectionError::ControlDeclined
     } else if t.contains("idle") {
         ConnectionError::IdleTimeout
     } else if t.contains("another") || t.contains("replaced") || t.contains("other connection") {

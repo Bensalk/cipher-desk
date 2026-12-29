@@ -395,12 +395,68 @@ void main() {
       expect(api.session.sent, [answer]);
       await close(t);
     }
+    // The other device's user was asked.
+    await asked('declined');
+    expect(find.textContaining('The other device kept control'), findsOneWidget);
+    await t.tap(find.byKey(const Key('button-watch')));
+    await settle(t);
+    expect(api.session.sent, ['watch']);
+    await close(t);
     // Watching was tried and isn't possible.
     await asked('no-watching');
     expect(find.textContaining('Watching is not possible now'), findsOneWidget);
     expect(find.byKey(const Key('button-watch')), findsNothing);
     await t.tap(find.byKey(const Key('button-no-take-over')));
     await settle(t);
+    await close(t);
+  });
+
+  testWidgets('another device asks for control: yes, no, no answer and too late', (t) async {
+    final s = await open(t);
+    Future<void> slide() async {
+      for (var i = 0; i < 4; i++) {
+        await t.pump(const Duration(milliseconds: 300));
+      }
+    }
+
+    for (final (button, answer) in [
+      ('button-give-control', 'answer true'),
+      ('button-keep-control', 'answer false'),
+    ]) {
+      s.sent.clear();
+      s.updates.add(update(UpdateKind.controlAsked));
+      await settle(t);
+      await slide();
+      expect(find.text('Give control?'), findsOneWidget);
+      // Keys go nowhere meanwhile, and Enter is no answer.
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(s.sent, isEmpty);
+      await t.tap(find.byKey(Key(button)));
+      await settle(t);
+      await slide();
+      expect(find.text('Give control?'), findsNothing);
+      expect(s.sent, contains(answer));
+    }
+
+    // The other one went away.
+    s.sent.clear();
+    s.updates.add(update(UpdateKind.controlAsked));
+    await settle(t);
+    await slide();
+    s.updates.add(update(UpdateKind.controlAsked, label: 'over'));
+    await settle(t);
+    await slide();
+    expect(find.text('Give control?'), findsNothing);
+
+    // Nobody answers.
+    s.updates.add(update(UpdateKind.controlAsked));
+    await settle(t);
+    await slide();
+    expect(find.textContaining('seconds means No'), findsOneWidget);
+    await t.pump(const Duration(seconds: 30));
+    await slide();
+    expect(find.text('Give control?'), findsNothing);
+    expect(s.sent.where((e) => e.startsWith('answer')), isEmpty);
     await close(t);
   });
 
@@ -443,6 +499,19 @@ void main() {
     }
     expect(find.byKey(const Key('no-control')), findsOneWidget);
     expect(button, findsOneWidget);
+
+    // The other device's user said no.
+    await t.tap(button);
+    s.updates.add(update(UpdateKind.reconnecting, label: 'Taking control…'));
+    s.updates.add(update(UpdateKind.reconnecting, label: 'It kept control.', text: 'declined'));
+    await settle(t);
+    s.updates.add(update(UpdateKind.status, label: 'Connected', connected: true));
+    s.updates.add(update(UpdateKind.watching));
+    await settle(t);
+    for (var i = 0; i < 4; i++) {
+      await t.pump(const Duration(milliseconds: 300));
+    }
+    expect(find.byKey(const Key('control-declined')), findsOneWidget);
     await close(t);
   });
 

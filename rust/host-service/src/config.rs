@@ -47,6 +47,9 @@ pub struct Settings {
     /// "Ask to connect" (no password; the person here allows it). Off unless
     /// turned on.
     pub ask: bool,
+    /// The user of the device in control is asked before another one takes
+    /// control. Off unless turned on.
+    pub ask_control: bool,
     /// Accept connections only over Tailscale (and from this PC itself).
     pub tailnet_only: bool,
     /// Two-step verification is on (the key itself is in `secrets`).
@@ -69,6 +72,7 @@ impl Default for Settings {
             username: DEFAULT_USERNAME.to_owned(),
             port: DEFAULT_PORT,
             ask: false,
+            ask_control: false,
             tailnet_only: true,
             twostep: false,
             graphics: true,
@@ -97,6 +101,7 @@ pub fn parse_settings(text: &str) -> Settings {
                 }
             }
             "ask" => s.ask = value == "on",
+            "askcontrol" => s.ask_control = value == "on",
             "networks" => s.tailnet_only = value != "any",
             "twostep" => s.twostep = value == "on",
             "graphics" => s.graphics = value != "off",
@@ -121,10 +126,11 @@ fn on_off(b: bool) -> &'static str {
 /// The text written to `config.txt`.
 pub fn settings_text(s: &Settings) -> String {
     format!(
-        "username={}\nport={}\nask={}\nnetworks={}\ntwostep={}\ngraphics={}\nsmooth={}\nvideo={}\n",
+        "username={}\nport={}\nask={}\naskcontrol={}\nnetworks={}\ntwostep={}\ngraphics={}\nsmooth={}\nvideo={}\n",
         s.username,
         s.port,
         on_off(s.ask),
+        on_off(s.ask_control),
         if s.tailnet_only { "tailscale" } else { "any" },
         on_off(s.twostep),
         on_off(s.graphics),
@@ -343,6 +349,7 @@ mod tests {
             username: "x".into(),
             port: 5000,
             ask: true,
+            ask_control: true,
             tailnet_only: false,
             twostep: true,
             graphics: false,

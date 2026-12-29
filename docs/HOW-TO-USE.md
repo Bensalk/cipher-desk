@@ -180,6 +180,11 @@ computer itself.
   watch and 1.2.73 or newer for *Take control* (an older device in control is disconnected
   instead), all of them 1.2.69 or newer to take over. With *Ask to connect*, the person at the
   computer decides, so nobody can watch or take over.
+- **Ask before another device takes control** (switch on the Share screen page, off at
+  first): whoever is in control is asked *Give control?* before another device takes control
+  or takes over. No answer in 30 seconds means No. Meant for several people; leave it off if
+  you use the computer alone from several devices, because nobody can answer on a device you
+  left connected. The shared computer and all devices need version 1.2.74.
 - **Network drops:** the app reconnects by itself (up to 3 tries) to the same computer
   with the same certificate. It never retries a wrong password.
 - **Idle:** sessions end after 30 minutes without input (change it in Settings).

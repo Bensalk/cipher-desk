@@ -2,6 +2,16 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.74 (30 Dec 2026) — test build
+
+### Added
+- **Ask before another device takes control** (Share screen page of the shared computer, off by default): whoever is in control is asked "Give control?" before another device takes control or takes over. No answer in 30 seconds means No. The shared computer and all devices need this version (press Update on the sharing PC).
+
+### Changed
+- **Smooth: 60 pictures a second are steadier and tried more often**, also on busy Wi-Fi where pictures take a little longer. If it doesn't work, it goes back to 30 by itself. Resolution and sharpness stay the same. This needs only the shared computer to be updated.
+- A device that watches and is the only one left can get 60 pictures a second too.
+- A device that watches gets fewer pictures only when that really helps the one in control.
+
 ## v1.2.73 (29 Dec 2026) — test build
 
 ### Added
