@@ -437,6 +437,10 @@ void main() {
     s.updates.add(update(UpdateKind.status, label: 'Connected', connected: true));
     s.updates.add(update(UpdateKind.watching));
     await settle(t);
+    // (The message before it slides out first.)
+    for (var i = 0; i < 4; i++) {
+      await t.pump(const Duration(milliseconds: 300));
+    }
     expect(find.byKey(const Key('no-control')), findsOneWidget);
     expect(button, findsOneWidget);
     await close(t);
