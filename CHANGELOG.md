@@ -11,6 +11,9 @@ Download any version from the [Releases page](https://github.com/Bensalk/cipher-
 - **Windows: the time before Windows Hello is asked again now goes on while Cipher Desk is closed.** After a restart, a new sign-in to Windows or a change of the clock it asks once again. Only the time is saved, never a PIN or password.
 - Several devices that connect to a computer in use get their answer at the same time instead of one after the other.
 
+### Fixed
+- **Smooth: the picture could stand still after the shared computer's screen changed its resolution during a session**, mostly on slow connections (press Update on the sharing PC).
+
 ## v1.2.71 (29 Dec 2026) — test build
 
 ### Changed

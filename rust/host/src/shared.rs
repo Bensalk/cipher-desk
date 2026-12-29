@@ -346,6 +346,9 @@ impl<S: FrameSource> FrameSource for View<S> {
     }
 
     fn pointer_in_picture(&mut self, shown: bool) {
+        // (Told when the pictures for a viewer start, also anew after a change
+        // of the screen's size: it has none yet.)
+        self.seen = 0;
         let Ok(mut board) = self.screen.board.lock() else {
             return;
         };

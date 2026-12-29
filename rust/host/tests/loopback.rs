@@ -1921,10 +1921,18 @@ fn come_in(r: &Running, place: PlaceWish) -> Result<Session, ConnectionError> {
 /// Polls until there were `wanted` pictures. (Loading Windows' video parts for
 /// the first time can hold up every thread of the tests for many seconds.)
 fn sees_pictures(s: &mut Session, wanted: usize) {
+    sees(s, wanted, "it");
+}
+
+fn sees(s: &mut Session, wanted: usize, who: &str) {
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut pictures = 0;
     while pictures < wanted {
-        assert!(Instant::now() < deadline, "only {pictures} pictures");
+        assert!(
+            Instant::now() < deadline,
+            "{who}: only {pictures} pictures. Log:\n{}",
+            video_log()
+        );
         for e in s.poll().0 {
             match e {
                 SessionEvent::Updated(_) => pictures += 1,
@@ -2266,10 +2274,11 @@ fn video_level_for_a_watcher_too_with_a_resolution_change() {
         Some(r.fingerprint.clone()),
         Quality::Video,
     );
-    let mut first = connect(p).expect("first device");
-    sees_pictures(&mut first, 3);
+    video_log(); // starts collecting
+    let mut first = connect(p).unwrap_or_else(|f| panic!("first: {f:?}\n{}", video_log()));
+    sees(&mut first, 3, "first");
     let going_on = std::thread::spawn(move || {
-        sees_pictures(&mut first, 60);
+        sees(&mut first, 60, "first goes on");
         first
     });
     p = params_with(
@@ -2282,7 +2291,7 @@ fn video_level_for_a_watcher_too_with_a_resolution_change() {
     let mut second = connect(p).expect("second device");
     second.host_is_cipher_desk();
     second.admitted().expect("may watch");
-    sees_pictures(&mut second, 10);
+    sees(&mut second, 10, "second");
     let first = going_on.join().expect("goes on");
     switched.store(true, std::sync::atomic::Ordering::SeqCst);
     let first = std::thread::spawn(move || {
@@ -2290,14 +2299,14 @@ fn video_level_for_a_watcher_too_with_a_resolution_change() {
         while first.size() != (800, 600) {
             let _ = first.poll();
         }
-        sees_pictures(&mut first, 10);
+        sees(&mut first, 10, "first, new size");
     });
     let deadline = Instant::now() + Duration::from_secs(30);
     while second.size() != (800, 600) {
         assert!(Instant::now() < deadline, "still {:?}", second.size());
         let _ = second.poll();
     }
-    sees_pictures(&mut second, 5);
+    sees(&mut second, 5, "second, new size");
     first.join().expect("first");
     second.disconnect();
 }

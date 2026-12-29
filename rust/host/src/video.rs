@@ -845,18 +845,28 @@ pub(crate) struct VideoSender {
     started: Instant,
     /// Never 60 pictures a second.
     watches: bool,
+    /// The connection had video before: it begins again with a new surface.
+    restarts: bool,
 }
 
 impl VideoSender {
     /// `watches`: for a viewer that only watches, never more than 30 pictures
     /// a second.
     pub(crate) fn new(link: VideoLink, watches: bool) -> Self {
-        let (generation, fast_worked) = link
+        let (generation, fast_worked, restarts) = link
             .0
             .lock()
             .map(|mut l| {
                 l.generation += 1;
-                (l.generation, l.fast_worked)
+                // The screen got another size. What the viewer confirmed while
+                // the session changed over is lost: waiting for it would hold
+                // back every picture from now on.
+                let restarts = l.surface.is_some();
+                if restarts {
+                    l.pace = Pace::default();
+                    l.batches = Batches::default();
+                }
+                (l.generation, l.fast_worked, restarts)
             })
             .unwrap_or_default();
         Self {
@@ -883,6 +893,7 @@ impl VideoSender {
             waited: Duration::ZERO,
             started: Instant::now(),
             watches,
+            restarts,
         }
     }
 
@@ -1123,7 +1134,8 @@ impl VideoSender {
             }
         };
         let (width, height) = shot.size();
-        let needs_surface = self.surface.map(|(_, w, h)| (w, h)) != Some((width, height));
+        let needs_surface =
+            self.restarts || self.surface.map(|(_, w, h)| (w, h)) != Some((width, height));
         if needs_surface || !self.tiles.fits(width, height) {
             self.tiles = Tiles::new(width, height, Instant::now());
         }
@@ -1182,7 +1194,8 @@ impl VideoSender {
             });
             let most = pictures_on_the_way(line, self.speed.per_second(), self.beat.interval());
             gfx.set_max_frames_in_flight(most + u32::from(copies));
-            if gfx.should_backpressure() {
+            // (A new surface forgets what is on its way.)
+            if !needs_surface && gfx.should_backpressure() {
                 // Give the confirmation a moment (without holding the
                 // pipeline: the network side needs it to take the reply).
                 drop(gfx);
@@ -1341,6 +1354,7 @@ impl VideoSender {
             };
             gfx.map_surface_to_output(id, 0, 0);
             self.set_surface(Some((id, width, height)));
+            self.restarts = false;
         }
 
         // 5. Send it, repainting on the viewer only what changed in the last
