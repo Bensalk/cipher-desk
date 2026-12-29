@@ -38,6 +38,9 @@ class FakeSession implements RdpSession {
   void watch() => sent.add('watch');
 
   @override
+  void takeControl() => sent.add('take control');
+
+  @override
   void approveCertificate({required bool approve}) => sent.add('answer $approve');
 
   @override
@@ -398,6 +401,44 @@ void main() {
     expect(find.byKey(const Key('button-watch')), findsNothing);
     await t.tap(find.byKey(const Key('button-no-take-over')));
     await settle(t);
+    await close(t);
+  });
+
+  testWidgets('Take control while watching, and what is said when it is not possible', (t) async {
+    final s = await open(t);
+    final button = find.byKey(const Key('button-take-control'));
+    expect(button, findsNothing);
+    s.updates.add(update(UpdateKind.watching));
+    await settle(t);
+    s.sent.clear();
+    await t.tap(button);
+    await t.tap(button);
+    await settle(t);
+    expect(s.sent.where((e) => e == 'take control').length, 1);
+    s.updates.add(update(UpdateKind.reconnecting, label: 'Taking control…'));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('Taking control…'), findsOneWidget);
+    s.updates.add(update(UpdateKind.status, label: 'Connected', connected: true));
+    await settle(t);
+    expect(button, findsNothing);
+
+    // Another device takes it back: this one goes on watching.
+    s.updates.add(update(UpdateKind.reconnecting, label: 'Another device takes control.'));
+    await t.pump(const Duration(milliseconds: 100));
+    s.updates.add(update(UpdateKind.status, label: 'Connected', connected: true));
+    s.updates.add(update(UpdateKind.watching));
+    await settle(t);
+    expect(find.byKey(const Key('no-control')), findsNothing);
+
+    // An older shared computer: still watching after the try.
+    await t.tap(button);
+    s.updates.add(update(UpdateKind.reconnecting, label: 'Taking control…'));
+    await t.pump(const Duration(milliseconds: 100));
+    s.updates.add(update(UpdateKind.status, label: 'Connected', connected: true));
+    s.updates.add(update(UpdateKind.watching));
+    await settle(t);
+    expect(find.byKey(const Key('no-control')), findsOneWidget);
+    expect(button, findsOneWidget);
     await close(t);
   });
 

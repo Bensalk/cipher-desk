@@ -22,6 +22,7 @@ mod beat;
 #[cfg(windows)]
 pub mod clipboard;
 pub mod frames;
+mod giveway;
 #[cfg(any(windows, test))]
 mod glide;
 pub mod identity;
@@ -320,10 +321,12 @@ where
     #[cfg(windows)]
     let clip_peer = peer.clone();
     let screen = shared::Screen::new(source);
+    let give_way = giveway::GiveWay::default();
     let approvals = Arc::new(tokio::sync::Mutex::new(approve_rx));
     let display = ScreenDisplay {
         source: Arc::new(Mutex::new(screen.in_control())),
         watching: None,
+        give_way: give_way.clone(),
         captures: Arc::default(),
         events: events.clone(),
         require_approval: config.require_approval,
@@ -403,6 +406,7 @@ where
                 let display = ScreenDisplay {
                     source: Arc::new(Mutex::new(screen.watching(door))),
                     watching: Some(watching),
+                    give_way: give_way.clone(),
                     captures: Arc::default(),
                     events: ev.clone(),
                     require_approval: false,
@@ -531,11 +535,20 @@ impl ironrdp_server::LatecomerPolicy for Latecomers {
         let same_device = peer.ip().to_canonical() == served.ip().to_canonical();
         latecomer_answer(place_wish(client_name, client_build), same_device)
     }
+
+    fn may_watch(&self, client_name: &str, client_build: u32) -> bool {
+        rdpv_core::session::changes_places(client_name, client_build)
+    }
+
+    fn only_watches(&self, client_name: &str, client_build: u32) -> bool {
+        place_wish(client_name, client_build) == Some(PlaceWish::Watch)
+    }
 }
 
 fn latecomer_answer(wish: Option<PlaceWish>, same_device: bool) -> LatecomerAnswer {
     match wish {
         Some(PlaceWish::Watch) => LatecomerAnswer::Watch,
+        Some(PlaceWish::TakeControl) => LatecomerAnswer::Swap,
         // Its user was asked.
         Some(PlaceWish::TakeOver) => LatecomerAnswer::TakeOver,
         // Its line broke, and the old connection hasn't noticed yet.
@@ -554,6 +567,8 @@ struct ScreenDisplay<S: FrameSource> {
     source: Arc<Mutex<S>>,
     /// For a door: whoever sees this only watches. Set while somebody does.
     watching: Option<Arc<AtomicBool>>,
+    /// How a watcher gives way to the one in control.
+    give_way: giveway::GiveWay,
     /// Counts the capture threads started, so only the last one lets go of
     /// the screen when it ends.
     captures: Arc<AtomicU32>,
@@ -650,6 +665,7 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         let captures = Arc::clone(&self.captures);
         let this = captures.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
         let video = self.video.clone();
+        let give_way = self.give_way.clone();
         if let Some((x, y)) = rdpv_core::session::host_version_place().filter(|_| self.tell_version)
         {
             let place = ironrdp_pdu::pointer::PointerPositionAttribute { x, y };
@@ -679,7 +695,7 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
                     about_this_device();
                 }
                 let _line = rdpv_core::line::watch(None);
-                capture_loop(&source, &tx, size, video, watches);
+                capture_loop(&source, &tx, size, video, watches, give_way);
                 // (A change of the screen's size starts a new thread while
                 // this one ends: the screen is in use then.)
                 if let Ok(mut s) = source.lock() {
@@ -743,6 +759,7 @@ fn capture_loop<S: FrameSource + Send>(
     size: DesktopSize,
     video: video::VideoLink,
     watches: bool,
+    give_way: giveway::GiveWay,
 ) {
     // Watching must not slow down the viewer in control.
     let hurry = || {
@@ -777,7 +794,7 @@ fn capture_loop<S: FrameSource + Send>(
             source,
             tx,
             size,
-            video::VideoSender::new(video, watches),
+            video::VideoSender::new(video, watches, give_way),
             ahead,
         );
     });
@@ -1074,6 +1091,8 @@ mod tests {
             (Some(W::IfFree), true, A::InUse),
             (Some(W::Watch), false, A::Watch),
             (Some(W::Watch), true, A::Watch),
+            (Some(W::TakeControl), false, A::Swap),
+            (Some(W::TakeControl), true, A::Swap),
             (Some(W::TakeOver), false, A::TakeOver),
             (Some(W::TakeOver), true, A::TakeOver),
             (Some(W::BackAgain), false, A::InUse),

@@ -4,6 +4,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use core::time::Duration;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Instant;
 
 use anyhow::{Context as _, Result, bail};
 use ironrdp_acceptor::{Acceptor, AcceptorResult, BeginResult, DesktopSize};
@@ -39,6 +40,10 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Cipher Desk: how long somebody who came meanwhile may still take to sign
 /// in once the place is free (then it is dropped, and can connect again).
 const LATECOMER_LIMIT: Duration = Duration::from_secs(10);
+
+/// Cipher Desk: how long the place is kept for a client that takes control and
+/// connects again for it.
+const KEPT_FOR: Duration = Duration::from_secs(12);
 
 /// Cipher Desk: how long the last message to a client may take, and how long
 /// it then has to read it before the connection is closed.
@@ -524,6 +529,10 @@ pub struct RdpServer {
     seat: Option<(Seat, Option<SocketAddr>)>,
     /// Cipher Desk: set in a server behind a door.
     latecomers: Option<Latecomers>,
+    /// Cipher Desk: the one of the entrance.
+    policy: Option<Arc<dyn LatecomerPolicy>>,
+    /// Cipher Desk: the client being served can go on watching by itself.
+    may_watch: bool,
     local_addr: Option<SocketAddr>,
     autodetect: Option<AutoDetectManager>,
     connection_handler: Option<Box<dyn ConnectionHandler>>,
@@ -627,6 +636,8 @@ impl RdpServer {
             entrance: None,
             seat: None,
             latecomers: None,
+            policy: None,
+            may_watch: false,
             autodetect: None,
             connection_handler,
             display_suppressed: display_suppressed.unwrap_or_else(|| Arc::new(AtomicBool::new(false))),
@@ -673,6 +684,7 @@ impl RdpServer {
     /// the servers behind the [`Doors`] of this entrance.
     pub fn set_entrance(&mut self, entrance: Entrance) {
         self.seat = Some((entrance.seat.clone(), None));
+        self.policy = Some(Arc::clone(&entrance.policy));
         self.entrance = Some(entrance);
     }
 
@@ -1274,11 +1286,18 @@ impl RdpServer {
                 LatecomerAnswer::Refuse => Some(ErrorInfo::ProtocolIndependentCode(
                     ProtocolIndependentCode::ServerDeniedConnection,
                 )),
-                LatecomerAnswer::TakeOver | LatecomerAnswer::TakeOverQuietly => {
-                    seat.ask_to_leave(served);
-                    let left = seat.until(|p| *p != Place::Leaving && *p != Place::Taken(served));
+                LatecomerAnswer::TakeOver | LatecomerAnswer::TakeOverQuietly | LatecomerAnswer::Swap => {
+                    if answer == LatecomerAnswer::Swap {
+                        // The other one goes on watching: this client's own
+                        // earlier session must have left that place.
+                        latecomers.beside.free_from(peer).await;
+                        seat.ask_to_change(served);
+                    } else {
+                        seat.ask_to_leave(served);
+                    }
+                    let left = seat.until(|p| ![Place::Leaving, Place::Changing, Place::Taken(served)].contains(p));
                     let _ = tokio::time::timeout(LATECOMER_LIMIT, left).await;
-                    (answer == LatecomerAnswer::TakeOver).then_some(come_again)
+                    (answer != LatecomerAnswer::TakeOverQuietly).then_some(come_again)
                 }
             }
         } else {
@@ -1571,18 +1590,24 @@ impl RdpServer {
             }
             seat.clone()
         });
+        let may_watch = self.may_watch;
         let asked_to_leave = async move {
-            match seat {
-                Some(seat) => seat.until(|p| *p == Place::Leaving).await,
+            use rdp::server_error_info::ProtocolIndependentConnectionBrokerCode as Broker;
+
+            let watches_now = match seat {
+                Some(seat) => {
+                    seat.until(|p| matches!(p, Place::Leaving | Place::Changing)).await;
+                    seat.now() == Place::Changing && may_watch
+                }
                 None => core::future::pending().await,
-            }
-            info!("another device takes over; this one is disconnected");
-            let told = send_error_share_data(
-                io_channel_id,
-                user_channel_id,
-                ProtocolIndependentCode::DisconnectedByOtherconnection,
-                &mut last_word,
-            );
+            };
+            info!(watches_now, "another device takes over; this one is disconnected");
+            let word = if watches_now {
+                ErrorInfo::ProtocolIndependentConnectionBrokerCode(Broker::LoadingDestination)
+            } else {
+                ErrorInfo::ProtocolIndependentCode(ProtocolIndependentCode::DisconnectedByOtherconnection)
+            };
+            let told = send_error_info(io_channel_id, user_channel_id, word, &mut last_word);
             if let Ok(Ok(())) = tokio::time::timeout(LAST_WORD_LIMIT, told).await {
                 // It closes the connection when it has read that.
                 tokio::time::sleep(LAST_WORD_LIMIT).await;
@@ -1755,6 +1780,22 @@ impl RdpServer {
                 return Ok(RunState::Disconnect);
             }
             self.seat = Some((latecomers.beside.clone(), Some(latecomers.peer)));
+        }
+
+        // Cipher Desk: the place is kept for a client that takes control. The
+        // one that had it, and only wants to watch now, was too quick.
+        if let (Some(policy), Some((seat, _)), None, false) =
+            (&self.policy, &self.seat, &self.latecomers, result.reactivation)
+        {
+            if policy.only_watches(&result.client_name, result.client_build) && seat.is_kept() {
+                use rdp::server_error_info::ProtocolIndependentConnectionBrokerCode as Broker;
+                let info = ErrorInfo::ProtocolIndependentConnectionBrokerCode(Broker::RedirectingToDestination);
+                send_error_info(result.io_channel_id, result.user_channel_id, info, writer).await?;
+                let _ = tokio::time::timeout(LAST_WORD_LIMIT, async { while reader.read_pdu().await.is_ok() {} }).await;
+                return Ok(RunState::Disconnect);
+            }
+            seat.keep(None);
+            self.may_watch = policy.may_watch(&result.client_name, result.client_build);
         }
 
         // Cipher Desk: input a client sends while the connection is still
@@ -2379,15 +2420,17 @@ pub(crate) enum Place {
     Taken(SocketAddr),
     /// The client was asked to leave.
     Leaving,
+    /// The same, to let another one take control: it may come back to watch.
+    Changing,
 }
 
 /// One place, seen by the server itself and by the [`Doors`].
 #[derive(Clone)]
-pub(crate) struct Seat(Arc<watch::Sender<Place>>);
+pub(crate) struct Seat(Arc<watch::Sender<Place>>, Arc<std::sync::Mutex<Option<Instant>>>);
 
 impl Seat {
     pub(crate) fn new() -> Self {
-        Self(Arc::new(watch::Sender::new(Place::Free)))
+        Self(Arc::new(watch::Sender::new(Place::Free)), Arc::default())
     }
 
     pub(crate) fn now(&self) -> Place {
@@ -2411,13 +2454,43 @@ impl Seat {
 
     /// Asks the client at `peer` to leave.
     pub(crate) fn ask_to_leave(&self, peer: SocketAddr) {
+        self.ask(peer, Place::Leaving);
+    }
+
+    /// Asks it to let another client take control, for whom the place is kept.
+    pub(crate) fn ask_to_change(&self, peer: SocketAddr) {
+        self.keep(Some(Instant::now() + KEPT_FOR));
+        self.ask(peer, Place::Changing);
+    }
+
+    fn ask(&self, peer: SocketAddr, how: Place) {
         self.0.send_if_modified(|p| {
             let there = *p == Place::Taken(peer);
             if there {
-                *p = Place::Leaving;
+                *p = how;
             }
             there
         });
+    }
+
+    pub(crate) fn keep(&self, until: Option<Instant>) {
+        if let Ok(mut kept) = self.1.lock() {
+            *kept = until;
+        }
+    }
+
+    pub(crate) fn is_kept(&self) -> bool {
+        self.1.lock().is_ok_and(|kept| kept.is_some_and(|t| Instant::now() < t))
+    }
+
+    /// If a client with this address has the place, it is asked to leave.
+    pub(crate) async fn free_from(&self, peer: SocketAddr) {
+        if let Place::Taken(other) = self.now()
+            && other.ip().to_canonical() == peer.ip().to_canonical()
+        {
+            self.ask_to_leave(other);
+            let _ = tokio::time::timeout(LATECOMER_LIMIT / 2, self.until(|p| *p == Place::Free)).await;
+        }
     }
 
     /// Takes the place if it is free, or if a client with the same address has
@@ -2469,17 +2542,29 @@ pub enum LatecomerAnswer {
     /// It sees the screen beside the other client (see [`Entrance`]). If
     /// somebody else does so already, it is told that the computer is in use.
     Watch,
+    /// Like `TakeOver`, but the other client may go on watching: if it can do
+    /// that by itself ([`LatecomerPolicy::may_watch`]), it is told so
+    /// (`LoadingDestination`).
+    Swap,
 }
 
 /// Decides about a client that passed every sign-in check while the client at
 /// `served` is being served.
 pub trait LatecomerPolicy: Send + Sync {
     fn answer(&self, client_name: &str, client_build: u32, peer: SocketAddr, served: SocketAddr) -> LatecomerAnswer;
+
+    /// Whether this client comes back by itself to watch when it is told that
+    /// another one takes control.
+    fn may_watch(&self, client_name: &str, client_build: u32) -> bool;
+
+    /// Whether this client came only to watch.
+    fn only_watches(&self, client_name: &str, client_build: u32) -> bool;
 }
 
 /// Goes to the server ([`RdpServer::set_entrance`]): the way of other clients
 /// to the [`Doors`] while it serves somebody.
 pub struct Entrance {
+    policy: Arc<dyn LatecomerPolicy>,
     seat: Seat,
     to_doors: mpsc::Sender<(std::net::TcpStream, SocketAddr)>,
     /// The doors close when this is gone.
@@ -2506,13 +2591,14 @@ impl Entrance {
         let (keeps_open, open) = watch::channel(());
         let seat = Seat::new();
         let doors = Doors {
-            policy,
+            policy: Arc::clone(&policy),
             seat: seat.clone(),
             beside: Seat::new(),
             waiting: Arc::new(Mutex::new(waiting)),
             open,
         };
         let entrance = Self {
+            policy,
             seat,
             to_doors,
             _open: keeps_open,

@@ -85,7 +85,9 @@ Changes from 0.13.0:
   that the computer is in use, the one being served is disconnected
   (`DisconnectedByOtherconnection`) and the new one told to connect again, or
   the client gets a session of its own beside the other one (one at a time;
-  meant for watching: that server is built without input and clipboard).
+  meant for watching: that server is built without input and clipboard). With
+  `Swap` the two change places: the one being served is told to come back to
+  watch (`LoadingDestination`), and its place is kept for the new one.
   Upstream leaves the others unanswered until the session ends.
 - `server.rs`: closing a connection's TLS may take at most 2 seconds.
 - `helper.rs`: `cert.tbs_certificate` / `.subject_public_key_info` are now

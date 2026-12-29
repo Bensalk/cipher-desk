@@ -128,6 +128,11 @@ abstract class RdpSession implements RustOpaqueInterface {
     required bool scrollLock,
   });
 
+  /// While this device only watches: it takes control, and the device that
+  /// had it goes on watching. Both connect once more for that, without
+  /// asking anybody to sign in ([`UpdateKind::Reconnecting`]).
+  void takeControl();
+
   /// Types text (on-screen keyboards, IMEs, pasted text is NOT sent this way).
   void typeText({required String text});
 

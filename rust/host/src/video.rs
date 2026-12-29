@@ -27,6 +27,7 @@ use ironrdp_svc::ChannelFlags;
 use crate::ahead::Colours;
 use crate::beat::{Beat, Change};
 use crate::frames::{Frame, Shot, SCREEN_PICTURES};
+use crate::giveway::{GiveWay, Judge, SPARING};
 use crate::sharp::{self, Batches, Tiles};
 
 /// Quality hint sent with each picture (0-100) and the matching H.264
@@ -843,8 +844,13 @@ pub(crate) struct VideoSender {
     /// Waiting for the viewer in the current [`Self::send`].
     waited: Duration,
     started: Instant,
-    /// Never 60 pictures a second.
+    /// Never 60 pictures a second, and fewer when the one in control has
+    /// trouble.
     watches: bool,
+    judge: Judge,
+    give_way: GiveWay,
+    /// (For the log.)
+    gives_way: bool,
     /// The connection had video before: it begins again with a new surface.
     restarts: bool,
 }
@@ -852,7 +858,7 @@ pub(crate) struct VideoSender {
 impl VideoSender {
     /// `watches`: for a viewer that only watches, never more than 30 pictures
     /// a second.
-    pub(crate) fn new(link: VideoLink, watches: bool) -> Self {
+    pub(crate) fn new(link: VideoLink, watches: bool, give_way: GiveWay) -> Self {
         let (generation, fast_worked, restarts) = link
             .0
             .lock()
@@ -893,6 +899,9 @@ impl VideoSender {
             waited: Duration::ZERO,
             started: Instant::now(),
             watches,
+            judge: Judge::new(give_way.clone(), Instant::now()),
+            give_way,
+            gives_way: false,
             restarts,
         }
     }
@@ -937,7 +946,24 @@ impl VideoSender {
     }
 
     /// Shortest time between two pictures now.
-    pub(crate) const fn interval(&self) -> Duration {
+    pub(crate) fn interval(&mut self) -> Duration {
+        if self.watches {
+            let gives_way = self.give_way.now(Instant::now());
+            if gives_way != self.gives_way {
+                self.gives_way = gives_way;
+                tracing::info!(
+                    "video: {}",
+                    if gives_way {
+                        "10 pictures a second for now, the one in control comes first"
+                    } else {
+                        "back to 30 pictures a second"
+                    }
+                );
+            }
+            if gives_way {
+                return SPARING;
+            }
+        }
         self.beat.interval()
     }
 
@@ -1088,6 +1114,7 @@ impl VideoSender {
         if matches!(sent, Sent::Video) {
             let work = now.duration_since(began).saturating_sub(self.waited);
             self.beat.note_picture(work);
+            self.judge.picture(work);
             if let Some(rate) = self.rate.as_mut() {
                 rate.note_work(work.as_secs_f32() * 1000.0);
             }
@@ -1095,6 +1122,7 @@ impl VideoSender {
         if self.watches {
             return sent;
         }
+        self.judge.look(now);
         if let Some(change) = self.beat.look(now, SCREEN_PICTURES.load(Relaxed)) {
             tracing::info!("video: {}", change.text());
         }
@@ -1177,6 +1205,7 @@ impl VideoSender {
                 if let Some(state) = self.watch.update(now, &round_trips, delivered) {
                     if let Some(q) = state.queue_ms {
                         self.beat.note_waiting(q);
+                        self.judge.waited(q);
                         self.stats.queue_sum += q;
                         self.stats.queue_checks += 1;
                     }
@@ -1213,6 +1242,7 @@ impl VideoSender {
                 if !caught_up {
                     self.stats.waits += 1;
                     self.beat.note_skipped();
+                    self.judge.skipped();
                     if let Some(rate) = self.rate.as_mut() {
                         rate.note_skipped();
                         self.apply_rate(None);
@@ -2030,7 +2060,7 @@ mod tests {
 
     #[test]
     fn without_a_viewer_pipeline_pictures_stay_as_before() {
-        let mut v = VideoSender::new(VideoLink::default(), false);
+        let mut v = VideoSender::new(VideoLink::default(), false, GiveWay::default());
         let frame = Frame {
             width: 64,
             height: 64,

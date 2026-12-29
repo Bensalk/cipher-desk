@@ -39,6 +39,9 @@ pub enum ConnectionError {
     /// Share screen: the other device was disconnected; connecting again now
     /// works (the app does that by itself).
     FreeNow,
+    /// Share screen: another device took control; this one can go on watching
+    /// (the app does that by itself).
+    ControlTaken,
     /// The remote computer refused this connection, e.g. the person there
     /// declined an "ask to connect" request or nobody answered in time.
     AccessDeclined,
@@ -60,7 +63,7 @@ pub enum ConnectionError {
 
 impl ConnectionError {
     /// Every variant, for tests and the UI's help screen.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::WrongCredentials,
         Self::AccountProblem,
         Self::HostRefused,
@@ -76,6 +79,7 @@ impl ConnectionError {
         Self::SessionTakenOver,
         Self::InUse,
         Self::FreeNow,
+        Self::ControlTaken,
         Self::AccessDeclined,
         Self::CodeNeeded,
         Self::IdleTimeout,
@@ -103,6 +107,7 @@ impl ConnectionError {
             Self::SessionTakenOver => "Another device took over",
             Self::InUse => "Computer in use by another device",
             Self::FreeNow => "The computer is free now",
+            Self::ControlTaken => "Another device took control",
             Self::AccessDeclined => "The other computer didn't allow it",
             Self::CodeNeeded => "Authenticator code needed",
             Self::IdleTimeout => "Disconnected after inactivity",
@@ -131,6 +136,7 @@ impl ConnectionError {
             Self::SessionTakenOver => "Another device or person connected to that computer, which ended this session. You can reconnect to take it back.",
             Self::InUse => "Another device is connected to that computer. Reconnect if you want to watch or take over.",
             Self::FreeNow => "The other device was disconnected. Connect again.",
+            Self::ControlTaken => "You can connect again to watch, or to take control back.",
             Self::AccessDeclined => "The person at that computer refused the connection, or nobody answered in time. You can ask again.",
             Self::CodeNeeded => "That computer uses two-step verification. Enter the 6-digit code from your authenticator app (Google Authenticator). If you entered one, it was wrong or too old: try the new code.",
             Self::IdleTimeout => "The session was idle for too long. Reconnect when you need it.",
@@ -498,6 +504,7 @@ mod tests {
             (E::SessionTakenOver, false, true, false),
             (E::InUse, false, true, false),
             (E::FreeNow, false, true, false),
+            (E::ControlTaken, false, true, false),
             (E::AccessDeclined, false, true, false),
             (E::CodeNeeded, false, true, false),
             (E::IdleTimeout, false, true, false),

@@ -2251,6 +2251,85 @@ fn a_watcher_whose_line_broke_comes_back_and_stays_when_another_takes_over() {
     assert!(stopping.elapsed() < Duration::from_secs(5));
 }
 
+/// Waits until the mouse place `at` from `s` arrives (or doesn't).
+fn moves_the_mouse(r: &Running, s: &mut Session, at: (u16, u16)) -> bool {
+    let _ = s.send_input(vec![InputEvent::MouseMove { x: at.0, y: at.1 }]);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let wanted = Input::MoveTo { x: at.0, y: at.1 };
+    while Instant::now() < deadline {
+        if r.inputs.lock().expect("inputs").contains(&wanted) {
+            return true;
+        }
+        let _ = s.poll();
+    }
+    false
+}
+
+#[test]
+fn two_devices_change_places_back_and_forth() {
+    let r = start();
+    let mut in_control = come(&r, PlaceWish::IfFree).expect("first device");
+    sees_pictures(&mut in_control, 3);
+    let mut watcher = watch(&r);
+    for round in 0..4u16 {
+        // The watcher leaves its place and takes control; the other one is
+        // told that it can go on watching.
+        let told = std::thread::spawn(move || ends(&mut in_control));
+        watcher.disconnect();
+        let mut new = come_in(&r, PlaceWish::TakeControl).expect("takes control");
+        assert_eq!(
+            told.join().expect("told"),
+            Some(ConnectionError::ControlTaken),
+            "round {round}"
+        );
+        sees_pictures(&mut new, 3);
+        assert!(moves_the_mouse(&r, &mut new, (20 + round, 7)), "{round}");
+        let going_on = std::thread::spawn(move || {
+            sees_pictures(&mut new, 30);
+            new
+        });
+        watcher = watch(&r);
+        assert!(!moves_the_mouse(&r, &mut watcher, (90 + round, 7)));
+        in_control = going_on.join().expect("goes on");
+    }
+    // The one in control leaves: control doesn't jump to the watcher, but it
+    // can take it.
+    in_control.disconnect();
+    happened(&r, |e| *e == HostEvent::ViewerDisconnected);
+    assert!(!moves_the_mouse(&r, &mut watcher, (200, 7)));
+    watcher.disconnect();
+    let mut last = come_in(&r, PlaceWish::TakeControl).expect("takes control");
+    assert!(moves_the_mouse(&r, &mut last, (201, 7)));
+    last.disconnect();
+}
+
+#[test]
+fn the_place_is_kept_for_the_one_that_takes_control() {
+    let r = start();
+    let mut first = come(&r, PlaceWish::IfFree).expect("first device");
+    sees_pictures(&mut first, 3);
+    let told = std::thread::spawn(move || ends(&mut first));
+    // It gets the answer "connect again", and is slow to do that.
+    assert_eq!(
+        come(&r, PlaceWish::TakeControl).err(),
+        Some(ConnectionError::FreeNow)
+    );
+    assert_eq!(
+        told.join().expect("told"),
+        Some(ConnectionError::ControlTaken)
+    );
+    // The first one is quicker, but only wants to watch now.
+    assert_eq!(
+        come(&r, PlaceWish::Watch).err(),
+        Some(ConnectionError::FreeNow)
+    );
+    let mut second = come_in(&r, PlaceWish::TakeControl).expect("takes control");
+    sees_pictures(&mut second, 3);
+    let going_on = std::thread::spawn(move || sees_pictures(&mut second, 30));
+    watch(&r).disconnect();
+    going_on.join().expect("goes on");
+}
+
 #[test]
 fn watching_a_free_computer_is_an_ordinary_connection() {
     let r = start();

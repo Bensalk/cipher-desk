@@ -169,11 +169,16 @@ computer itself.
 - **Computer in use** (Share screen, password): if another device is connected to the shared
   computer, you are asked what to do. *Watch* shows you the screen while that device stays in
   control: your mouse, keyboard, copy and paste and files do nothing there. One device can
-  watch at a time, and it may go on when the other one leaves; to use the computer then,
-  disconnect and connect again. *Take over* disconnects the device in control, which is told
+  watch at a time, and it may go on when the other one leaves. *Take control* (at the top
+  while you watch, and in the full-screen controls) gives you the mouse and keyboard, and the
+  other device goes on watching; it can take control back the same way, as often as you like.
+  Both screens stand still for a moment then, nobody signs in again, and a file being copied
+  stops. If the network or the shared computer is too busy for two, the device that watches
+  gets fewer pictures, never softer ones. *Take over* disconnects the device in control, which is told
   so and doesn't come back by itself; a file being copied there stops. *Cancel* leaves
   everything as it is. The shared computer and your device need version 1.2.72 or newer to
-  watch, all of them 1.2.69 or newer to take over. With *Ask to connect*, the person at the
+  watch and 1.2.73 or newer for *Take control* (an older device in control is disconnected
+  instead), all of them 1.2.69 or newer to take over. With *Ask to connect*, the person at the
   computer decides, so nobody can watch or take over.
 - **Network drops:** the app reconnects by itself (up to 3 tries) to the same computer
   with the same certificate. It never retries a wrong password.

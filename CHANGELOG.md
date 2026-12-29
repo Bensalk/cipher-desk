@@ -2,6 +2,14 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.73 (29 Dec 2026) — test build
+
+### Added
+- **Take control** (Share screen with the password): while you watch, one tap gives you the mouse and keyboard, and the other device goes on watching. It can take control back the same way, without signing in again. The shared computer and both devices need this version (press Update on the sharing PC); an older device in control is disconnected instead.
+
+### Changed
+- **The device in control comes first.** When the network or the shared computer is too busy for two devices, the one that watches gets fewer pictures for a while (never softer ones).
+
 ## v1.2.72 (29 Dec 2026) — test build
 
 ### Added

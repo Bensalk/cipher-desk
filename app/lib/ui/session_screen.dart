@@ -532,10 +532,39 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _watchTold = now;
     _notice(const SnackBar(
       key: Key('only-watching'),
-      content: Text('You are only watching: another device is in control.'),
+      content: Text('You are only watching: another device is in control. '
+          'To use the computer, tap Take control.'),
       duration: Duration(seconds: 4),
     ));
   }
+
+  /// Take control was tapped, and whether the new connection for it is there.
+  bool _takes = false;
+  bool _tookIt = false;
+
+  void _takeControl() {
+    if (_takes && !_tookIt) return;
+    _takes = true;
+    _tookIt = false;
+    _session.takeControl();
+  }
+
+  /// Changes places with the device in control. Phones have room for the
+  /// symbol only.
+  Widget _takeControlButton(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < 700
+          ? IconButton.filled(
+              key: const Key('button-take-control'),
+              tooltip: 'Take control',
+              icon: const Icon(Icons.mouse_outlined),
+              onPressed: _takeControl,
+            )
+          : FilledButton.icon(
+              key: const Key('button-take-control'),
+              icon: const Icon(Icons.mouse_outlined),
+              label: const Text('Take control'),
+              onPressed: _takeControl,
+            );
 
   bool get _sendsClipboard =>
       !_watching &&
@@ -902,6 +931,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           _watching = false; // else it is told next
         });
         if (u.connected) {
+          _tookIt = _takes;
           if (_isAndroid) {
             _diag('connected');
           } else {
@@ -942,7 +972,17 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           _watching = true;
         });
         _watchTold = null;
-        _onlyWatching(null);
+        if (_tookIt) {
+          _takes = _tookIt = false;
+          _notice(const SnackBar(
+            key: Key('no-control'),
+            content: Text('Taking control was not possible, you are still watching. '
+                'The shared computer needs the newest Cipher Desk: press Update there.'),
+            duration: Duration(seconds: 8),
+          ));
+        } else {
+          _onlyWatching(null);
+        }
       case UpdateKind.certificateChanged:
         setState(() => _changedFingerprints = (u.pinned ?? '', u.fingerprint ?? ''));
       case UpdateKind.resized:
@@ -973,6 +1013,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         // The network dropped; Rust is reconnecting (F13). Input is ignored meanwhile.
         // The new session starts with no keys held.
         _clipTimer?.cancel();
+        if (_tookIt) _takes = _tookIt = false;
         setState(() {
           _heldModifiers.clear();
           _state = RdpConnectionState.reconnecting;
@@ -2418,6 +2459,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         title: Text(widget.profile.displayName),
         actions: [
           if (!_ended && _state == RdpConnectionState.connected) ...[
+            if (_watching) _takeControlButton(context),
             _viewMenu(),
             if (widget.profile.method != ConnectionMethod.vnc && widget.onQualityChanged != null)
               _qualityMenu(),
@@ -2575,6 +2617,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
+                                    if (_watching) _takeControlButton(context),
                                     _viewMenu(),
                                     if (!_watching) _softKeyboardButton(),
                                     IconButton(

@@ -108,6 +108,8 @@ pub enum PlaceWish {
     BackAgain,
     /// Only to see the screen, beside the other device.
     Watch,
+    /// To change places with the device in control, which then watches.
+    TakeControl,
 }
 
 impl PlaceWish {
@@ -119,6 +121,7 @@ impl PlaceWish {
             Self::TakeOver => 1 << 20,
             Self::BackAgain => 1 << 21,
             Self::Watch => 1 << 22,
+            Self::TakeControl => 1 << 23,
         }
     }
 }
@@ -127,7 +130,10 @@ impl PlaceWish {
 /// is connected; `None`: it can't say (before build 1269, or another program).
 #[must_use]
 pub fn place_wish(client_name: &str, client_build: u32) -> Option<PlaceWish> {
-    let marks = PlaceWish::TakeOver.mark() | PlaceWish::BackAgain.mark() | PlaceWish::Watch.mark();
+    let marks = PlaceWish::TakeOver.mark()
+        | PlaceWish::BackAgain.mark()
+        | PlaceWish::Watch.mark()
+        | PlaceWish::TakeControl.mark();
     if client_name != CLIENT_NAME || (client_build & !marks) < 1269 {
         return None;
     }
@@ -135,6 +141,7 @@ pub fn place_wish(client_name: &str, client_build: u32) -> Option<PlaceWish> {
         0 => PlaceWish::IfFree,
         m if m == PlaceWish::TakeOver.mark() => PlaceWish::TakeOver,
         m if m == PlaceWish::Watch.mark() => PlaceWish::Watch,
+        m if m == PlaceWish::TakeControl.mark() => PlaceWish::TakeControl,
         _ => PlaceWish::BackAgain,
     })
 }
@@ -2293,7 +2300,7 @@ fn copy_is_over(clip: &ClipState, rx: &crate::xfer::Receiver) {
 /// The name every viewer gives.
 const CLIENT_NAME: &str = "rdpv";
 /// The build number this viewer gives: the version it last changed with.
-const CLIENT_BUILD: u32 = 1272;
+const CLIENT_BUILD: u32 = 1273;
 /// The build number of a viewer that draws the mouse pointer itself (older
 /// viewers say 0).
 const POINTER_BUILD: u32 = 1258;
@@ -2308,6 +2315,12 @@ pub fn draws_pointer(client_name: &str, client_build: u32) -> bool {
 /// copy after the connection broke (since build 1266).
 pub fn goes_on_with_copies(client_name: &str, client_build: u32) -> bool {
     client_name == CLIENT_NAME && client_build >= 1266
+}
+
+/// Share screen: whether the viewer that announced this goes on watching by
+/// itself when another device takes control (since build 1273).
+pub fn changes_places(client_name: &str, client_build: u32) -> bool {
+    client_name == CLIENT_NAME && client_build >= 1273
 }
 
 /// Share screen: whether the viewer that announced this wants to be told the
@@ -2566,6 +2579,8 @@ pub(crate) fn classify_disconnect_reason(text: &str) -> ConnectionError {
         ConnectionError::InUse
     } else if t.contains("connection was being redirected") {
         ConnectionError::FreeNow
+    } else if t.contains("disconnecting from the connection broker") {
+        ConnectionError::ControlTaken
     } else if t.contains("idle") {
         ConnectionError::IdleTimeout
     } else if t.contains("another") || t.contains("replaced") || t.contains("other connection") {
@@ -2588,6 +2603,7 @@ mod tests {
             PlaceWish::TakeOver,
             PlaceWish::BackAgain,
             PlaceWish::Watch,
+            PlaceWish::TakeControl,
         ] {
             let build = CLIENT_BUILD | wish.mark();
             assert_eq!(place_wish(CLIENT_NAME, build), Some(wish));

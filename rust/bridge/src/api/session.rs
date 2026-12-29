@@ -261,6 +261,7 @@ enum Command {
     CancelIncomingFiles,
     ApproveCertificate(bool),
     Watch,
+    TakeControl,
     /// End the session: `None` = the user disconnected; otherwise the reason
     /// shown (e.g. the Android background grace period ended).
     Disconnect(Option<ConnectionError>),
@@ -563,6 +564,14 @@ impl RdpSession {
         let _ = self.tx.send(Command::Watch);
     }
 
+    /// While this device only watches: it takes control, and the device that
+    /// had it goes on watching. Both connect once more for that, without
+    /// asking anybody to sign in ([`UpdateKind::Reconnecting`]).
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn take_control(&self) {
+        let _ = self.tx.send(Command::TakeControl);
+    }
+
     /// Disconnects politely.
     #[flutter_rust_bridge::frb(sync)]
     pub fn disconnect(&self) {
@@ -833,7 +842,7 @@ fn run(
                 idle,
                 policy.max_auto_reconnects,
                 false,
-                &AtomicBool::new(false),
+                &Role::new(),
             ),
             Err(f) => fail(f.error()),
         };
@@ -881,7 +890,7 @@ fn run(
         place,
     };
     let connect = |pin: Option<String>, place: PlaceWish| {
-        in_turn(|| {
+        in_turn(place, || {
             let mut s = connect(params(pin.clone(), place))?;
             s.woken_by(wake);
             if *share_screen {
@@ -947,15 +956,8 @@ fn run(
             Err(ConnectFailure::Failed(e)) => return fail(e),
         }
     };
-    let watching = AtomicBool::new(false);
-    let connect_again = || {
-        let place = if watching.load(Ordering::SeqCst) {
-            PlaceWish::Watch
-        } else {
-            PlaceWish::BackAgain
-        };
-        connect(pin.clone(), place).map(|s| Remote::Rdp(Box::new(s)))
-    };
+    let role = Role::new();
+    let connect_again = || connect(pin.clone(), role.next.get()).map(|s| Remote::Rdp(Box::new(s)));
     keep_running(
         Remote::Rdp(Box::new(session)),
         &connect_again,
@@ -964,28 +966,58 @@ fn run(
         idle,
         policy.max_auto_reconnects,
         *chip_colours,
-        &watching,
+        &role,
     );
 }
 
 /// Connects; again when the shared computer says that it is free now (another
-/// device was disconnected for this one, or left just then).
-fn in_turn<S>(mut connect: impl FnMut() -> Result<S, ConnectFailure>) -> Result<S, ConnectFailure> {
-    for _ in 0..3 {
+/// device was disconnected for this one, or left just then). One that only
+/// wants to watch hears that too while the place is kept for the device that
+/// takes control: it leaves that one time, and tries for longer.
+fn in_turn<S>(
+    place: PlaceWish,
+    mut connect: impl FnMut() -> Result<S, ConnectFailure>,
+) -> Result<S, ConnectFailure> {
+    let (more, rest) = if place == PlaceWish::Watch {
+        (15, WATCHER_RESTS)
+    } else {
+        (3, Duration::ZERO)
+    };
+    for _ in 0..more {
         match connect() {
-            Err(ConnectFailure::Failed(ConnectionError::FreeNow)) => {}
+            Err(ConnectFailure::Failed(ConnectionError::FreeNow)) => std::thread::sleep(rest),
             other => return other,
         }
     }
     connect()
 }
 
+/// See [`in_turn`].
+const WATCHER_RESTS: Duration = Duration::from_millis(700);
+
+/// What this device is to a shared computer that others use too.
+struct Role {
+    /// It only watches now.
+    watching: AtomicBool,
+    /// What it wants when it connects the next time.
+    next: std::cell::Cell<PlaceWish>,
+}
+
+impl Role {
+    fn new() -> Self {
+        Self {
+            watching: AtomicBool::new(false),
+            next: std::cell::Cell::new(PlaceWish::BackAgain),
+        }
+    }
+}
+
 /// A device that only watched comes back this much later: if the shared
 /// computer's own line broke, the device in control gets its place first.
 const WATCHER_COMES_LATER: Duration = Duration::from_secs(3);
 
-/// Runs a session until it ends, reconnecting after network drops. `watching`
-/// is set while this device only watches.
+/// Runs a session until it ends, reconnecting after network drops and when
+/// this device changes places with another one.
 #[allow(clippy::too_many_arguments)]
 fn keep_running(
     mut session: Remote,
@@ -995,10 +1027,10 @@ fn keep_running(
     idle: Option<Duration>,
     max_reconnects: u8,
     chip_colours: bool,
-    watching: &AtomicBool,
+    role: &Role,
 ) {
     let delay = |attempt| {
-        let later = if watching.load(Ordering::SeqCst) {
+        let later = if role.next.get() == PlaceWish::Watch {
             WATCHER_COMES_LATER
         } else {
             Duration::ZERO
@@ -1006,13 +1038,25 @@ fn keep_running(
         ConnectionError::reconnect_delay(attempt) + later
     };
     loop {
-        match drive(session, send, rx, idle, chip_colours, watching) {
+        match drive(session, send, rx, idle, chip_colours, &role.watching) {
             Drive::Ended(err) => {
                 send(SessionUpdate::ended(err));
                 return;
             }
             Drive::UiGone => return,
+            Drive::Change(place) => {
+                role.next.set(place);
+                match change_places(connect_again, send, rx, max_reconnects, &delay, role) {
+                    Reconnect::Connected(s) => session = *s,
+                    Reconnect::Stopped => return,
+                }
+            }
             Drive::Lost(err) => {
+                role.next.set(if role.watching.load(Ordering::SeqCst) {
+                    PlaceWish::Watch
+                } else {
+                    PlaceWish::BackAgain
+                });
                 match reconnect(connect_again, send, rx, max_reconnects, &delay, err) {
                     Reconnect::Connected(s) => session = *s,
                     Reconnect::Stopped => return,
@@ -1028,6 +1072,8 @@ enum Drive {
     Ended(Option<ConnectionError>),
     /// The network dropped; reconnecting is allowed.
     Lost(ConnectionError),
+    /// This device changes places with another one: connect again for that.
+    Change(PlaceWish),
     /// The UI went away (screen closed); nothing more to send.
     UiGone,
 }
@@ -1036,6 +1082,72 @@ enum Reconnect {
     Connected(Box<Remote>),
     /// Gave up or the user disconnected; the final update was sent.
     Stopped,
+}
+
+/// Connects again at once, to take control or to go on watching
+/// ([`Role::next`]).
+fn change_places(
+    connect_again: &dyn Fn() -> Result<Remote, ConnectFailure>,
+    send: Send<'_>,
+    rx: &Receiver<Command>,
+    max: u8,
+    delay: &dyn Fn(u8) -> Duration,
+    role: &Role,
+) -> Reconnect {
+    let stop = |err: Option<ConnectionError>| {
+        send(SessionUpdate::ended(err));
+        Reconnect::Stopped
+    };
+    loop {
+        let takes = role.next.get() == PlaceWish::TakeControl;
+        tracing::info!(takes, "changing places with the other device");
+        let told = send(SessionUpdate {
+            label: Some(
+                if takes {
+                    "Taking control…"
+                } else {
+                    "Another device takes control. You will go on watching…"
+                }
+                .to_owned(),
+            ),
+            ..SessionUpdate::new(UpdateKind::Reconnecting)
+        });
+        if !told {
+            return Reconnect::Stopped;
+        }
+        // The one that takes control goes first.
+        let first = if takes { Duration::ZERO } else { WATCHER_RESTS };
+        if let Some(reason) = pause(rx, first) {
+            return stop(reason);
+        }
+        let result = connect_again();
+        if let Some(reason) = pending_disconnect(rx) {
+            if let Ok(s) = result {
+                s.disconnect();
+            }
+            return stop(reason);
+        }
+        match result {
+            Ok(s) => return Reconnect::Connected(Box::new(s)),
+            Err(ConnectFailure::Failed(e)) if e.auto_reconnect_allowed() => {
+                return reconnect(connect_again, send, rx, max, delay, e);
+            }
+            // It isn't possible (an older Cipher Desk there): back to watching.
+            Err(ConnectFailure::Failed(ConnectionError::InUse | ConnectionError::FreeNow))
+                if takes =>
+            {
+                role.next.set(PlaceWish::Watch);
+            }
+            Err(ConnectFailure::CertificateChanged { pinned, presented }) => {
+                send(SessionUpdate::changed(pinned, presented));
+                return stop(Some(ConnectionError::CertificateChanged));
+            }
+            Err(ConnectFailure::CertificateNeedsApproval { .. }) => {
+                return stop(Some(ConnectionError::CertificateUnknown));
+            }
+            Err(ConnectFailure::Failed(e)) => return stop(Some(e)),
+        }
+    }
 }
 
 /// Reconnects after a network drop (F13, SA-8): up to `max` attempts with
@@ -1146,6 +1258,7 @@ fn wait_for_answer(rx: &Receiver<Command>) -> Option<Answer> {
                 Command::Input(..)
                 | Command::OfferClipboard(_)
                 | Command::SendFiles(_)
+                | Command::TakeControl
                 | Command::CancelIncomingFiles,
             ) => {}
         }
@@ -1386,7 +1499,9 @@ fn drive_loop(
     let mut video_checked = std::time::Instant::now();
     // A session error: network drops may be reconnected, the rest end it.
     let ended = |err: ConnectionError| {
-        if err.auto_reconnect_allowed() {
+        if err == ConnectionError::ControlTaken {
+            Drive::Change(PlaceWish::Watch)
+        } else if err.auto_reconnect_allowed() {
             Drive::Lost(err)
         } else {
             Drive::Ended(Some(err))
@@ -1426,7 +1541,11 @@ fn drive_loop(
                         send(SessionUpdate::new(UpdateKind::FilesCancelled));
                     }
                 }
-                Ok(Command::ApproveCertificate(_) | Command::Watch) => {}
+                Ok(Command::TakeControl) if watching.load(Ordering::SeqCst) => {
+                    s.disconnect();
+                    return Drive::Change(PlaceWish::TakeControl);
+                }
+                Ok(Command::ApproveCertificate(_) | Command::Watch | Command::TakeControl) => {}
                 Ok(Command::Disconnect(reason)) => {
                     s.disconnect();
                     return Drive::Ended(reason);
@@ -1848,6 +1967,65 @@ mod tests {
             updates: updates.into_inner().unwrap_or_default(),
             attempts: attempts.get(),
             stopped: matches!(out, Reconnect::Stopped),
+        }
+    }
+
+    /// Runs `change_places` with a fake connector: what it was asked for, and
+    /// the last update.
+    fn try_to_change(results: Vec<ConnectionError>) -> (Vec<PlaceWish>, Option<String>) {
+        let (_tx, rx) = mpsc::channel();
+        let last = std::sync::Mutex::new(None);
+        let send = |u: SessionUpdate| {
+            if let Ok(mut l) = last.lock() {
+                *l = u.error.map(|e| e.id);
+            }
+            true
+        };
+        let role = Role::new();
+        role.next.set(PlaceWish::TakeControl);
+        let asked = RefCell::new(Vec::new());
+        let results = RefCell::new(results.into_iter());
+        let connect_again = || {
+            asked.borrow_mut().push(role.next.get());
+            Err(fail(
+                results
+                    .borrow_mut()
+                    .next()
+                    .unwrap_or(ConnectionError::AccessDeclined),
+            ))
+        };
+        let quick = |_| Duration::from_millis(1);
+        let out = change_places(&connect_again, &send, &rx, 3, &quick, &role);
+        assert!(matches!(out, Reconnect::Stopped));
+        (asked.into_inner(), last.into_inner().unwrap_or_default())
+    }
+
+    #[test]
+    fn a_device_that_cannot_take_control_goes_back_to_watching() {
+        use PlaceWish::{TakeControl, Watch};
+        let (asked, last) = try_to_change(vec![ConnectionError::InUse, ConnectionError::InUse]);
+        assert_eq!(asked, [TakeControl, Watch]);
+        assert!(last.is_some());
+        // The network fails: it still wants control when it is back.
+        let (asked, _) = try_to_change(vec![ConnectionError::Timeout]);
+        assert_eq!(asked, [TakeControl, TakeControl]);
+        let (asked, _) = try_to_change(vec![ConnectionError::WrongCredentials]);
+        assert_eq!(asked, [TakeControl]);
+    }
+
+    #[test]
+    fn a_watcher_waits_longer_for_its_turn_than_others() {
+        for (place, tries) in [(PlaceWish::TakeOver, 4), (PlaceWish::Watch, 6)] {
+            let mut n = 0;
+            let out = in_turn(place, || {
+                n += 1;
+                if n < 6 {
+                    Err(fail(ConnectionError::FreeNow))
+                } else {
+                    Ok(())
+                }
+            });
+            assert_eq!((n, out.is_ok()), (tries, place == PlaceWish::Watch));
         }
     }
 
