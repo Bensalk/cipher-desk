@@ -8,3 +8,5 @@ pub mod api;
 
 #[allow(unsafe_code, clippy::unwrap_used, clippy::expect_used)]
 mod frb_generated;
+#[cfg(windows)]
+mod host_seen;
