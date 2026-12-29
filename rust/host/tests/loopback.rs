@@ -110,7 +110,7 @@ fn start_gated<S: rdpv_host::FrameSource + Send + 'static>(
     )
     .expect("host starts");
     assert_eq!(
-        events.recv_timeout(Duration::from_secs(5)),
+        events.recv_timeout(Duration::from_secs(30)),
         Ok(HostEvent::Listening { port })
     );
     let fingerprint = rdpv_host::fingerprint(dir.path()).expect("fingerprint");
@@ -1918,9 +1918,10 @@ fn come_in(r: &Running, place: PlaceWish) -> Result<Session, ConnectionError> {
     come(r, place)
 }
 
-/// Polls until there were `wanted` pictures.
+/// Polls until there were `wanted` pictures. (Loading Windows' video parts for
+/// the first time can hold up every thread of the tests for many seconds.)
 fn sees_pictures(s: &mut Session, wanted: usize) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut pictures = 0;
     while pictures < wanted {
         assert!(Instant::now() < deadline, "only {pictures} pictures");
@@ -2252,7 +2253,7 @@ fn watching_a_free_computer_is_an_ordinary_connection() {
 }
 
 #[test]
-fn a_watcher_gets_the_picture_as_video_and_follows_the_screens_size() {
+fn video_level_for_a_watcher_too_with_a_resolution_change() {
     let switched = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let r = start_with(Resizable {
         small: SyntheticSource::new(640, 480),
@@ -2291,7 +2292,7 @@ fn a_watcher_gets_the_picture_as_video_and_follows_the_screens_size() {
         }
         sees_pictures(&mut first, 10);
     });
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while second.size() != (800, 600) {
         assert!(Instant::now() < deadline, "still {:?}", second.size());
         let _ = second.poll();
