@@ -167,10 +167,14 @@ computer itself.
   paste them. They are deleted there one hour after the last file arrived, or when a newer
   copy replaces them. What you have pasted stays where you put it.
 - **Computer in use** (Share screen, password): if another device is connected to the shared
-  computer, you are asked whether to take over. *Take over* disconnects that device, which
-  is told so and doesn't come back by itself; *Cancel* leaves it alone. A file being copied
-  there stops. Both computers and the other device need version 1.2.69 or newer. With *Ask to
-  connect*, the person at the computer decides, so nobody can take over.
+  computer, you are asked what to do. *Watch* shows you the screen while that device stays in
+  control: your mouse, keyboard, copy and paste and files do nothing there. One device can
+  watch at a time, and it may go on when the other one leaves; to use the computer then,
+  disconnect and connect again. *Take over* disconnects the device in control, which is told
+  so and doesn't come back by itself; a file being copied there stops. *Cancel* leaves
+  everything as it is. The shared computer and your device need version 1.2.72 or newer to
+  watch, all of them 1.2.69 or newer to take over. With *Ask to connect*, the person at the
+  computer decides, so nobody can watch or take over.
 - **Network drops:** the app reconnects by itself (up to 3 tries) to the same computer
   with the same certificate. It never retries a wrong password.
 - **Idle:** sessions end after 30 minutes without input (change it in Settings).
@@ -184,7 +188,8 @@ computer itself.
 Theme · touch pointer (Off, Normal or Larger) · block screenshots (Android and Windows, on by default) · share clipboard for new
 connections · when to ask again for Windows Hello, the fingerprint or the screen lock for
 saved passwords (every time, or after 15 minutes, 1 hour or 8 hours; on Windows also never, for a
-computer only you use) · idle disconnect · **trusted
+computer only you use; the time also goes on while Cipher Desk is closed, until you restart
+or sign in to Windows again) · idle disconnect · **trusted
 computers** (the computers you have approved, with the names of your connections; view or forget fingerprints) · **remove all saved passwords** ·
 connection history · export / import · what each error message means.
 

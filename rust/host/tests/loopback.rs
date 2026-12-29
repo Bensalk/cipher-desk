@@ -979,47 +979,70 @@ fn follows_changes<S: rdpv_host::FrameSource + Send + 'static>(
         switches: Arc::clone(&switches),
         given: None,
     }));
-    let mut s = connect(params_with(
-        r.port,
-        &r.password,
-        Some(r.fingerprint.clone()),
-        Quality::Video,
-    ))
-    .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
-    for round in 0..4 {
-        let expected = if round % 2 == 0 {
-            &upright
-        } else {
-            &upside_down
-        };
+    let come = |place| {
+        let mut p = params_with(
+            r.port,
+            &r.password,
+            Some(r.fingerprint.clone()),
+            Quality::Video,
+        );
+        p.place = place;
+        connect(p).unwrap_or_else(|f| panic!("connect failed: {f:?}"))
+    };
+    let mut all = vec![come(PlaceWish::IfFree)];
+    for round in 0..5 {
+        let turned = switches.load(std::sync::atomic::Ordering::SeqCst) % 2 == 1;
+        let expected = if turned { &upside_down } else { &upright };
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut wrong = usize::MAX;
-        while Instant::now() < deadline && (wrong > 0 || (cfg!(windows) && !s.showing_video())) {
-            for e in s.poll().0 {
-                if let SessionEvent::Ended(err) = e {
-                    panic!("session ended: {err:?}");
+        while Instant::now() < deadline
+            && (wrong > 0 || (cfg!(windows) && all.iter().any(|s| !s.showing_video())))
+        {
+            wrong = 0;
+            for s in &mut all {
+                for e in s.poll().0 {
+                    if let SessionEvent::Ended(err) = e {
+                        panic!("session ended: {err:?}");
+                    }
                 }
+                wrong += expected
+                    .iter()
+                    .zip(s.frame().chunks_exact(4))
+                    .filter(|(want, px)| want[..] != px[..3])
+                    .count();
             }
-            wrong = expected
-                .iter()
-                .zip(s.frame().chunks_exact(4))
-                .filter(|(want, px)| want[..] != px[..3])
-                .count();
         }
         assert_eq!(
             wrong,
             0,
-            "change {round}: pixels still differ. Log:\n{}",
+            "change {round}: pixels still differ for {} viewers. Log:\n{}",
+            all.len(),
             video_log()
         );
         // Still for a while, then the next change.
         let quiet = Instant::now() + Duration::from_millis(400);
         while Instant::now() < quiet {
-            s.poll();
+            for s in &mut all {
+                s.poll();
+            }
+        }
+        match round {
+            // Another device watches, coming to a still screen.
+            1 => {
+                all.push(come(PlaceWish::Watch));
+                continue;
+            }
+            // It stays alone.
+            3 => {
+                all.remove(0).disconnect();
+            }
+            _ => {}
         }
         switches.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
-    s.disconnect();
+    for s in all {
+        s.disconnect();
+    }
 }
 
 /// "Video" level and a resolution change: the viewer gets the new size and,
@@ -2063,4 +2086,217 @@ fn nobody_takes_over_what_the_person_at_the_computer_allowed() {
         "it waits, as before"
     );
     first.disconnect();
+}
+
+/// Another device that watches, once it is told so.
+fn watch(r: &Running) -> Session {
+    let mut s = come(r, PlaceWish::Watch).expect("may watch");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (mut told, mut pictures) = (false, 0);
+    while !told || pictures < 3 {
+        assert!(
+            Instant::now() < deadline,
+            "told {told}, {pictures} pictures"
+        );
+        for e in s.poll().0 {
+            match e {
+                SessionEvent::Watching => told = true,
+                SessionEvent::Updated(_) => pictures += 1,
+                SessionEvent::Ended(e) => panic!("ended: {e:?}"),
+                _ => {}
+            }
+        }
+    }
+    s
+}
+
+fn happened(r: &Running, wanted: impl Fn(&HostEvent) -> bool) -> Vec<HostEvent> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut all = Vec::new();
+    while !all.iter().any(&wanted) {
+        assert!(Instant::now() < deadline, "{all:?}");
+        all.extend(r.events.recv_timeout(Duration::from_millis(100)));
+    }
+    all
+}
+
+#[test]
+fn a_second_device_watches_while_the_first_one_stays_in_control() {
+    let r = start();
+    let mut first = come(&r, PlaceWish::IfFree).expect("first device");
+    sees_pictures(&mut first, 3);
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let going_on = std::thread::spawn({
+        let stop = Arc::clone(&stop);
+        move || {
+            while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                for e in first.poll().0 {
+                    assert!(
+                        !matches!(e, SessionEvent::Ended(_) | SessionEvent::Watching),
+                        "{e:?}"
+                    );
+                }
+            }
+            first
+        }
+    });
+
+    let mut second = watch(&r);
+    sees_pictures(&mut second, 20);
+    // What it sends goes nowhere.
+    let _ = second.send_input(vec![
+        InputEvent::MouseMove { x: 9, y: 8 },
+        InputEvent::MouseDown(PointerButton::Left),
+    ]);
+    sees_pictures(&mut second, 20);
+
+    // Only one watches; everybody else still gets an answer meanwhile, and a
+    // wrong password is still counted.
+    let watching = std::thread::spawn(move || {
+        sees_pictures(&mut second, 100);
+        second
+    });
+    assert_eq!(
+        come(&r, PlaceWish::IfFree).err(),
+        Some(ConnectionError::InUse)
+    );
+    match connect(params(r.port, "wrong", Some(r.fingerprint.clone()))) {
+        Err(f) => assert_eq!(f.error(), ConnectionError::WrongCredentials),
+        Ok(_) => panic!("a wrong password got in"),
+    }
+    let mut second = watching.join().expect("goes on watching");
+
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut first = going_on.join().expect("the first device goes on");
+    first
+        .send_input(vec![InputEvent::MouseMove { x: 5, y: 6 }])
+        .expect("input");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let inputs = r.inputs.lock().expect("inputs").clone();
+        if inputs.contains(&Input::MoveTo { x: 5, y: 6 }) {
+            assert!(
+                !inputs.contains(&Input::MoveTo { x: 9, y: 8 }),
+                "{inputs:?}"
+            );
+            assert!(
+                !inputs.iter().any(|i| matches!(i, Input::Button { .. })),
+                "{inputs:?}"
+            );
+            break;
+        }
+        assert!(Instant::now() < deadline, "no input");
+        let _ = first.poll();
+    }
+
+    // The first one leaves: the second goes on watching, and the place is free.
+    first.disconnect();
+    let events = happened(&r, |e| *e == HostEvent::ViewerDisconnected);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| matches!(e, HostEvent::WatcherConnected { .. }))
+            .count(),
+        1,
+        "{events:?}"
+    );
+    assert!(
+        !events.contains(&HostEvent::WatcherDisconnected),
+        "{events:?}"
+    );
+    sees_pictures(&mut second, 20);
+    let mut third = come_in(&r, PlaceWish::IfFree).expect("the place is free");
+    sees_pictures(&mut third, 5);
+    sees_pictures(&mut second, 5);
+    second.disconnect();
+    happened(&r, |e| *e == HostEvent::WatcherDisconnected);
+    sees_pictures(&mut third, 5);
+    third.disconnect();
+}
+
+#[test]
+fn a_watcher_whose_line_broke_comes_back_and_stays_when_another_takes_over() {
+    let r = start();
+    let mut first = come(&r, PlaceWish::IfFree).expect("first device");
+    sees_pictures(&mut first, 1);
+    let first = std::thread::spawn(move || ends(&mut first));
+    let old = watch(&r);
+    // (All devices here have the same address, so this is the same one.)
+    let mut back = watch(&r);
+    drop(old);
+    let back = std::thread::spawn(move || {
+        sees_pictures(&mut back, 90);
+        back
+    });
+    let mut third = come_in(&r, PlaceWish::TakeOver).expect("takes over");
+    assert_eq!(
+        first.join().expect("first"),
+        Some(ConnectionError::SessionTakenOver)
+    );
+    sees_pictures(&mut third, 5);
+    let mut back = back.join().expect("goes on watching");
+    sees_pictures(&mut back, 5);
+    // Sharing stops: at once, for both.
+    let stopping = Instant::now();
+    r._host.stop();
+    assert!(stopping.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn watching_a_free_computer_is_an_ordinary_connection() {
+    let r = start();
+    let mut only = come(&r, PlaceWish::Watch).expect("comes in");
+    sees_pictures(&mut only, 3);
+    happened(&r, |e| matches!(e, HostEvent::ViewerConnected { .. }));
+    only.disconnect();
+}
+
+#[test]
+fn a_watcher_gets_the_picture_as_video_and_follows_the_screens_size() {
+    let switched = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let r = start_with(Resizable {
+        small: SyntheticSource::new(640, 480),
+        big: SyntheticSource::new(800, 600),
+        switched: Arc::clone(&switched),
+    });
+    let mut p = params_with(
+        r.port,
+        &r.password,
+        Some(r.fingerprint.clone()),
+        Quality::Video,
+    );
+    let mut first = connect(p).expect("first device");
+    sees_pictures(&mut first, 3);
+    let going_on = std::thread::spawn(move || {
+        sees_pictures(&mut first, 60);
+        first
+    });
+    p = params_with(
+        r.port,
+        &r.password,
+        Some(r.fingerprint.clone()),
+        Quality::Video,
+    );
+    p.place = PlaceWish::Watch;
+    let mut second = connect(p).expect("second device");
+    second.host_is_cipher_desk();
+    second.admitted().expect("may watch");
+    sees_pictures(&mut second, 10);
+    let first = going_on.join().expect("goes on");
+    switched.store(true, std::sync::atomic::Ordering::SeqCst);
+    let first = std::thread::spawn(move || {
+        let mut first = first;
+        while first.size() != (800, 600) {
+            let _ = first.poll();
+        }
+        sees_pictures(&mut first, 10);
+    });
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while second.size() != (800, 600) {
+        assert!(Instant::now() < deadline, "still {:?}", second.size());
+        let _ = second.poll();
+    }
+    sees_pictures(&mut second, 5);
+    first.join().expect("first");
+    second.disconnect();
 }

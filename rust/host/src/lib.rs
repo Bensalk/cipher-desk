@@ -11,7 +11,8 @@
 //!   password chosen on the "Share this screen" page (kept in the OS vault).
 //! - After 5 failed sign-ins in 10 minutes, new connections are refused for
 //!   15 minutes.
-//! - One viewer at a time; the UI shows a notice while someone is connected.
+//! - One viewer in control at a time, and one more that only watches; the UI
+//!   shows a notice while someone is connected.
 //!
 //! Screen capture and input are platform parts ([`FrameSource`], [`InputSink`]);
 //! Windows has real ones, tests use synthetic ones.
@@ -27,6 +28,7 @@ pub mod identity;
 pub mod input;
 mod limiter;
 pub mod pointer;
+mod shared;
 mod sharp;
 mod timing;
 mod video;
@@ -78,6 +80,11 @@ pub enum HostEvent {
     SignInFailed { address: String },
     /// The viewer left (or the connection ended).
     ViewerDisconnected,
+    /// Another device sees the screen too, but only watches: it can't use the
+    /// mouse, the keyboard, copy and paste or files.
+    WatcherConnected { address: String },
+    /// That device left. (It may stay after the viewer left.)
+    WatcherDisconnected,
     /// Too many wrong passwords: new connections are refused for a while.
     /// `address`: the device that is refused, or "all devices".
     LockedOut { minutes: u64, address: String },
@@ -301,8 +308,9 @@ where
 
     // "Video" picture level: only offered when this computer has an H.264
     // encoder (see video.rs); otherwise nothing changes for any viewer.
+    let has_video = video::available();
     let video_link = video::VideoLink::default();
-    let video_factory = video::available().then(|| video::VideoFactory::new(video_link.clone()));
+    let video_factory = has_video.then(|| video::VideoFactory::new(video_link.clone()));
 
     // Approval channel: the UI answers ApprovalRequested through HostHandle.
     let (approve_tx, approve_rx) = tokio::sync::mpsc::unbounded_channel::<bool>();
@@ -311,12 +319,15 @@ where
     let goes_on = Arc::new(AtomicBool::new(false));
     #[cfg(windows)]
     let clip_peer = peer.clone();
+    let screen = shared::Screen::new(source);
+    let approvals = Arc::new(tokio::sync::Mutex::new(approve_rx));
     let display = ScreenDisplay {
-        source: Arc::new(Mutex::new(source)),
+        source: Arc::new(Mutex::new(screen.in_control())),
+        watching: None,
         captures: Arc::default(),
         events: events.clone(),
         require_approval: config.require_approval,
-        approvals: Arc::new(tokio::sync::Mutex::new(approve_rx)),
+        approvals: Arc::clone(&approvals),
         peer: peer.clone(),
         viewer_size: None,
         approved_connection: None,
@@ -330,7 +341,7 @@ where
     let password = config.password;
     let second_factor = config.second_factor;
     let unblock = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (guard, door_guard) = limiter::Guard::both(limiter::Limiter::new(
+    let guard = limiter::Guard::new(limiter::Limiter::new(
         events.clone(),
         peer,
         config.tailnet_only,
@@ -376,19 +387,73 @@ where
             };
             drop(password);
             let second_factor = second_factor.map(|g| g as Arc<dyn ironrdp_server::CookieCheck>);
-            // Signs in other devices while a viewer is connected.
-            let door = others_may_take_over.then(|| {
-                let mut door = RdpServer::builder()
-                    .with_addr(SocketAddr::new(ip, port))
-                    .with_hybrid(acceptor.clone(), identity.pub_key.clone())
-                    .with_no_input()
-                    .with_display_handler(NoScreen)
-                    .with_connection_handler(Some(Box::new(door_guard)))
-                    .build();
-                door.set_cookie_check(second_factor.clone());
-                door.set_credentials(Some(credentials.clone()));
-                door
-            });
+            // Signs in other devices while a viewer is connected; one of them
+            // may watch. Each door has a thread of its own, so nobody waits
+            // for anybody else.
+            let entrance =
+                others_may_take_over.then(|| ironrdp_server::Entrance::new(Arc::new(Latecomers)));
+            let mut threads = Vec::new();
+            for door in 0..DOORS {
+                let Some((_, doors)) = &entrance else { break };
+                let doors = doors.clone();
+                let watching = Arc::new(AtomicBool::new(false));
+                let peer = limiter::Peer::default();
+                let door_guard = guard.for_door(peer.clone(), Arc::clone(&watching));
+                let video_link = video::VideoLink::default();
+                let display = ScreenDisplay {
+                    source: Arc::new(Mutex::new(screen.watching(door))),
+                    watching: Some(watching),
+                    captures: Arc::default(),
+                    events: ev.clone(),
+                    require_approval: false,
+                    approvals: Arc::clone(&approvals),
+                    peer,
+                    viewer_size: None,
+                    approved_connection: None,
+                    video: video_link.clone(),
+                    own_pointer: false,
+                    goes_on: Arc::default(),
+                    tell_version: false,
+                    moved_to: pointer::MovedTo::default(),
+                };
+                let (acceptor, pub_key) = (acceptor.clone(), identity.pub_key.clone());
+                let (second_factor, credentials) = (second_factor.clone(), credentials.clone());
+                let serve = move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build();
+                    let runtime = match runtime {
+                        Ok(runtime) => runtime,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "no answers while a viewer is connected");
+                            return;
+                        }
+                    };
+                    let factory = has_video.then(|| video::VideoFactory::new(video_link));
+                    // No input and no clipboard: whoever is here only watches.
+                    let mut server = RdpServer::builder()
+                        .with_addr(SocketAddr::new(ip, port))
+                        .with_hybrid(acceptor, pub_key)
+                        .with_no_input()
+                        .with_display_handler(display)
+                        .with_connection_handler(Some(Box::new(door_guard)))
+                        .with_gfx_factory(
+                            factory
+                                .map(|f| Box::new(f) as Box<dyn ironrdp_server::GfxServerFactory>),
+                        )
+                        .build();
+                    server.set_cookie_check(second_factor);
+                    server.set_credentials(Some(credentials));
+                    runtime.block_on(server.serve_door(&doors));
+                };
+                let started = std::thread::Builder::new()
+                    .name("cipher-desk-door".into())
+                    .spawn(serve);
+                match started {
+                    Ok(thread) => threads.push(thread),
+                    Err(e) => tracing::warn!(error = %e, "a door did not open"),
+                }
+            }
             // Built here: some server parts are not `Send`.
             let builder = RdpServer::builder()
                 .with_addr(SocketAddr::new(ip, port))
@@ -405,8 +470,8 @@ where
             let mut server = builder.build();
             server.set_cookie_check(second_factor);
             server.set_credentials(Some(credentials));
-            if let Some(door) = door {
-                server.set_door(door, Arc::new(Latecomers));
+            if let Some((entrance, _)) = entrance {
+                server.set_entrance(entrance);
             }
             runtime.block_on(async move {
                 let listener = match tokio::net::TcpListener::from_std(listener) {
@@ -432,6 +497,10 @@ where
                     _ = stopped => {}
                 }
             });
+            // (The server is gone now, and with it the entrance.)
+            for thread in threads {
+                let _ = thread.join();
+            }
         })
         .context("host thread")?;
     Ok(HostHandle {
@@ -444,22 +513,9 @@ where
     })
 }
 
-/// The door's: nothing is ever shown there, but signing in needs a size.
-struct NoScreen;
-
-#[async_trait]
-impl RdpServerDisplay for NoScreen {
-    async fn size(&mut self) -> DesktopSize {
-        DesktopSize {
-            width: 800,
-            height: 600,
-        }
-    }
-
-    async fn updates(&mut self) -> anyhow::Result<Box<dyn RdpServerDisplayUpdates>> {
-        anyhow::bail!("nothing is shown here")
-    }
-}
+/// Other devices looked after at the same time while a viewer is connected:
+/// one may watch while the next one gets its answer.
+const DOORS: usize = 2;
 
 /// What another device gets that signed in while a viewer is connected.
 struct Latecomers;
@@ -479,6 +535,7 @@ impl ironrdp_server::LatecomerPolicy for Latecomers {
 
 fn latecomer_answer(wish: Option<PlaceWish>, same_device: bool) -> LatecomerAnswer {
     match wish {
+        Some(PlaceWish::Watch) => LatecomerAnswer::Watch,
         // Its user was asked.
         Some(PlaceWish::TakeOver) => LatecomerAnswer::TakeOver,
         // Its line broke, and the old connection hasn't noticed yet.
@@ -495,6 +552,8 @@ fn latecomer_answer(wish: Option<PlaceWish>, same_device: bool) -> LatecomerAnsw
 
 struct ScreenDisplay<S: FrameSource> {
     source: Arc<Mutex<S>>,
+    /// For a door: whoever sees this only watches. Set while somebody does.
+    watching: Option<Arc<AtomicBool>>,
     /// Counts the capture threads started, so only the last one lets go of
     /// the screen when it ends.
     captures: Arc<AtomicU32>,
@@ -577,8 +636,13 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         }
         if !restarted {
             self.approved_connection = Some(connection);
-            let _ = self.events.send(HostEvent::ViewerConnected {
-                address: self.peer.ip(),
+            let address = self.peer.ip();
+            let _ = self.events.send(match &self.watching {
+                Some(watching) => {
+                    watching.store(true, Ordering::SeqCst);
+                    HostEvent::WatcherConnected { address }
+                }
+                None => HostEvent::ViewerConnected { address },
             });
         }
         let (tx, rx) = tokio::sync::mpsc::channel::<DisplayUpdate>(16);
@@ -588,6 +652,12 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         let video = self.video.clone();
         if let Some((x, y)) = rdpv_core::session::host_version_place().filter(|_| self.tell_version)
         {
+            let place = ironrdp_pdu::pointer::PointerPositionAttribute { x, y };
+            let _ = tx.try_send(DisplayUpdate::PointerPosition(place));
+        }
+        let watches = self.watching.is_some();
+        if watches {
+            let (x, y) = rdpv_core::session::WATCHING_PLACE;
             let place = ironrdp_pdu::pointer::PointerPositionAttribute { x, y };
             let _ = tx.try_send(DisplayUpdate::PointerPosition(place));
         }
@@ -609,7 +679,7 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
                     about_this_device();
                 }
                 let _line = rdpv_core::line::watch(None);
-                capture_loop(&source, &tx, size, video);
+                capture_loop(&source, &tx, size, video, watches);
                 // (A change of the screen's size starts a new thread while
                 // this one ends: the screen is in use then.)
                 if let Ok(mut s) = source.lock() {
@@ -672,9 +742,18 @@ fn capture_loop<S: FrameSource + Send>(
     tx: &tokio::sync::mpsc::Sender<DisplayUpdate>,
     size: DesktopSize,
     video: video::VideoLink,
+    watches: bool,
 ) {
-    #[cfg(windows)]
-    win::hurry_this_thread();
+    // Watching must not slow down the viewer in control.
+    let hurry = || {
+        #[cfg(windows)]
+        if !watches {
+            win::hurry_this_thread();
+        }
+    };
+    hurry();
+    // (Its lines in the log are marked.)
+    let _span = watches.then(|| tracing::info_span!("watcher").entered());
     // While video runs, a helper reads the next screen picture while the
     // last one is being encoded.
     let ahead = ahead::Ahead::default();
@@ -682,8 +761,7 @@ fn capture_loop<S: FrameSource + Send>(
         let helper = std::thread::Builder::new()
             .name("cipher-desk-capture-ahead".into())
             .spawn_scoped(scope, || {
-                #[cfg(windows)]
-                win::hurry_this_thread();
+                hurry();
                 ahead.run(|follows, on_chip| {
                     let mut s = source.lock().ok()?;
                     Some(s.next_shot(follows.then_some(CAPTURE_INTERVAL), on_chip))
@@ -694,7 +772,14 @@ fn capture_loop<S: FrameSource + Send>(
         }
         // Ends the helper however the loop ends (also on a panic).
         let _stop = StopAhead(&ahead);
-        capture_pictures(source, tx, size, video, helper.is_ok().then_some(&ahead));
+        let ahead = helper.is_ok().then_some(&ahead);
+        capture_pictures(
+            source,
+            tx,
+            size,
+            video::VideoSender::new(video, watches),
+            ahead,
+        );
     });
 }
 
@@ -714,11 +799,10 @@ fn capture_pictures<S: FrameSource + Send>(
     source: &Mutex<S>,
     tx: &tokio::sync::mpsc::Sender<DisplayUpdate>,
     mut size: DesktopSize,
-    video: video::VideoLink,
+    mut video: video::VideoSender,
     ahead: Option<&ahead::Ahead>,
 ) {
     let mut differ = frames::Differ::default();
-    let mut video = video::VideoSender::new(video);
     // True while pictures go out as video: when that stops, the usual
     // pictures restart with a whole picture.
     let mut was_video = false;
@@ -988,6 +1072,8 @@ mod tests {
         for (wish, same_device, answer) in [
             (Some(W::IfFree), false, A::InUse),
             (Some(W::IfFree), true, A::InUse),
+            (Some(W::Watch), false, A::Watch),
+            (Some(W::Watch), true, A::Watch),
             (Some(W::TakeOver), false, A::TakeOver),
             (Some(W::TakeOver), true, A::TakeOver),
             (Some(W::BackAgain), false, A::InUse),

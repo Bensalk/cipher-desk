@@ -35,6 +35,9 @@ class FakeSession implements RdpSession {
       sent.add('button $button ${down ? 'down' : 'up'} $x,$y');
 
   @override
+  void watch() => sent.add('watch');
+
+  @override
   void approveCertificate({required bool approve}) => sent.add('answer $approve');
 
   @override
@@ -353,8 +356,8 @@ void main() {
     await close(t);
   });
 
-  testWidgets('a computer in use: this device takes over only when the user says so', (t) async {
-    for (final (button, answer) in [('button-take-over', true), ('button-no-take-over', false)]) {
+  testWidgets('a computer in use: watch, take over or cancel, as the user says', (t) async {
+    Future<void> asked(String? label) async {
       api.session = FakeSession();
       await t.pumpWidget(MaterialApp(
         key: UniqueKey(),
@@ -372,15 +375,74 @@ void main() {
         ),
       ));
       await t.pump();
-      api.session.updates.add(update(UpdateKind.inUse));
+      api.session.updates.add(update(UpdateKind.inUse, label: label));
       await settle(t);
-      expect(find.textContaining('Test computer is in use by another device'), findsOneWidget);
       expect(api.session.sent, isEmpty);
+    }
+
+    for (final (button, answer) in [
+      ('button-take-over', 'answer true'),
+      ('button-no-take-over', 'answer false'),
+      ('button-watch', 'watch'),
+    ]) {
+      await asked(null);
+      expect(find.textContaining('Test computer is in use by another device'), findsOneWidget);
       await t.tap(find.byKey(Key(button)));
       await settle(t);
-      expect(api.session.sent, ['answer $answer']);
+      expect(api.session.sent, [answer]);
       await close(t);
     }
+    // Watching was tried and isn't possible.
+    await asked('no-watching');
+    expect(find.textContaining('Watching is not possible now'), findsOneWidget);
+    expect(find.byKey(const Key('button-watch')), findsNothing);
+    await t.tap(find.byKey(const Key('button-no-take-over')));
+    await settle(t);
+    await close(t);
+  });
+
+  testWidgets('while watching nothing is sent, and in control again it is', (t) async {
+    final s = await open(t);
+    expect(find.text('Watching'), findsNothing);
+    s.updates.add(update(UpdateKind.watching));
+    await settle(t);
+    expect(find.text('Watching'), findsOneWidget);
+    expect(find.textContaining('You are only watching'), findsOneWidget);
+    expect(find.byKey(const Key('button-soft-keyboard')), findsNothing);
+    s.sent.clear();
+    const at = Offset(640, 400);
+    // A tap, a long press, a drag, two fingers, a mouse and a key.
+    await t.tapAt(at);
+    await t.pump(const Duration(milliseconds: 400));
+    await t.longPressAt(at);
+    await t.dragFrom(at, const Offset(60, 40));
+    final one = await t.startGesture(at, pointer: 11);
+    final two = await t.startGesture(at + const Offset(80, 0), pointer: 12);
+    for (var i = 0; i < 5; i++) {
+      await one.moveBy(const Offset(0, 25));
+      await two.moveBy(const Offset(0, 25));
+      await t.pump();
+    }
+    await one.up();
+    await two.up();
+    final mouse = await t.startGesture(at, kind: PointerDeviceKind.mouse);
+    await mouse.moveBy(const Offset(10, 10));
+    await mouse.up();
+    await t.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await t.pump(const Duration(milliseconds: 400));
+    // (Places only count as use for the idle time; they go no further.)
+    expect(s.sent.where((e) => !e.startsWith('move')), isEmpty);
+
+    // After a reconnect this device may be in control.
+    s.updates.add(update(UpdateKind.status, label: 'Connected', connected: true));
+    await settle(t);
+    expect(find.text('Watching'), findsNothing);
+    s.sent.clear();
+    await t.tapAt(at);
+    await t.pump(const Duration(milliseconds: 400));
+    expect(s.sent.where((e) => e.startsWith('button 0')), isNotEmpty);
+    await t.pump(const Duration(seconds: 10));
+    await close(t);
   });
 
   testWidgets('the chosen view is there again next time', (t) async {

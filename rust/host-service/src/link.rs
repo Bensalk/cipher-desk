@@ -10,11 +10,12 @@
 //! The tray always starts the conversation, one line per request, one line
 //! per answer:
 //!
-//! - `POLL` → six fields separated by tabs: `online` or `connected`; `n`
+//! - `POLL` → seven fields separated by tabs: `online` or `connected`; `n`
 //!   (> 0 means "please send the files copied right now, as answer number
 //!   `n`"); who is connected (device name and address, or `-`); how many
-//!   wrong sign-ins so far; who made the last one (or `-`); and who is
-//!   blocked right now after too many wrong passwords (or `-`).
+//!   wrong sign-ins so far; who made the last one (or `-`); who is
+//!   blocked right now after too many wrong passwords (or `-`); and who only
+//!   watches (or `-`).
 //! - `FILES <n>` then the paths, each after a tab → `ok`. (Tabs cannot appear
 //!   in Windows file names.)
 //! - `OFFLINE` → `ok`, then the worker ends and the service keeps sharing off
@@ -89,12 +90,16 @@ fn epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// The place of the device that only watches, after those of the listeners.
+pub const WATCHER: u32 = 2;
+
 /// The worker's side: what it tells the tray, and the tray's answers.
 #[derive(Default)]
 pub struct Link {
     viewers: AtomicU32,
-    /// Who is connected on each listener (device name and address).
-    who: Mutex<[Option<String>; 2]>,
+    /// Who is connected on each listener, and who watches ([`WATCHER`]):
+    /// device name and address.
+    who: Mutex<[Option<String>; 3]>,
     /// Wrong sign-ins seen by this worker, and who made the last one.
     failures: Mutex<(u64, String)>,
     /// Who was last blocked after too many wrong passwords, and until when.
@@ -115,7 +120,8 @@ struct Ask {
 }
 
 impl Link {
-    /// `door`: which listener (0 or 1); each serves one viewer at a time.
+    /// `door`: which listener (0 or 1), each with one viewer at a time, or
+    /// [`WATCHER`].
     /// `who`: the device name and address, for the tray icon.
     pub fn viewer_connected(&self, door: u32, who: String) {
         if let Ok(mut w) = self.who.lock() {
@@ -227,12 +233,11 @@ impl Link {
                 "online"
             };
             let want = self.ask.lock().map(|a| a.want).unwrap_or(0);
-            let who = self
+            let (who, watching) = self
                 .who
                 .lock()
-                .ok()
-                .and_then(|w| w.iter().flatten().next().cloned())
-                .unwrap_or_else(|| "-".into());
+                .map(|w| (w[0].clone().or_else(|| w[1].clone()), w[2].clone()))
+                .unwrap_or_default();
             let (count, last) = self
                 .failures
                 .lock()
@@ -250,10 +255,11 @@ impl Link {
             let blocked = self.blocked_now().unwrap_or_else(|| "-".into());
             return (
                 format!(
-                    "{state}\t{want}\t{}\t{count}\t{}\t{}",
-                    clean(&who),
+                    "{state}\t{want}\t{}\t{count}\t{}\t{}\t{}",
+                    clean(who.as_deref().unwrap_or("-")),
                     clean(&last),
-                    clean(&blocked)
+                    clean(&blocked),
+                    clean(watching.as_deref().unwrap_or("-"))
                 ),
                 None,
             );
@@ -436,6 +442,8 @@ pub struct Report {
     pub want: u64,
     /// Who is connected: device name and address.
     pub who: Option<String>,
+    /// Who only watches.
+    pub watching: Option<String>,
     /// Wrong sign-ins seen since the worker started.
     pub failures: u64,
     /// Who made the last wrong sign-in.
@@ -503,10 +511,12 @@ impl Client {
         let failures = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
         let last_failure = field(parts.next());
         let blocked = field(parts.next());
+        let watching = field(parts.next());
         Ok(Report {
             status,
             want,
             who,
+            watching,
             failures,
             last_failure,
             blocked,

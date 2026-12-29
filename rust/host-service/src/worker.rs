@@ -56,6 +56,7 @@ const TRUST_CHECK: Duration = Duration::from_secs(2);
 struct Trust {
     gate: std::sync::Arc<rdpv_host::totp::Gate>,
     with_password: Option<String>,
+    watching: Option<String>,
     /// The address, and whether it was always allowed at some time since it
     /// came (else the person here let it in just this once).
     asked: Option<(String, bool)>,
@@ -70,15 +71,20 @@ impl Trust {
         }
     }
 
-    /// The listener whose viewer is not trusted any more, if any.
-    fn lost(&mut self) -> Option<Door> {
+    /// Whose place it is that is not trusted any more, if any (see
+    /// [`crate::link::Link::viewer_disconnected`]), and how it came in.
+    fn lost(&mut self) -> Option<(u32, Door)> {
         if self.checked.elapsed() < TRUST_CHECK {
             return None;
         }
         self.checked = std::time::Instant::now();
-        if let Some(address) = &self.with_password {
-            if self.gate.was_forgotten(address) {
-                return Some(Door::Password);
+        let places = [
+            (Door::Password as u32, &self.with_password),
+            (crate::link::WATCHER, &self.watching),
+        ];
+        for (place, address) in places {
+            if address.as_ref().is_some_and(|a| self.gate.was_forgotten(a)) {
+                return Some((place, Door::Password));
             }
         }
         if let Some((address, was_allowed)) = &mut self.asked {
@@ -86,7 +92,7 @@ impl Trust {
             if let Ok(list) = crate::config::allowed_devices() {
                 let allowed = list.iter().any(|d| d.address == *address);
                 if *was_allowed && !allowed {
-                    return Some(Door::Ask);
+                    return Some((Door::Ask as u32, Door::Ask));
                 }
                 *was_allowed |= allowed;
             }
@@ -135,6 +141,7 @@ pub fn run() -> anyhow::Result<()> {
     let mut trust = Trust {
         gate: std::sync::Arc::clone(&gate),
         with_password: None,
+        watching: None,
         asked: None,
         checked: std::time::Instant::now(),
     };
@@ -201,12 +208,12 @@ pub fn run() -> anyhow::Result<()> {
 
     // Stay alive, logging what happens, until the service ends this process.
     loop {
-        if let Some(door) = trust.lost() {
+        if let Some((place, door)) = trust.lost() {
             tracing::info!(
                 ?door,
                 "the connected device was removed from the trusted ones"
             );
-            if let Some(who) = link.viewer_disconnected(door as u32) {
+            if let Some(who) = link.viewer_disconnected(place) {
                 let time = crate::history::local_time();
                 crate::history::record(&time, "Disconnected (removed)", &who, door.label());
             }
@@ -238,6 +245,26 @@ pub fn run() -> anyhow::Result<()> {
                     tracing::info!(?door, "viewer disconnected");
                     let time = crate::history::local_time();
                     crate::history::record(&time, "Disconnected", &who, door.label());
+                }
+            }
+            Ok((door, HostEvent::WatcherConnected { address })) => {
+                tracing::info!(?door, %address, "a second device watches");
+                let time = crate::history::local_time();
+                link.viewer_connected(crate::link::WATCHER, address.clone());
+                trust.watching = Some(address.clone());
+                let link = std::sync::Arc::clone(&link);
+                std::thread::spawn(move || {
+                    let who = who_is(&address);
+                    link.viewer_named(crate::link::WATCHER, &address, who.clone());
+                    crate::history::record(&time, "Watching", &who, door.label());
+                });
+            }
+            Ok((door, HostEvent::WatcherDisconnected)) => {
+                trust.watching = None;
+                if let Some(who) = link.viewer_disconnected(crate::link::WATCHER) {
+                    tracing::info!(?door, "the second device left");
+                    let time = crate::history::local_time();
+                    crate::history::record(&time, "Stopped watching", &who, door.label());
                 }
             }
             Ok((door, HostEvent::SignInFailed { address })) => {

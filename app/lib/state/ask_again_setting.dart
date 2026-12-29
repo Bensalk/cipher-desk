@@ -37,20 +37,74 @@ bool saveAskAgainSeconds(String path, int seconds) {
   }
 }
 
-/// When the person was confirmed last. Only in memory, so the app asks again
-/// after it was closed.
+/// One moment on this PC.
+class PcTime {
+  const PcTime({required this.clock, required this.running, required this.signIn});
+
+  /// The PC's clock, and how long it has been running (both milliseconds;
+  /// the second also counts while it sleeps and can't be changed by hand).
+  final int clock;
+  final int running;
+
+  /// Which sign-in to Windows this is.
+  final int signIn;
+}
+
+/// When Windows Hello said yes last. Only that moment is written down (never a
+/// PIN or password), so that it still counts after the app was closed. After a
+/// restart, a new sign-in or a change of the clock it doesn't count any more.
 class LastConfirmed {
-  /// [clock] counts the time (it runs from the start).
-  LastConfirmed([Stopwatch? clock]) : _clock = clock ?? (Stopwatch()..start());
+  LastConfirmed(this._now);
 
-  final Stopwatch _clock;
-  Duration? _at;
+  final PcTime? Function() _now;
 
-  void now() => _at = _clock.elapsed;
+  /// The file for it. Without one it is only kept while the app runs.
+  String? path;
+  PcTime? _at;
+
+  /// The clock is corrected a little now and then.
+  static const _clockMayDiffer = 2 * 60 * 1000;
+
+  void now() {
+    final at = _at = _now();
+    final path = this.path;
+    if (path == null) return;
+    try {
+      if (at == null) {
+        final file = File(path);
+        if (file.existsSync()) file.deleteSync();
+        return;
+      }
+      File(path).writeAsStringSync(
+        jsonEncode({'clock': at.clock, 'running': at.running, 'sign_in': at.signIn}),
+      );
+    } on FileSystemException {
+      // Then it asks again after the app was closed.
+    }
+  }
+
+  PcTime? _saved() {
+    final path = this.path;
+    if (path == null) return null;
+    try {
+      final data = jsonDecode(File(path).readAsStringSync());
+      if (data case {'clock': final int clock, 'running': final int running, 'sign_in': final int signIn}) {
+        return PcTime(clock: clock, running: running, signIn: signIn);
+      }
+    } on Object {
+      // Missing or damaged: ask.
+    }
+    return null;
+  }
 
   /// Whether that was less than [lasts] ago.
   bool within(Duration lasts) {
-    final at = _at;
-    return at != null && _clock.elapsed - at < lasts;
+    if (lasts <= Duration.zero) return false;
+    final at = _at ?? _saved();
+    final now = _now();
+    if (at == null || now == null || at.signIn != now.signIn) return false;
+    final since = now.running - at.running;
+    final byClock = now.clock - at.clock;
+    return since >= 0 && since < lasts.inMilliseconds && (byClock - since).abs() < _clockMayDiffer;
   }
 }

@@ -2,6 +2,15 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.72 (29 Dec 2026) — test build
+
+### Added
+- **Watch** (Share screen with the password): if another device is connected to the shared computer, you can now also watch. You see the screen while the other device stays in control and goes on as before; your mouse, keyboard, copy and paste and files do nothing there. One device can watch at a time. The shared computer shows who watches, and its history lists it. The shared computer and the watching device need this version (press Update on the sharing PC).
+
+### Changed
+- **Windows: the time before Windows Hello is asked again now goes on while Cipher Desk is closed.** After a restart, a new sign-in to Windows or a change of the clock it asks once again. Only the time is saved, never a PIN or password.
+- Several devices that connect to a computer in use get their answer at the same time instead of one after the other.
+
 ## v1.2.71 (29 Dec 2026) — test build
 
 ### Changed

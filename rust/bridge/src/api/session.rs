@@ -9,6 +9,7 @@
 //! which must present the same trusted certificate. It never retries after a
 //! password, account or certificate problem (SA-8).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
@@ -74,10 +75,15 @@ pub enum UpdateKind {
     /// Share screen: the computer has an older Cipher Desk than this device;
     /// `text` = its version, if it said so.
     OlderHost,
-    /// Share screen: another device is connected to this computer, which this
-    /// one may take over: ask the user, then call
-    /// [`RdpSession::approve_certificate`] with the answer.
+    /// Share screen: another device is connected to this computer. Ask the user
+    /// whether to take over or to watch, then call
+    /// [`RdpSession::approve_certificate`] with the answer, or
+    /// [`RdpSession::watch`]. With `label` "no-watching" that was tried, and
+    /// isn't possible now.
     InUse,
+    /// Share screen: this device only watches since the last `Status` with
+    /// `connected`; what it sends goes nowhere.
+    Watching,
 }
 
 /// Something the UI should show. Only the fields named for its `kind` are set.
@@ -254,6 +260,7 @@ enum Command {
     SendFiles(Vec<String>),
     CancelIncomingFiles,
     ApproveCertificate(bool),
+    Watch,
     /// End the session: `None` = the user disconnected; otherwise the reason
     /// shown (e.g. the Android background grace period ended).
     Disconnect(Option<ConnectionError>),
@@ -550,6 +557,12 @@ impl RdpSession {
         let _ = self.tx.send(Command::ApproveCertificate(approve));
     }
 
+    /// Answers [`UpdateKind::InUse`]: only watch, beside the other device.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn watch(&self) {
+        let _ = self.tx.send(Command::Watch);
+    }
+
     /// Disconnects politely.
     #[flutter_rust_bridge::frb(sync)]
     pub fn disconnect(&self) {
@@ -820,6 +833,7 @@ fn run(
                 idle,
                 policy.max_auto_reconnects,
                 false,
+                &AtomicBool::new(false),
             ),
             Err(f) => fail(f.error()),
         };
@@ -884,31 +898,42 @@ fn run(
             Ok(s) => break s,
             Err(ConnectFailure::Failed(ConnectionError::InUse)) => {
                 send(SessionUpdate::status("In use by another device", false));
-                send(SessionUpdate::new(UpdateKind::InUse));
-                match wait_for_approval(rx) {
-                    Some(true) => {}
-                    Some(false) => return fail(ConnectionError::InUse),
+                send(SessionUpdate {
+                    label: (place == PlaceWish::Watch).then(|| "no-watching".to_owned()),
+                    ..SessionUpdate::new(UpdateKind::InUse)
+                });
+                match wait_for_answer(rx) {
+                    Some(Answer::Yes) => {
+                        tracing::info!("taking over from the other device");
+                        place = PlaceWish::TakeOver;
+                        send(SessionUpdate::status("Taking over…", false));
+                    }
+                    Some(Answer::Watch) => {
+                        tracing::info!("watching beside the other device");
+                        place = PlaceWish::Watch;
+                        send(SessionUpdate::status("Connecting…", false));
+                    }
+                    Some(Answer::No) => return fail(ConnectionError::InUse),
                     None => {
                         send(SessionUpdate::ended(None));
                         return;
                     }
                 }
-                tracing::info!("taking over from the other device");
-                place = PlaceWish::TakeOver;
-                send(SessionUpdate::status("Taking over…", false));
             }
             Err(ConnectFailure::CertificateNeedsApproval { fingerprint }) => {
                 send(SessionUpdate::status("Check computer identity", false));
                 send(SessionUpdate::approval(fingerprint.clone()));
-                match wait_for_approval(rx) {
-                    Some(true) => {
+                match wait_for_answer(rx) {
+                    Some(Answer::Yes) => {
                         if pins.pin(&key, &fingerprint).is_err() {
                             return fail(ConnectionError::Unexpected);
                         }
                         pin = Some(fingerprint);
                         send(SessionUpdate::status("Connecting…", false));
                     }
-                    Some(false) => return fail(ConnectionError::CertificateRejected),
+                    Some(Answer::No | Answer::Watch) => {
+                        return fail(ConnectionError::CertificateRejected)
+                    }
                     None => {
                         send(SessionUpdate::ended(None));
                         return;
@@ -922,8 +947,15 @@ fn run(
             Err(ConnectFailure::Failed(e)) => return fail(e),
         }
     };
-    let connect_again =
-        || connect(pin.clone(), PlaceWish::BackAgain).map(|s| Remote::Rdp(Box::new(s)));
+    let watching = AtomicBool::new(false);
+    let connect_again = || {
+        let place = if watching.load(Ordering::SeqCst) {
+            PlaceWish::Watch
+        } else {
+            PlaceWish::BackAgain
+        };
+        connect(pin.clone(), place).map(|s| Remote::Rdp(Box::new(s)))
+    };
     keep_running(
         Remote::Rdp(Box::new(session)),
         &connect_again,
@@ -932,6 +964,7 @@ fn run(
         idle,
         policy.max_auto_reconnects,
         *chip_colours,
+        &watching,
     );
 }
 
@@ -947,7 +980,13 @@ fn in_turn<S>(mut connect: impl FnMut() -> Result<S, ConnectFailure>) -> Result<
     connect()
 }
 
-/// Runs a session until it ends, reconnecting after network drops.
+/// A device that only watched comes back this much later: if the shared
+/// computer's own line broke, the device in control gets its place first.
+const WATCHER_COMES_LATER: Duration = Duration::from_secs(3);
+
+/// Runs a session until it ends, reconnecting after network drops. `watching`
+/// is set while this device only watches.
+#[allow(clippy::too_many_arguments)]
 fn keep_running(
     mut session: Remote,
     connect_again: &dyn Fn() -> Result<Remote, ConnectFailure>,
@@ -956,23 +995,25 @@ fn keep_running(
     idle: Option<Duration>,
     max_reconnects: u8,
     chip_colours: bool,
+    watching: &AtomicBool,
 ) {
+    let delay = |attempt| {
+        let later = if watching.load(Ordering::SeqCst) {
+            WATCHER_COMES_LATER
+        } else {
+            Duration::ZERO
+        };
+        ConnectionError::reconnect_delay(attempt) + later
+    };
     loop {
-        match drive(session, send, rx, idle, chip_colours) {
+        match drive(session, send, rx, idle, chip_colours, watching) {
             Drive::Ended(err) => {
                 send(SessionUpdate::ended(err));
                 return;
             }
             Drive::UiGone => return,
             Drive::Lost(err) => {
-                match reconnect(
-                    connect_again,
-                    send,
-                    rx,
-                    max_reconnects,
-                    &ConnectionError::reconnect_delay,
-                    err,
-                ) {
+                match reconnect(connect_again, send, rx, max_reconnects, &delay, err) {
                     Reconnect::Connected(s) => session = *s,
                     Reconnect::Stopped => return,
                 }
@@ -1084,11 +1125,21 @@ fn pending_disconnect(rx: &Receiver<Command>) -> Option<Option<ConnectionError>>
     }
 }
 
+/// The user's answer to a question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Yes,
+    No,
+    Watch,
+}
+
 /// Waits for the user's answer. `None` means disconnect was requested.
-fn wait_for_approval(rx: &Receiver<Command>) -> Option<bool> {
+fn wait_for_answer(rx: &Receiver<Command>) -> Option<Answer> {
     loop {
         match rx.recv() {
-            Ok(Command::ApproveCertificate(a)) => return Some(a),
+            Ok(Command::ApproveCertificate(true)) => return Some(Answer::Yes),
+            Ok(Command::ApproveCertificate(false)) => return Some(Answer::No),
+            Ok(Command::Watch) => return Some(Answer::Watch),
             Ok(Command::Disconnect(_)) | Err(_) => return None,
             // Input, clipboard and file offers before the session exists are dropped.
             Ok(
@@ -1107,6 +1158,7 @@ fn drive(
     rx: &Receiver<Command>,
     idle_limit: Option<Duration>,
     chip_colours: bool,
+    watching: &AtomicBool,
 ) -> Drive {
     // Updates go to the screen from a helper thread, in order, so this loop
     // never waits while a big picture is handed over: it goes straight back
@@ -1156,7 +1208,7 @@ fn drive(
             });
         if helper.is_err() {
             // No helper thread: hand over directly, as before.
-            return drive_loop(s, send, None, rx, idle_limit, &busy, false);
+            return drive_loop(s, send, None, rx, idle_limit, &busy, false, watching);
         }
         let queue = |handover: Handover| {
             !gone.load(std::sync::atomic::Ordering::Acquire) && tx.send(handover).is_ok()
@@ -1171,6 +1223,7 @@ fn drive(
             idle_limit,
             &busy,
             chip_colours,
+            watching,
         );
         drop(tx);
         out
@@ -1289,6 +1342,7 @@ impl InputTiming {
 /// The session loop of [`drive`]: `send` passes updates on in order,
 /// `frame` (when there is a helper thread) passes on a screen picture and
 /// marks `busy` until the helper has handed it over.
+#[allow(clippy::too_many_arguments)]
 fn drive_loop(
     mut s: Remote,
     send: Send<'_>,
@@ -1297,7 +1351,10 @@ fn drive_loop(
     idle_limit: Option<Duration>,
     busy: &std::sync::atomic::AtomicBool,
     in_parts: bool,
+    watching: &AtomicBool,
 ) -> Drive {
+    // (Told right after the start.)
+    watching.store(false, Ordering::SeqCst);
     let (w, h) = s.size();
     send(SessionUpdate::resized(w, h));
     if !send(SessionUpdate::status("Connected", true)) {
@@ -1343,10 +1400,16 @@ fn drive_loop(
                 Ok(Command::Input(events, made)) => {
                     input_timing.add(made.elapsed());
                     last_input = std::time::Instant::now();
+                    if watching.load(Ordering::SeqCst) {
+                        continue;
+                    }
                     if let Err(e) = s.send_input(events) {
                         return ended(e);
                     }
                 }
+                // Nothing goes there while this device only watches.
+                Ok(Command::OfferClipboard(_) | Command::SendFiles(_))
+                    if watching.load(Ordering::SeqCst) => {}
                 Ok(Command::OfferClipboard(text)) => {
                     // Copying on this device is not user input to the session.
                     if let Err(e) = s.offer_local_clipboard(text) {
@@ -1363,7 +1426,7 @@ fn drive_loop(
                         send(SessionUpdate::new(UpdateKind::FilesCancelled));
                     }
                 }
-                Ok(Command::ApproveCertificate(_)) => {}
+                Ok(Command::ApproveCertificate(_) | Command::Watch) => {}
                 Ok(Command::Disconnect(reason)) => {
                     s.disconnect();
                     return Drive::Ended(reason);
@@ -1476,6 +1539,12 @@ fn drive_loop(
                         y,
                         ..SessionUpdate::new(UpdateKind::PointerAt)
                     });
+                }
+                SessionEvent::Watching => {
+                    if !watching.swap(true, Ordering::SeqCst) {
+                        tracing::info!("this device only watches");
+                    }
+                    send(SessionUpdate::new(UpdateKind::Watching));
                 }
                 SessionEvent::OlderHost { version } => {
                     send(SessionUpdate {

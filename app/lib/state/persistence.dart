@@ -24,6 +24,7 @@ class AppPaths {
   String get settings => '$dir${Platform.pathSeparator}settings.json';
   String get pins => '$dir${Platform.pathSeparator}certificate_pins.json';
   String get askAgain => '$dir${Platform.pathSeparator}ask_again.json';
+  String get lastConfirmed => '$dir${Platform.pathSeparator}last_confirmed.json';
   String get touchPointer => '$dir${Platform.pathSeparator}touch_pointer.json';
   String get views => '$dir${Platform.pathSeparator}views.json';
   String get received => '$dir${Platform.pathSeparator}received.json';
@@ -176,6 +177,7 @@ class SettingsPersistence {
     settings.loadTouchPointer(loadTouchPointerSize(paths.touchPointer));
     _savedTouchPointer = settings.touchPointer;
     settings.loadAskAgain(loadAskAgainSeconds(paths.askAgain));
+    PasswordVault.rememberConfirmedIn(paths.lastConfirmed);
     _savedAskAgain = settings.askAgainSeconds;
     settings.addListener(() {
       if (!save()) onSaveFailed?.call();

@@ -17,9 +17,12 @@ enum RdpConnectionState {
 
 /// Small coloured indicator of the connection state.
 class StatusChip extends StatelessWidget {
-  const StatusChip({super.key, required this.state});
+  const StatusChip({super.key, required this.state, this.watching = false});
 
   final RdpConnectionState state;
+
+  /// Connected, but another device is in control.
+  final bool watching;
 
   @override
   Widget build(BuildContext context) {
@@ -30,11 +33,13 @@ class StatusChip extends StatelessWidget {
       RdpConnectionState.checkIdentity => (scheme.tertiaryContainer, scheme.onTertiaryContainer),
       _ => (scheme.surfaceContainerHighest, scheme.onSurfaceVariant),
     };
+    final watches = watching && state == RdpConnectionState.connected;
+    final label = watches ? 'Watching' : state.label;
     return Semantics(
-      label: 'Connection status: ${state.label}',
+      label: 'Connection status: $label',
       child: Chip(
-        avatar: Icon(state.icon, size: 18, color: fg),
-        label: Text(state.label, style: TextStyle(color: fg)),
+        avatar: Icon(watches ? Icons.visibility_outlined : state.icon, size: 18, color: fg),
+        label: Text(label, style: TextStyle(color: fg)),
         backgroundColor: bg,
         side: BorderSide.none,
       ),

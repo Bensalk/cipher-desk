@@ -263,6 +263,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   /// The pointer shape for a real mouse over the picture.
   MouseCursor _mouseCursor(Size box) {
+    // The other device's pointer is drawn; this one is only this mouse.
+    if (_watching) return SystemMouseCursors.basic;
     switch (_remotePointer.look) {
       case PointerLook.unknown:
         return MouseCursor.defer;
@@ -337,6 +339,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// One finger on the picture: the pointer goes under it. Two fingers (pinch
   /// or scroll): none.
   void _spotFromFinger(PointerEvent e, Size box) {
+    if (_watching) return;
     if (!_touchKinds.contains(e.kind)) return;
     if (_touches != 1 || _pinched) {
       if (_spot.hideAt != null) {
@@ -514,7 +517,28 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   final List<String> _receivedBatch = [];
   DateTime? _lastReceived;
   Timer? _receivedBatchTimer;
+
+  /// Another device is in control; this one only sees the screen.
+  bool _watching = false;
+  DateTime? _watchTold;
+
+  /// Says why nothing happens there, now and then. (A mouse place, which goes
+  /// no further, counts as use for the idle time.)
+  void _onlyWatching((int, int)? at) {
+    if (at != null) _session.mouseMove(x: at.$1, y: at.$2);
+    final now = DateTime.now();
+    final told = _watchTold;
+    if (told != null && now.difference(told) < const Duration(seconds: 10)) return;
+    _watchTold = now;
+    _notice(const SnackBar(
+      key: Key('only-watching'),
+      content: Text('You are only watching: another device is in control.'),
+      duration: Duration(seconds: 4),
+    ));
+  }
+
   bool get _sendsClipboard =>
+      !_watching &&
       widget.profile.method.supportsClipboard &&
       (widget.profile.clipboardMode == ClipboardMode.both ||
       widget.profile.clipboardMode == ClipboardMode.toRemoteOnly);
@@ -875,6 +899,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
               : (_statusLabel.startsWith('Check')
                   ? RdpConnectionState.checkIdentity
                   : RdpConnectionState.connecting);
+          _watching = false; // else it is told next
         });
         if (u.connected) {
           if (_isAndroid) {
@@ -905,7 +930,19 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       case UpdateKind.certificateApproval:
         _askApproval(u.fingerprint ?? '');
       case UpdateKind.inUse:
-        _askTakeOver();
+        _askTakeOver(mayWatch: u.label != 'no-watching');
+      case UpdateKind.watching:
+        if (_watching) return;
+        _clipTimer?.cancel();
+        _heldModifiers.clear();
+        _dragging = false;
+        _setSoftKeyboard(false);
+        setState(() {
+          _builtInKeyboard = false;
+          _watching = true;
+        });
+        _watchTold = null;
+        _onlyWatching(null);
       case UpdateKind.certificateChanged:
         setState(() => _changedFingerprints = (u.pinned ?? '', u.fingerprint ?? ''));
       case UpdateKind.resized:
@@ -1310,32 +1347,48 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _session.approveCertificate(approve: approve ?? false);
   }
 
-  /// Another device is connected to the shared computer.
-  Future<void> _askTakeOver() async {
+  /// Another device is connected to the shared computer. [mayWatch]: false
+  /// when that was tried and isn't possible.
+  Future<void> _askTakeOver({required bool mayWatch}) async {
     if (!mounted) return;
-    final yes = await showDialog<bool>(
+    final choice = await showDialog<_InUseChoice>(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         icon: const Icon(Icons.devices_other_outlined),
         title: const Text('Computer in use'),
-        content: Text('${widget.profile.displayName} is in use by another device. If you take over, '
-            'that device is disconnected.'),
+        content: Text(mayWatch
+            ? '${widget.profile.displayName} is in use by another device.\n\n'
+                'Watch: you only see the screen, and that device stays in control.\n\n'
+                'Take over: that device is disconnected.'
+            : 'Watching is not possible now: another device is watching already, or '
+                '${widget.profile.displayName} has an older Cipher Desk.\n\n'
+                'Take over: the device in control is disconnected.'),
         actions: [
           TextButton(
             key: const Key('button-no-take-over'),
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx, _InUseChoice.cancel),
             child: const Text('Cancel'),
           ),
+          if (mayWatch)
+            FilledButton.tonal(
+              key: const Key('button-watch'),
+              onPressed: () => Navigator.pop(ctx, _InUseChoice.watch),
+              child: const Text('Watch'),
+            ),
           FilledButton(
             key: const Key('button-take-over'),
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: () => Navigator.pop(ctx, _InUseChoice.takeOver),
             child: const Text('Take over'),
           ),
         ],
       ),
     );
-    _session.approveCertificate(approve: yes ?? false);
+    if (choice == _InUseChoice.watch) {
+      _session.watch();
+    } else {
+      _session.approveCertificate(approve: choice == _InUseChoice.takeOver);
+    }
   }
 
   /// After a certificate change: the user has checked the new fingerprint on
@@ -1495,7 +1548,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     _dragging = false;
     if (d.pointerCount >= 2) _pinched = true;
     _taps.reset();
-    if (d.pointerCount == 1 && !_pinched) {
+    if (d.pointerCount == 1 && !_pinched && !_watching) {
       final p = _toRemote(d.localFocalPoint, box);
       if (p != null) {
         _diag('drag started at ${p.$1},${p.$2}');
@@ -1512,7 +1565,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       if (_dragging) _endDrag(box, d.localFocalPoint);
       if (_twoFinger == _TwoFinger.undecided) {
         _scrollRest += d.focalPointDelta.dy;
-        if ((d.scale - 1).abs() > 0.08) {
+        if (_watching || (d.scale - 1).abs() > 0.08) {
           _twoFinger = _TwoFinger.zoom;
           // Zoom from here, so the view does not jump.
           _startZoom = _zoom;
@@ -1603,6 +1656,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     if (down == null) _followMouse(e.localPosition, box);
     final p = _toRemote(e.localPosition, box);
     if (p == null) return;
+    if (_watching) {
+      if (down == true) _onlyWatching(p);
+      return;
+    }
     if (down == null) {
       _session.mouseMove(x: p.$1, y: p.$2);
     } else if (down) {
@@ -1618,6 +1675,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   void _touchClick(Offset local, Size box, int button) {
     var p = _toRemote(local, box);
     if (p == null) return;
+    if (_watching) return _onlyWatching(p);
     if (button == 0) {
       final t = _taps.place(
         localX: local.dx,
@@ -1646,6 +1704,10 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     if (_ended) return KeyEventResult.ignored;
     final sc = scancodeFor(e.physicalKey);
     if (sc == null) return KeyEventResult.ignored;
+    if (_watching) {
+      if (e is KeyDownEvent) _onlyWatching(null);
+      return KeyEventResult.handled;
+    }
     final down = e is KeyDownEvent || e is KeyRepeatEvent;
     if (e is KeyDownEvent) _screenStats.keyDown(DateTime.now());
     var code = sc.code;
@@ -1952,7 +2014,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                 _spotLifted(e);
               },
               onPointerSignal: (e) {
-                if (e is PointerScrollEvent && e.scrollDelta.dy != 0) {
+                if (e is PointerScrollEvent && e.scrollDelta.dy != 0 && !_watching) {
                   _session.wheel(vertical: true, delta: e.scrollDelta.dy > 0 ? -120 : 120);
                 }
               },
@@ -2280,12 +2342,18 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
               key: const Key('button-send-file'),
               tooltip: _sendsClipboard
                   ? 'Send a file to the remote computer'
+                  : _watching
+                  ? 'Send a file (not while you only watch)'
                   : 'Send a file (off: Copy and paste is off for this connection)',
               icon: Icon(
                 Icons.upload_file_outlined,
                 color: _sendsClipboard ? null : Theme.of(context).disabledColor,
               ),
-              onPressed: _sendsClipboard ? _sendFiles : _explainSendOff,
+              onPressed: _sendsClipboard
+                  ? _sendFiles
+                  : _watching
+                  ? null
+                  : _explainSendOff,
             ),
             IconButton(
               key: const Key('button-received-session'),
@@ -2353,7 +2421,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             _viewMenu(),
             if (widget.profile.method != ConnectionMethod.vnc && widget.onQualityChanged != null)
               _qualityMenu(),
-            _softKeyboardButton(),
+            if (!_watching) _softKeyboardButton(),
             // Phones have no room in the top bar; there it is in the keys panel.
             if (!_isAndroid)
               IconButton(
@@ -2369,7 +2437,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
               onPressed: () => _setImmersive(true),
             ),
           ],
-          if (widget.profile.clipboardEnabled && _state == RdpConnectionState.connected)
+          if (widget.profile.clipboardEnabled && !_watching && _state == RdpConnectionState.connected)
             Tooltip(
               message: switch (widget.profile.clipboardMode) {
                 ClipboardMode.toRemoteOnly => 'Clipboard sharing on: this device → remote only',
@@ -2384,7 +2452,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           if (_videoNote != null && _state == RdpConnectionState.connected) _videoIndicator(_videoNote!),
           Padding(
             padding: const EdgeInsets.only(right: 8),
-            child: StatusChip(state: _state),
+            child: StatusChip(state: _state, watching: _watching),
           ),
           if (!_ended)
             IconButton(
@@ -2508,7 +2576,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     _viewMenu(),
-                                    _softKeyboardButton(),
+                                    if (!_watching) _softKeyboardButton(),
                                     IconButton(
                                       key: const Key('button-exit-fullscreen'),
                                       tooltip: 'Exit full screen',
@@ -2547,6 +2615,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     );
   }
 }
+
+/// The answer when another device is connected.
+enum _InUseChoice { cancel, watch, takeOver }
 
 enum _TwoFinger { undecided, zoom, scroll }
 

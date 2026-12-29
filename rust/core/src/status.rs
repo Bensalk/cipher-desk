@@ -129,7 +129,7 @@ impl ConnectionError {
             Self::RemoteDesktopUnavailable => "Remote Desktop needs Windows Pro, Enterprise or Education, with Remote Desktop turned on in Settings.",
             Self::DisconnectedByHost => "The session was ended on the remote computer. You can reconnect.",
             Self::SessionTakenOver => "Another device or person connected to that computer, which ended this session. You can reconnect to take it back.",
-            Self::InUse => "Another device is connected to that computer. Reconnect if you want to take over.",
+            Self::InUse => "Another device is connected to that computer. Reconnect if you want to watch or take over.",
             Self::FreeNow => "The other device was disconnected. Connect again.",
             Self::AccessDeclined => "The person at that computer refused the connection, or nobody answered in time. You can ask again.",
             Self::CodeNeeded => "That computer uses two-step verification. Enter the 6-digit code from your authenticator app (Google Authenticator). If you entered one, it was wrong or too old: try the new code.",

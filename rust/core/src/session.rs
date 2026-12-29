@@ -106,6 +106,8 @@ pub enum PlaceWish {
     TakeOver,
     /// This device's own place, after its line broke.
     BackAgain,
+    /// Only to see the screen, beside the other device.
+    Watch,
 }
 
 impl PlaceWish {
@@ -116,6 +118,7 @@ impl PlaceWish {
             Self::IfFree => 0,
             Self::TakeOver => 1 << 20,
             Self::BackAgain => 1 << 21,
+            Self::Watch => 1 << 22,
         }
     }
 }
@@ -124,13 +127,14 @@ impl PlaceWish {
 /// is connected; `None`: it can't say (before build 1269, or another program).
 #[must_use]
 pub fn place_wish(client_name: &str, client_build: u32) -> Option<PlaceWish> {
-    let marks = PlaceWish::TakeOver.mark() | PlaceWish::BackAgain.mark();
+    let marks = PlaceWish::TakeOver.mark() | PlaceWish::BackAgain.mark() | PlaceWish::Watch.mark();
     if client_name != CLIENT_NAME || (client_build & !marks) < 1269 {
         return None;
     }
     Some(match client_build & marks {
         0 => PlaceWish::IfFree,
         m if m == PlaceWish::TakeOver.mark() => PlaceWish::TakeOver,
+        m if m == PlaceWish::Watch.mark() => PlaceWish::Watch,
         _ => PlaceWish::BackAgain,
     })
 }
@@ -196,6 +200,8 @@ pub enum SessionEvent {
     Pointer(PointerShape),
     /// The remote mouse pointer was moved by the remote computer.
     PointerAt { x: u16, y: u16 },
+    /// Share screen: this device only watches; another one is in control.
+    Watching,
     /// The host is a Cipher Desk older than this one; `version` if it said so
     /// (hosts before 1.2.67 don't).
     OlderHost { version: Option<String> },
@@ -1803,6 +1809,9 @@ impl Session {
                         });
                     }
                 }
+                ActiveStageOutput::PointerPosition { x, y } if (x, y) == WATCHING_PLACE => {
+                    events.push(SessionEvent::Watching);
+                }
                 ActiveStageOutput::PointerPosition { x, y } => {
                     events.push(SessionEvent::PointerAt { x, y });
                 }
@@ -2210,6 +2219,10 @@ fn pointer_shape(p: &ironrdp_graphics::pointer::DecodedPointer) -> PointerShape 
 /// A pointer place that means something else: the host's version.
 const NOT_A_PLACE: u16 = u16::MAX;
 
+/// What a host tells a device that only watches: again a pointer place that
+/// can't be one.
+pub const WATCHING_PLACE: (u16, u16) = (NOT_A_PLACE - 1, 1);
+
 /// A Cipher Desk version in 16 bits: three for the first number, five for the
 /// second, eight for the third.
 fn version_code(version: &str) -> Option<u16> {
@@ -2280,7 +2293,7 @@ fn copy_is_over(clip: &ClipState, rx: &crate::xfer::Receiver) {
 /// The name every viewer gives.
 const CLIENT_NAME: &str = "rdpv";
 /// The build number this viewer gives: the version it last changed with.
-const CLIENT_BUILD: u32 = 1269;
+const CLIENT_BUILD: u32 = 1272;
 /// The build number of a viewer that draws the mouse pointer itself (older
 /// viewers say 0).
 const POINTER_BUILD: u32 = 1258;
@@ -2570,7 +2583,12 @@ pub(crate) fn classify_disconnect_reason(text: &str) -> ConnectionError {
 mod tests {
     #[test]
     fn the_wish_for_the_place_travels_with_the_build_number() {
-        for wish in [PlaceWish::IfFree, PlaceWish::TakeOver, PlaceWish::BackAgain] {
+        for wish in [
+            PlaceWish::IfFree,
+            PlaceWish::TakeOver,
+            PlaceWish::BackAgain,
+            PlaceWish::Watch,
+        ] {
             let build = CLIENT_BUILD | wish.mark();
             assert_eq!(place_wish(CLIENT_NAME, build), Some(wish));
             // Hosts since 1.2.58 still see a viewer that is new enough.

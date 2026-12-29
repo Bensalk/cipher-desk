@@ -4,6 +4,7 @@ import 'package:local_auth/local_auth.dart';
 
 import '../src/rust/api/vault.dart';
 import '../state/ask_again_setting.dart';
+import 'windows_signin.dart';
 
 /// Result of a vault operation.
 enum VaultOutcome { ok, notFound, unavailable, locked, invalidId }
@@ -16,7 +17,10 @@ enum VaultOutcome { ok, notFound, unavailable, locked, invalidId }
 ///   the user before every save and read.
 class PasswordVault {
   static const _channel = MethodChannel('rdpv/vault');
-  static final _lastConfirmed = LastConfirmed();
+  static final _lastConfirmed = LastConfirmed(readPcTime);
+
+  /// Windows: the file for the time of the last confirmation.
+  static void rememberConfirmedIn(String path) => _lastConfirmed.path = path;
 
   static bool get _isAndroid => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
   static bool get _isWindows => !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;

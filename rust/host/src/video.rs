@@ -843,10 +843,14 @@ pub(crate) struct VideoSender {
     /// Waiting for the viewer in the current [`Self::send`].
     waited: Duration,
     started: Instant,
+    /// Never 60 pictures a second.
+    watches: bool,
 }
 
 impl VideoSender {
-    pub(crate) fn new(link: VideoLink) -> Self {
+    /// `watches`: for a viewer that only watches, never more than 30 pictures
+    /// a second.
+    pub(crate) fn new(link: VideoLink, watches: bool) -> Self {
         let (generation, fast_worked) = link
             .0
             .lock()
@@ -878,6 +882,7 @@ impl VideoSender {
             fast_worked,
             waited: Duration::ZERO,
             started: Instant::now(),
+            watches,
         }
     }
 
@@ -1075,6 +1080,9 @@ impl VideoSender {
             if let Some(rate) = self.rate.as_mut() {
                 rate.note_work(work.as_secs_f32() * 1000.0);
             }
+        }
+        if self.watches {
+            return sent;
         }
         if let Some(change) = self.beat.look(now, SCREEN_PICTURES.load(Relaxed)) {
             tracing::info!("video: {}", change.text());
@@ -2008,7 +2016,7 @@ mod tests {
 
     #[test]
     fn without_a_viewer_pipeline_pictures_stay_as_before() {
-        let mut v = VideoSender::new(VideoLink::default());
+        let mut v = VideoSender::new(VideoLink::default(), false);
         let frame = Frame {
             width: 64,
             height: 64,

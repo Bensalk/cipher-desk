@@ -78,12 +78,14 @@ Changes from 0.13.0:
 - `server.rs`: all parts of one display update are encoded first and then
   written in one go (upstream writes each part as soon as it is encoded), so
   the viewer gets a screen change as one piece instead of strip by strip.
-- `server.rs`, `lib.rs`: `set_door` / `LatecomerPolicy`: while a client is
-  being served, a second server (the "door", with the same certificate,
-  password and checks) signs in others on the same listener. After every check
-  has passed, the policy decides: the client is told that the computer is in
-  use, or the one being served is disconnected
-  (`DisconnectedByOtherconnection`) and the new one told to connect again.
+- `server.rs`, `lib.rs`: `Entrance` / `Doors` / `LatecomerPolicy`: while a
+  client is being served, connections go on to further servers (behind the
+  "doors", on threads of their own, with the same certificate, password and
+  checks). After every check has passed, the policy decides: the client is told
+  that the computer is in use, the one being served is disconnected
+  (`DisconnectedByOtherconnection`) and the new one told to connect again, or
+  the client gets a session of its own beside the other one (one at a time;
+  meant for watching: that server is built without input and clipboard).
   Upstream leaves the others unanswered until the session ends.
 - `server.rs`: closing a connection's TLS may take at most 2 seconds.
 - `helper.rs`: `cert.tbs_certificate` / `.subject_public_key_info` are now

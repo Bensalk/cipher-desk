@@ -3,7 +3,7 @@
 //!
 //! - Green: online, waiting for a connection. Amber: someone is connected.
 //!   Grey: offline (sharing is off, or starting).
-//! - Right-click (or click) menu: "Disconnect viewer", "Go offline",
+//! - Right-click (or click) menu: "Disconnect", "Go offline",
 //!   "Go online…" (asks for an administrator's OK, since it opens this
 //!   computer to connections again), "Exit" (sharing off and the icon
 //!   gone until "Go online" from the Start menu, or a restart), and wrong
@@ -80,12 +80,9 @@ struct Tray {
     shown: bool,
     link: Option<Client>,
     retry_at: Instant,
-    /// Who is connected (device name and address), from the worker.
-    who: Option<String>,
-    /// When the current connection started, and whether the pop-up for it
-    /// has been shown.
-    connected_at: Option<Instant>,
-    announced: bool,
+    /// The device in control, and the one that only watches.
+    viewer: Guest,
+    watcher: Guest,
     /// Wrong sign-ins already shown (`None` until the first report from the
     /// worker, so old ones are not shown again after the tray restarts).
     failures_seen: Option<u64>,
@@ -98,6 +95,47 @@ struct Tray {
     /// block a pop-up was shown for.
     blocked: Option<String>,
     blocked_told: Option<String>,
+}
+
+/// A place for one connected device, as the worker reports it.
+#[derive(Default)]
+struct Guest {
+    /// Device name and address.
+    who: Option<String>,
+    /// Since when it is there.
+    since: Option<Instant>,
+    /// The pop-up for it has been shown.
+    announced: bool,
+}
+
+/// What a pop-up says about a [`Guest`].
+#[derive(Debug, PartialEq, Eq)]
+enum GuestNews {
+    Came(String),
+    Left(String),
+}
+
+impl Guest {
+    fn seen(&mut self, here: bool, who: Option<String>, now: Instant) -> Option<GuestNews> {
+        let before = std::mem::replace(&mut self.who, who);
+        if !here {
+            self.announced = false;
+            return self.since.take().map(|_| {
+                GuestNews::Left(before.unwrap_or_else(|| "an unknown device".to_owned()))
+            });
+        }
+        let since = *self.since.get_or_insert(now);
+        // Announced once the device name lookup is done (the worker then adds
+        // "(...)"), or after a short wait.
+        let named = self.who.as_deref().is_some_and(|w| w.contains('('));
+        let waited = now.saturating_duration_since(since) >= NAME_WAIT;
+        if self.announced || !(named || waited) {
+            return None;
+        }
+        self.announced = true;
+        let who = self.who.as_deref().unwrap_or("an unknown device");
+        Some(GuestNews::Came(who.to_owned()))
+    }
 }
 
 /// A message popped up above the icon.
@@ -175,9 +213,8 @@ pub fn run() -> anyhow::Result<()> {
                 shown: false,
                 link: None,
                 retry_at: Instant::now(),
-                who: None,
-                connected_at: None,
-                announced: false,
+                viewer: Guest::default(),
+                watcher: Guest::default(),
                 failures_seen: None,
                 failures: 0,
                 last_failure: None,
@@ -297,20 +334,13 @@ fn poll() {
         }
 
         let previous = tray.status;
-        let was_who = tray.who.take();
-        tray.who = report.and_then(|r| r.who);
-        if status == Status::Connected && previous != Status::Connected {
-            tray.connected_at = Some(Instant::now());
-            tray.announced = false;
-        }
-        // Announce once the device name lookup is done (the worker then adds
-        // "(...)"), or after a short wait.
-        if status == Status::Connected && !tray.announced {
-            let named = tray.who.as_deref().is_some_and(|w| w.contains('('));
-            let waited = tray.connected_at.is_some_and(|t| t.elapsed() >= NAME_WAIT);
-            if named || waited {
-                tray.announced = true;
-                let who = tray.who.as_deref().unwrap_or("an unknown device");
+        let now = Instant::now();
+        let were = (tray.viewer.who.clone(), tray.watcher.who.clone());
+        let (who, watching) = report.map_or((None, None), |r| (r.who, r.watching));
+        // (Somebody is connected: the watcher, or else the viewer.)
+        let viewer = status == Status::Connected && (who.is_some() || watching.is_none());
+        match tray.viewer.seen(viewer, who, now) {
+            Some(GuestNews::Came(who)) => {
                 // Wrong passwords tried while nobody was watching (for
                 // example while you were away and could not see this PC).
                 let missed = tray.failures.saturating_sub(tray.failures_told);
@@ -328,20 +358,35 @@ fn poll() {
                     warning: missed > 0,
                 }));
             }
+            Some(GuestNews::Left(who)) => {
+                popup = popup.or(Some(Popup {
+                    text: format!("Disconnected: {who}"),
+                    warning: false,
+                }));
+            }
+            None => {}
         }
-        if previous == Status::Connected && status != Status::Connected {
-            let who = was_who.as_deref().unwrap_or("the viewer");
-            popup = popup.or(Some(Popup {
-                text: format!("Disconnected: {who}"),
-                warning: false,
-            }));
-            tray.connected_at = None;
+        let text = match tray.watcher.seen(watching.is_some(), watching, now) {
+            Some(GuestNews::Came(who)) => Some(format!("Watching this computer: {who}")),
+            Some(GuestNews::Left(who)) => Some(format!("No longer watching: {who}")),
+            None => None,
+        };
+        if let Some(text) = text {
+            // (Both at once: in one pop-up.)
+            let also = popup.take();
+            popup = Some(Popup {
+                warning: also.as_ref().is_some_and(|p| p.warning),
+                text: also.map_or(text.clone(), |p| format!("{}\n{text}", p.text)),
+            });
         }
 
         tray.status = status;
         if !tray.shown {
             tray.shown = notify(tray, NIM_ADD, None);
-        } else if status != previous || popup.is_some() || tray.who != was_who {
+        } else if status != previous
+            || popup.is_some()
+            || were != (tray.viewer.who.clone(), tray.watcher.who.clone())
+        {
             notify(tray, NIM_MODIFY, popup);
         }
     });
@@ -388,9 +433,16 @@ fn ask_worker(tray: &mut Tray) -> Option<Report> {
 
 /// The hover text: the status, and who is connected.
 fn tip_text(tray: &Tray) -> String {
-    match (&tray.who, tray.status) {
-        (Some(who), Status::Connected) => format!("Cipher Desk: connected - {who}"),
-        _ => status_text(tray.status).to_owned(),
+    if tray.status != Status::Connected {
+        return status_text(tray.status).to_owned();
+    }
+    match (&tray.viewer.who, &tray.watcher.who) {
+        (Some(who), None) => format!("Cipher Desk: connected - {who}"),
+        (Some(who), Some(watcher)) => {
+            format!("Cipher Desk: connected - {who}; watching - {watcher}")
+        }
+        (None, Some(watcher)) => format!("Cipher Desk: watching - {watcher}"),
+        (None, None) => status_text(tray.status).to_owned(),
     }
 }
 
@@ -440,28 +492,32 @@ fn notify(tray: &Tray, message: NOTIFY_ICON_MESSAGE, popup: Option<Popup>) -> bo
 }
 
 fn show_menu(hwnd: HWND) {
-    let (status, who, failures, blocked) = with_tray(|t| {
+    let (status, guests, failures, blocked) = with_tray(|t| {
         let failures = (t.failures > 0).then(|| {
             let last = t.last_failure.clone().unwrap_or_else(|| "unknown".into());
             format!("Wrong passwords: {} (last from {last})", t.failures)
         });
-        (t.status, t.who.clone(), failures, t.blocked.is_some())
+        let guests = [
+            t.viewer.who.as_ref().map(|w| format!("Connected: {w}")),
+            t.watcher.who.as_ref().map(|w| format!("Watching: {w}")),
+        ];
+        (t.status, guests, failures, t.blocked.is_some())
     })
-    .unwrap_or((Status::Offline, None, None, false));
+    .unwrap_or((Status::Offline, [None, None], None, false));
     let failures_line: Option<Vec<u16>> = failures.map(|f| f.encode_utf16().chain([0]).collect());
     let title: Vec<u16> = status_text(status).encode_utf16().chain([0]).collect();
-    let who_line: Option<Vec<u16>> = who.filter(|_| status == Status::Connected).map(|w| {
-        format!("Connected: {w}")
-            .encode_utf16()
-            .chain([0])
-            .collect()
-    });
+    let guest_lines: Vec<Vec<u16>> = guests
+        .into_iter()
+        .flatten()
+        .filter(|_| status == Status::Connected)
+        .map(|line| line.encode_utf16().chain([0]).collect())
+        .collect();
     // SAFETY: the menu is created, shown and destroyed here; the title buffer
     // outlives the AppendMenuW call that copies it.
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, PCWSTR(title.as_ptr()));
-        if let Some(line) = &who_line {
+        for line in &guest_lines {
             let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, PCWSTR(line.as_ptr()));
         }
         if let Some(line) = &failures_line {
@@ -478,7 +534,7 @@ fn show_menu(hwnd: HWND) {
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         match status {
             Status::Connected => {
-                let _ = AppendMenuW(menu, MF_STRING, CMD_DISCONNECT, w!("Disconnect viewer"));
+                let _ = AppendMenuW(menu, MF_STRING, CMD_DISCONNECT, w!("Disconnect"));
                 let _ = AppendMenuW(menu, MF_STRING, CMD_OFFLINE, w!("Go offline"));
             }
             Status::Online => {
@@ -693,5 +749,37 @@ fn make_icon(size: i32, (r, g, b): (u8, u8, u8)) -> HICON {
         let _ = DeleteObject(color.into());
         let _ = DeleteObject(mask.into());
         icon
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_is_announced_once_when_it_comes_and_when_it_leaves() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let who = |s: &str| Some(s.to_owned());
+        let mut guest = Guest::default();
+        assert_eq!(guest.seen(false, None, at(0)), None);
+        assert_eq!(guest.seen(true, who("192.0.2.1"), at(400)), None);
+        let named = "tablet (192.0.2.1)";
+        assert_eq!(
+            guest.seen(true, who(named), at(800)),
+            Some(GuestNews::Came(named.into()))
+        );
+        assert_eq!(guest.seen(true, who(named), at(1200)), None);
+        assert_eq!(
+            guest.seen(false, None, at(1600)),
+            Some(GuestNews::Left(named.into()))
+        );
+        assert_eq!(guest.seen(false, None, at(2000)), None);
+        // Without a name: after a while.
+        assert_eq!(guest.seen(true, who("192.0.2.1"), at(3000)), None);
+        assert_eq!(
+            guest.seen(true, who("192.0.2.1"), at(7000)),
+            Some(GuestNews::Came("192.0.2.1".into()))
+        );
     }
 }

@@ -293,8 +293,12 @@ impl ShareHost {
         let spawned = std::thread::Builder::new()
             .name("cipher-desk-host-events".into())
             .spawn(move || {
+                let mut seen = Seen::default();
                 for event in rx {
                     use rdpv_host::HostEvent as E;
+                    let Some(event) = seen.by(event) else {
+                        continue;
+                    };
                     let update = match event {
                         E::Listening { port } => HostUpdate {
                             port,
@@ -305,7 +309,9 @@ impl ShareHost {
                         }
                         E::ViewerDisconnected => HostUpdate::of(HostUpdateKind::ViewerDisconnected),
                         // Already shown as a disconnect; the app page needs no more.
-                        E::SignInFailed { .. } => continue,
+                        E::SignInFailed { .. }
+                        | E::WatcherConnected { .. }
+                        | E::WatcherDisconnected => continue,
                         E::LockedOut { minutes, .. } => HostUpdate {
                             minutes,
                             ..HostUpdate::of(HostUpdateKind::LockedOut)
@@ -328,6 +334,43 @@ impl ShareHost {
             });
         if spawned.is_err() {
             tracing::warn!("event thread did not start");
+        }
+    }
+}
+
+/// Who sees the screen. The page shows only whether somebody does: also while
+/// a device that only watches stays after the other one left.
+#[cfg(windows)]
+#[derive(Default)]
+struct Seen {
+    viewer: bool,
+    watcher: bool,
+}
+
+#[cfg(windows)]
+impl Seen {
+    /// The event for the page: that somebody sees the screen now, or that
+    /// nobody does any more.
+    fn by(&mut self, event: rdpv_host::HostEvent) -> Option<rdpv_host::HostEvent> {
+        use rdpv_host::HostEvent as E;
+        match event {
+            E::ViewerConnected { address } => {
+                self.viewer = true;
+                Some(E::ViewerConnected { address })
+            }
+            E::WatcherConnected { address } => {
+                self.watcher = true;
+                Some(E::ViewerConnected { address })
+            }
+            E::ViewerDisconnected => {
+                self.viewer = false;
+                (!self.watcher).then_some(E::ViewerDisconnected)
+            }
+            E::WatcherDisconnected => {
+                self.watcher = false;
+                (!self.viewer).then_some(E::ViewerDisconnected)
+            }
+            other => Some(other),
         }
     }
 }
@@ -382,6 +425,26 @@ fn init_host_log(data_dir: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn the_page_says_connected_until_nobody_sees_the_screen() {
+        use rdpv_host::HostEvent as E;
+        let address = String::from("192.0.2.1");
+        let came = || E::ViewerConnected {
+            address: "192.0.2.1".into(),
+        };
+        let watches = E::WatcherConnected { address };
+        let mut seen = Seen::default();
+        assert_eq!(seen.by(came()), Some(came()));
+        assert_eq!(seen.by(watches.clone()), Some(came()));
+        assert_eq!(seen.by(E::ViewerDisconnected), None);
+        assert_eq!(seen.by(E::WatcherDisconnected), Some(E::ViewerDisconnected));
+        assert_eq!(seen.by(watches), Some(came()));
+        assert_eq!(seen.by(came()), Some(came()));
+        assert_eq!(seen.by(E::WatcherDisconnected), None);
+        assert_eq!(seen.by(E::ViewerDisconnected), Some(E::ViewerDisconnected));
+    }
 
     #[test]
     fn support_matches_the_platform() {

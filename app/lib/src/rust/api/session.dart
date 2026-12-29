@@ -131,6 +131,9 @@ abstract class RdpSession implements RustOpaqueInterface {
   /// Types text (on-screen keyboards, IMEs, pasted text is NOT sent this way).
   void typeText({required String text});
 
+  /// Answers [`UpdateKind::InUse`]: only watch, beside the other device.
+  void watch();
+
   /// Scrolls; one notch is 120, positive scrolls up.
   void wheel({required bool vertical, required int delta});
 }
@@ -296,8 +299,14 @@ enum UpdateKind {
   /// `text` = its version, if it said so.
   olderHost,
 
-  /// Share screen: another device is connected to this computer, which this
-  /// one may take over: ask the user, then call
-  /// [`RdpSession::approve_certificate`] with the answer.
+  /// Share screen: another device is connected to this computer. Ask the user
+  /// whether to take over or to watch, then call
+  /// [`RdpSession::approve_certificate`] with the answer, or
+  /// [`RdpSession::watch`]. With `label` "no-watching" that was tried, and
+  /// isn't possible now.
   inUse,
+
+  /// Share screen: this device only watches since the last `Status` with
+  /// `connected`; what it sends goes nowhere.
+  watching,
 }

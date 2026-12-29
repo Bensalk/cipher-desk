@@ -228,7 +228,7 @@ class SettingsScreen extends StatelessWidget {
               title: const Text('Ask again for saved passwords'),
               subtitle: const Text('Windows Hello (fingerprint, face or PIN) is asked before a saved '
                   'password is used. Until it asks again, anyone who has this PC unlocked can connect. '
-                  'After Cipher Desk was closed it asks once again, except with Never.'),
+                  'After a restart or a new sign-in to Windows it asks once again, except with Never.'),
               trailing: DropdownButton<int>(
                 value: settings.confirmSavedPassword ? settings.askAgainSeconds : _neverAsk,
                 items: [

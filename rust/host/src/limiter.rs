@@ -270,22 +270,27 @@ impl Limiter {
     }
 }
 
-/// The server's own way to the [`Limiter`], or that of the door, which signs
-/// in others while a viewer is connected. Both count together.
+/// The server's own way to the [`Limiter`], or that of a door, which signs
+/// in others while a viewer is connected. All count together.
 pub(crate) struct Guard {
     limiter: Arc<Mutex<Limiter>>,
-    door: bool,
+    /// For a door: who is there, and whether it was let in to watch.
+    door: Option<(Peer, Arc<AtomicBool>)>,
 }
 
 impl Guard {
-    /// For the server and for its door.
-    pub(crate) fn both(limiter: Limiter) -> (Self, Self) {
-        let limiter = Arc::new(Mutex::new(limiter));
-        let guard = |door| Self {
-            limiter: Arc::clone(&limiter),
-            door,
-        };
-        (guard(false), guard(true))
+    pub(crate) fn new(limiter: Limiter) -> Self {
+        Self {
+            limiter: Arc::new(Mutex::new(limiter)),
+            door: None,
+        }
+    }
+
+    pub(crate) fn for_door(&self, peer: Peer, watching: Arc<AtomicBool>) -> Self {
+        Self {
+            limiter: Arc::clone(&self.limiter),
+            door: Some((peer, watching)),
+        }
     }
 }
 
@@ -295,8 +300,9 @@ impl ConnectionHandler for Guard {
             return false;
         };
         let allowed = limiter.may_enter(peer, local);
-        if allowed && !self.door {
-            limiter.peer.set(peer);
+        if allowed {
+            let at = self.door.as_ref().map_or(&limiter.peer, |(peer, _)| peer);
+            at.set(peer);
         }
         allowed
     }
@@ -308,8 +314,14 @@ impl ConnectionHandler for Guard {
         error: Option<&anyhow::Error>,
     ) -> PostConnectionAction {
         if let Ok(mut limiter) = self.limiter.lock() {
-            if !self.door {
-                let _ = limiter.events.send(HostEvent::ViewerDisconnected);
+            let left = match &self.door {
+                None => Some(HostEvent::ViewerDisconnected),
+                Some((_, watching)) => watching
+                    .swap(false, Ordering::SeqCst)
+                    .then_some(HostEvent::WatcherDisconnected),
+            };
+            if let Some(left) = left {
+                let _ = limiter.events.send(left);
             }
             limiter.left(peer, duration, error);
         }
