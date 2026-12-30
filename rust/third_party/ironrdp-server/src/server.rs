@@ -11,7 +11,8 @@ use ironrdp_acceptor::{Acceptor, AcceptorResult, BeginResult, DesktopSize};
 use ironrdp_async::Framed;
 use ironrdp_cliprdr::CliprdrServer;
 use ironrdp_cliprdr::backend::ClipboardMessage;
-use ironrdp_core::{decode, encode_vec, impl_as_any};
+use ironrdp_connector::{ConnectorResult, Sequence, Written};
+use ironrdp_core::{WriteBuf, decode, encode_vec, impl_as_any};
 use ironrdp_displaycontrol::pdu::DisplayControlMonitorLayout;
 use ironrdp_displaycontrol::server::{DisplayControlHandler, DisplayControlServer};
 use ironrdp_dvc as dvc;
@@ -2179,11 +2180,15 @@ impl RdpServer {
     where
         S: AsyncRead + AsyncWrite + Sync + Send + Unpin,
     {
+        let mut new_size = false;
         loop {
-            let (new_framed, result) = tokio::time::timeout(
-                HANDSHAKE_TIMEOUT,
-                ironrdp_acceptor::accept_finalize(framed, &mut acceptor),
-            )
+            let (new_framed, result) = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+                if new_size {
+                    accept_new_size(framed, &mut acceptor, &self.display_suppressed).await
+                } else {
+                    ironrdp_acceptor::accept_finalize(framed, &mut acceptor).await
+                }
+            })
             .await
             .context("connection setup timed out")?
             .context("failed to accept client during finalize")?;
@@ -2202,6 +2207,7 @@ impl RdpServer {
                     // Cipher Desk: acceptor 0.13 keeps the channels with the
                     // server across a reactivation, so they are not handed over.
                     acceptor = Acceptor::new_deactivation_reactivation(acceptor, desktop_size)?;
+                    new_size = true;
                     framed = unsplit_tokio_framed(reader, writer);
                     continue;
                 }
@@ -2216,6 +2222,88 @@ impl RdpServer {
     pub fn set_credentials(&mut self, creds: Option<Credentials>) {
         debug!(?creds, "Changing credentials");
         self.creds = creds
+    }
+}
+
+/// Cipher Desk: the change to a new desktop size, with a client that does not
+/// know about it yet. What it sent before it heard of it is still on its way.
+/// The acceptor copes with input and channel data, but takes any other message
+/// (such as "go on sending pictures") for a broken connection. Here those are
+/// passed over.
+struct NewSize<'a> {
+    acceptor: &'a mut Acceptor,
+    suppressed: &'a AtomicBool,
+}
+
+impl NewSize<'_> {
+    /// Whether this is a message of the running session, while the client's
+    /// answer to the new size is awaited.
+    fn is_from_before(&self, input: &[u8]) -> bool {
+        if self.acceptor.state().name() != "CapabilitiesWaitConfirm" {
+            return false;
+        }
+        let Ok(X224(mcs::McsMessage::SendDataRequest(data))) = decode::<X224<mcs::McsMessage<'_>>>(input) else {
+            return false;
+        };
+        let Ok(header) = decode::<rdp::headers::ShareControlHeader>(data.user_data.as_ref()) else {
+            return false;
+        };
+        let ShareControlPdu::Data(data) = header.share_control_pdu else {
+            return false;
+        };
+        match data.share_data_pdu {
+            rdp::headers::ShareDataPdu::Input(_) => return false,
+            // Whether the client wants pictures still counts.
+            rdp::headers::ShareDataPdu::SuppressOutput(pdu) => {
+                self.suppressed.store(pdu.desktop_rect.is_none(), Ordering::Relaxed);
+            }
+            rdp::headers::ShareDataPdu::RefreshRectangle(_) => self.suppressed.store(false, Ordering::Relaxed),
+            _ => {}
+        }
+        true
+    }
+}
+
+impl Sequence for NewSize<'_> {
+    fn next_pdu_hint(&self) -> Option<&dyn ironrdp_pdu::PduHint> {
+        self.acceptor.next_pdu_hint()
+    }
+
+    fn state(&self) -> &dyn ironrdp_connector::State {
+        self.acceptor.state()
+    }
+
+    fn step(
+        &mut self,
+        input: &[u8],
+        received_at: Option<ironrdp_connector::MonotonicInstant>,
+        output: &mut WriteBuf,
+    ) -> ConnectorResult<Written> {
+        if self.is_from_before(input) {
+            debug!("Passed over a message from before the new desktop size");
+            return Ok(Written::Nothing);
+        }
+        self.acceptor.step(input, received_at, output)
+    }
+}
+
+/// Cipher Desk: `ironrdp_acceptor::accept_finalize` for a change of the desktop
+/// size, see [`NewSize`].
+async fn accept_new_size<S>(
+    mut framed: TokioFramed<S>,
+    acceptor: &mut Acceptor,
+    suppressed: &AtomicBool,
+) -> ConnectorResult<(TokioFramed<S>, AcceptorResult)>
+where
+    S: AsyncRead + AsyncWrite + Sync + Send + Unpin,
+{
+    let mut buf = WriteBuf::new();
+    let mut sequence = NewSize { acceptor, suppressed };
+    loop {
+        if let Some(result) = sequence.acceptor.get_result() {
+            return Ok((framed, result));
+        }
+        ironrdp_async::single_sequence_step(&mut framed, &mut sequence, &mut buf).await?;
     }
 }
 

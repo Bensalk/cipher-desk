@@ -22,8 +22,26 @@ class AppWindow {
       case TargetPlatform.android:
         await SystemChrome.setEnabledSystemUIMode(
             on ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+        // Leaving full screen brings back both bars.
+        if (!on && _statusBarHidden) await hideStatusBar(true);
       default:
         break;
+    }
+  }
+
+  static bool _statusBarHidden = false;
+
+  /// Android: hides the status bar (time, battery) while the app is open. A
+  /// swipe down from the top edge shows it for a moment.
+  static Future<void> hideStatusBar(bool hide) async {
+    _statusBarHidden = hide;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _channel.invokeMethod<void>('hideStatusBar', hide);
+    } on PlatformException {
+      // The bar stays as it is.
+    } on MissingPluginException {
+      // Not available (e.g. in tests).
     }
   }
 }

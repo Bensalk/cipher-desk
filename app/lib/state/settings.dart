@@ -41,6 +41,20 @@ class AppSettings extends ChangeNotifier {
   /// disk; it is kept in its own file, see `touch_pointer_setting.dart`).
   void loadTouchPointer(TouchPointerSize size) => _touchPointer = size;
 
+  /// Android: whether the status bar is hidden while the app is open.
+  bool get hideStatusBar => _hideStatusBar;
+  bool _hideStatusBar = false;
+
+  /// Sets it without notifying (used when loading from disk; it is kept in
+  /// its own file, see `status_bar_setting.dart`).
+  void loadHideStatusBar(bool hide) => _hideStatusBar = hide;
+
+  set hideStatusBar(bool value) {
+    if (value == _hideStatusBar) return;
+    _hideStatusBar = value;
+    notifyListeners();
+  }
+
   /// Sets every value at once without notifying (used when loading from disk).
   void load({
     required ThemeMode themeMode,

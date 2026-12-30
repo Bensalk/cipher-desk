@@ -2,6 +2,18 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.3.1 (30 Dec 2026)
+
+**If you share a computer's screen, press *Update* on its Share screen page after installing.**
+
+### Added
+- **Hide the status bar** (Settings, Android, off by default): the time and battery stay hidden while Cipher Desk is open. Swipe down from the top edge to see them for a moment.
+
+### Fixed
+- The connection could break for a moment when the shared computer's screen resolution changed.
+- On phones, the buttons in the top bar covered the back arrow during a session.
+- The text about *Copy and paste for new connections* in Settings now says what really happens.
+
 ## v1.3.0 (30 Dec 2026)
 
 Everything since v1.2.17 (v1.2.18 to v1.2.75 were test builds). **If you share a computer's screen, press *Update* on its Share screen page after installing**, and install this version on the devices you connect from.

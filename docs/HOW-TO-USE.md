@@ -201,7 +201,7 @@ computer itself.
 
 ## 5. Settings
 
-Theme · touch pointer (Off, Normal or Larger) · block screenshots (Android and Windows, on by default) · share clipboard for new
+Theme · hide the status bar (Android, off by default; swipe down from the top edge to see it for a moment) · touch pointer (Off, Normal or Larger) · block screenshots (Android and Windows, on by default) · share clipboard for new
 connections · when to ask again for Windows Hello, the fingerprint or the screen lock for
 saved passwords (every time, or after 15 minutes, 1 hour or 8 hours; on Windows also never, for a
 computer only you use; the time also goes on while Cipher Desk is closed, until you restart
@@ -221,7 +221,7 @@ connections always start with clipboard sharing off.
 - **Windows portable ZIP:** the `portable.txt` file next to the app keeps your
   connections, settings and trusted certificates in a `data` folder beside it.
 - **Linux AppImage:** create a folder named like the AppImage plus `.data` (for example
-  `cipher-desk-1.3.0-x86_64.AppImage.data`) next to it to do the same.
+  `cipher-desk-1.3.1-x86_64.AppImage.data`) next to it to do the same.
 
 Passwords are never written to the drive. "Save password" is off by default; if you
 turn it on, the password is stored on the computer you are using, not on the drive,

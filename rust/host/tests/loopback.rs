@@ -1706,6 +1706,83 @@ fn every_place_of_the_hosts_own_mouse_is_shown_at_once() {
     s.disconnect();
 }
 
+/// A screen that changes its size while someone moves the mouse there.
+struct ResizableWithPointer {
+    screen: Resizable,
+    pointer: Arc<Mutex<rdpv_host::pointer::PointerNow>>,
+}
+
+impl rdpv_host::FrameSource for ResizableWithPointer {
+    fn size(&mut self) -> (u16, u16) {
+        self.screen.size()
+    }
+    fn capture(&mut self) -> anyhow::Result<rdpv_host::Frame> {
+        self.screen.capture()
+    }
+    fn pointer(&self) -> Option<Box<dyn rdpv_host::pointer::PointerSource>> {
+        Some(Box::new(TestPointer(Arc::clone(&self.pointer))))
+    }
+    fn pointer_in_picture(&mut self, _: bool) {}
+}
+
+/// The viewer's small messages that keep its line awake are on the way when the
+/// Host announces the new size. They must not end the connection.
+#[test]
+fn a_resolution_change_survives_messages_already_on_the_way() {
+    let switched = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let pointer = Arc::new(Mutex::new(rdpv_host::pointer::PointerNow {
+        x: 0,
+        y: 0,
+        shape: Some(1),
+    }));
+    let r = start_with(ResizableWithPointer {
+        screen: Resizable {
+            small: SyntheticSource::new(640, 480),
+            big: SyntheticSource::new(800, 600),
+            switched: Arc::clone(&switched),
+        },
+        pointer: Arc::clone(&pointer),
+    });
+    let mut s = connect(params(r.port, &r.password, Some(r.fingerprint.clone())))
+        .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
+    s.host_is_cipher_desk();
+    for round in 0..4u16 {
+        // Someone moves the mouse there, so this device keeps its line awake.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut x = 0;
+        while s.signs_of_life() < 3 {
+            assert!(Instant::now() < deadline, "no signs of life");
+            x = (x + 5) % 600;
+            pointer.lock().expect("pointer").x = x;
+            for e in s.poll().0 {
+                assert!(!matches!(e, SessionEvent::Ended(_)), "ended: {e:?}");
+            }
+        }
+        // The size changes while this device isn't reading: its next message
+        // goes out before it knows.
+        let big = round % 2 == 0;
+        switched.store(big, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(600));
+        let wanted = if big { (800, 600) } else { (640, 480) };
+        let (mut resized, mut updated) = (false, false);
+        while !(resized && updated) {
+            assert!(Instant::now() < deadline, "round {round}: no new size");
+            for e in s.poll().0 {
+                match e {
+                    SessionEvent::Resized { width, height } => {
+                        assert_eq!((width, height), wanted);
+                        resized = true;
+                    }
+                    SessionEvent::Updated(_) if resized => updated = true,
+                    SessionEvent::Ended(err) => panic!("round {round}: ended: {err:?}"),
+                    _ => {}
+                }
+            }
+        }
+    }
+    s.disconnect();
+}
+
 /// A line between the viewer and the Host that a test can cut.
 #[cfg(windows)]
 struct Line {

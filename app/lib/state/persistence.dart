@@ -8,6 +8,7 @@ import '../src/rust/api/store.dart';
 import 'ask_again_setting.dart';
 import 'profiles.dart';
 import 'settings.dart';
+import 'status_bar_setting.dart';
 import 'touch_pointer_setting.dart';
 
 /// Where the app keeps its private files (no passwords in any of them).
@@ -26,6 +27,7 @@ class AppPaths {
   String get askAgain => '$dir${Platform.pathSeparator}ask_again.json';
   String get lastConfirmed => '$dir${Platform.pathSeparator}last_confirmed.json';
   String get touchPointer => '$dir${Platform.pathSeparator}touch_pointer.json';
+  String get statusBar => '$dir${Platform.pathSeparator}status_bar.json';
   String get views => '$dir${Platform.pathSeparator}views.json';
   String get received => '$dir${Platform.pathSeparator}received.json';
 
@@ -176,6 +178,8 @@ class SettingsPersistence {
     );
     settings.loadTouchPointer(loadTouchPointerSize(paths.touchPointer));
     _savedTouchPointer = settings.touchPointer;
+    settings.loadHideStatusBar(loadHideStatusBar(paths.statusBar));
+    _savedHideStatusBar = settings.hideStatusBar;
     settings.loadAskAgain(loadAskAgainSeconds(paths.askAgain));
     PasswordVault.rememberConfirmedIn(paths.lastConfirmed);
     _savedAskAgain = settings.askAgainSeconds;
@@ -188,7 +192,17 @@ class SettingsPersistence {
 
   int _savedAskAgain = 0;
 
-  bool save() => _saveTouchPointer() && _saveAskAgain() && _saveMain();
+  bool _savedHideStatusBar = false;
+
+  bool save() => _saveTouchPointer() && _saveStatusBar() && _saveAskAgain() && _saveMain();
+
+  /// Writes its file only when that setting changed.
+  bool _saveStatusBar() {
+    if (settings.hideStatusBar == _savedHideStatusBar) return true;
+    if (!saveHideStatusBar(paths.statusBar, hide: settings.hideStatusBar)) return false;
+    _savedHideStatusBar = settings.hideStatusBar;
+    return true;
+  }
 
   /// Writes its file only when that setting changed.
   bool _saveAskAgain() {

@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:cipher_desk/platform/app_window.dart';
 import 'package:cipher_desk/platform/pointer_shapes.dart';
 import 'package:cipher_desk/src/rust/api/session.dart';
 import 'package:cipher_desk/src/rust/api/store.dart' show ConnectionMethod;
@@ -17,6 +18,7 @@ import 'package:cipher_desk/src/rust/frb_generated.dart';
 import 'package:cipher_desk/state/profiles.dart';
 import 'package:cipher_desk/state/received_list.dart';
 import 'package:cipher_desk/ui/session_screen.dart';
+import 'package:cipher_desk/ui/status_chip.dart';
 
 class FakeSession implements RdpSession {
   final updates = StreamController<SessionUpdate>();
@@ -616,5 +618,80 @@ void main() {
     expectPointerAt(t, 100, 300);
     expect(s.sent, ['button 0 down 100,300', 'button 0 up 100,300']);
     await close(t);
+  });
+
+  testWidgets('on a phone the top bar leaves the back arrow free', (t) async {
+    t.view.physicalSize = const Size(360, 780);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final navigator = GlobalKey<NavigatorState>();
+    await t.pumpWidget(MaterialApp(navigatorKey: navigator, home: const Scaffold()));
+    unawaited(navigator.currentState!.push(MaterialPageRoute<void>(
+      builder: (_) => SessionScreen(
+        pinsPath: '/nowhere/pins.json',
+        password: 'x',
+        onQualityChanged: (_) {},
+        profile: const ConnectionProfile(
+          id: 'test',
+          name: 'Test computer',
+          host: 'pc.example.com',
+          port: 3390,
+          username: 'viewer',
+          method: ConnectionMethod.shareScreen,
+          clipboardMode: ClipboardMode.both,
+        ),
+      ),
+    )));
+    await settle(t);
+    final s = api.session;
+    s.updates
+      ..add(update(UpdateKind.status, label: 'Connected', connected: true))
+      ..add(update(UpdateKind.status, connected: true, text: 'Smooth: on'));
+    await settle(t);
+
+    void allFits() {
+      final back = t.getRect(find.byType(BackButton));
+      final bar = find.byType(AppBar);
+      final buttons = find.descendant(
+        of: bar,
+        matching: find.byWidgetPredicate((w) => w is IconButton || w is Icon || w is StatusChip),
+      );
+      for (final e in buttons.evaluate()) {
+        final icon = find.byElementPredicate((x) => x == e);
+        if (find.ancestor(of: icon, matching: find.byType(BackButton)).evaluate().isNotEmpty) continue;
+        final rect = t.getRect(icon);
+        expect(rect.left, greaterThanOrEqualTo(back.right - 8), reason: '${e.widget}');
+        expect(rect.right, lessThanOrEqualTo(360), reason: '${e.widget}');
+      }
+      expect(t.takeException(), isNull);
+    }
+
+    expect(find.byKey(const Key('clipboard-indicator')), findsOneWidget);
+    expect(find.byKey(const Key('video-indicator')), findsOneWidget);
+    allFits();
+    s.updates.add(update(UpdateKind.watching));
+    await settle(t);
+    expect(find.byKey(const Key('button-take-control')), findsOneWidget);
+    allFits();
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 10));
+  });
+
+  testWidgets('leaving full screen keeps the status bar hidden', (t) async {
+    final calls = <String>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(const MethodChannel('rdpv/window'), (call) async {
+      calls.add('${call.method} ${call.arguments}');
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(const MethodChannel('rdpv/window'), null));
+    await AppWindow.setFullScreen(true);
+    await AppWindow.setFullScreen(false);
+    expect(calls, isEmpty, reason: 'the status bar is wanted');
+    await AppWindow.hideStatusBar(true);
+    await AppWindow.setFullScreen(true);
+    await AppWindow.setFullScreen(false);
+    expect(calls, ['hideStatusBar true', 'hideStatusBar true']);
+    await AppWindow.hideStatusBar(false);
   });
 }

@@ -24,6 +24,8 @@ import android.view.Surface
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.android.FlutterFragmentActivity
@@ -44,6 +46,7 @@ class MainActivity : FlutterFragmentActivity() {
      * connecting until the session ends, while the app is in front.
      */
     private var keepScreenOn = false
+    private var statusBarHidden = false
     private var lastInputAt = 0L
 
     /** A session is open: mouse movements are wanted at once. */
@@ -102,6 +105,14 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+
+        // The status bar can stay hidden while the app is open.
+        MethodChannel(messenger, "rdpv/window").setMethodCallHandler { call, result ->
+            if (call.method != "hideStatusBar") return@setMethodCallHandler result.notImplemented()
+            statusBarHidden = call.arguments == true
+            applyStatusBar()
+            result.success(null)
         }
 
         // Text copied on the remote computer, marked sensitive (S6).
@@ -255,6 +266,32 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    /** A swipe from the top edge shows the hidden bar for a moment. */
+    @Suppress("DEPRECATION") // the flag: Android 10 has no other way
+    private fun applyStatusBar() {
+        val attributes = window.attributes
+        attributes.layoutInDisplayCutoutMode = if (statusBarHidden) {
+            // Else a black strip stays beside the camera hole.
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        } else {
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+        }
+        window.attributes = attributes
+        if (Build.VERSION.SDK_INT >= 30) {
+            val bars = window.insetsController ?: return
+            if (statusBarHidden) {
+                bars.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                bars.hide(WindowInsets.Type.statusBars())
+            } else {
+                bars.show(WindowInsets.Type.statusBars())
+            }
+        } else if (statusBarHidden) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        }
+    }
+
     /** Asked for in both ways Android knows: on the window and on the view. */
     private fun applyKeepScreenOn() {
         if (keepScreenOn) {
@@ -268,6 +305,8 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && keepScreenOn) applyKeepScreenOn()
+        // Another window (fingerprint, a permission) may have brought it back.
+        if (hasFocus && statusBarHidden) applyStatusBar()
     }
 
     override fun onUserInteraction() {

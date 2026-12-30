@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import 'platform/app_window.dart';
 import 'platform/secure_window.dart';
 import 'src/rust/api/log.dart' as rust_log;
 import 'src/rust/frb_generated.dart';
@@ -38,6 +39,7 @@ Future<void> main(List<String> args) async {
   final store = ProfileStore();
   final notice = ProfilePersistence(paths, store, onSaveFailed: saveFailed).start();
   await SecureWindow.setEnabled(settings.blockScreenshots);
+  if (settings.hideStatusBar) await AppWindow.hideStatusBar(true);
   runApp(CipherDeskApp(store: store, settings: settings, paths: paths, startupNotice: notice));
   // Opening the app turns screen sharing back on after "Exit" in the tray
   // icon (if the background service is installed). No prompt, no waiting.

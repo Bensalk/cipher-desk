@@ -91,6 +91,8 @@ Changes from 0.13.0:
   watch (`LoadingDestination`), and its place is kept for the new one. The policy can
   ask somebody first (`agrees`); a no is `ConnectionCancelled`.
   Upstream leaves the others unanswered until the session ends.
+- `server.rs`: `NewSize` / `accept_new_size`: when the desktop size changes,
+  messages the client sent before it heard of it no longer end the connection.
 - `server.rs`: closing a connection's TLS may take at most 2 seconds.
 - `helper.rs`: `cert.tbs_certificate` / `.subject_public_key_info` are now
   `cert.tbs_certificate()` / `.subject_public_key_info()` — `x509-cert` 0.3.0

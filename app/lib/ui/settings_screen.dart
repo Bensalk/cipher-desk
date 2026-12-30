@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../platform/app_window.dart';
 import '../platform/password_vault.dart';
 import '../platform/secure_window.dart';
 import '../src/rust/api/errors.dart';
@@ -180,6 +181,18 @@ class SettingsScreen extends StatelessWidget {
               onSelectionChanged: (s) => settings.themeMode = s.first,
             ),
           ),
+          if (isAndroid)
+            SwitchListTile(
+              key: const Key('setting-hide-status-bar'),
+              value: settings.hideStatusBar,
+              onChanged: (v) {
+                settings.hideStatusBar = v;
+                AppWindow.hideStatusBar(v);
+              },
+              title: const Text('Hide the status bar'),
+              subtitle: const Text('Hides the time and battery while Cipher Desk is open. '
+                  'Swipe down from the top edge to see them for a moment.'),
+            ),
           const _Header('Touch pointer'),
           const ListTile(
             title: Text('Size of the arrow that shows where you touch'),
@@ -219,7 +232,8 @@ class SettingsScreen extends StatelessWidget {
             onChanged: (v) => settings.clipboardDefault = v,
             title: const Text('Copy and paste for new connections'),
             subtitle: const Text(
-                'Text and files. On by default for new connections. You can change it for each connection.'),
+                'Text and files. New Share screen connections always start with it on. '
+                'You can change it for each connection.'),
           ),
           if (_isWindows)
             ListTile(

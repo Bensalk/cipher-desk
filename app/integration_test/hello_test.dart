@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:cipher_desk/main.dart';
+import 'package:cipher_desk/platform/app_window.dart';
 import 'package:cipher_desk/platform/password_vault.dart';
 import 'package:cipher_desk/platform/received_files.dart';
 import 'package:cipher_desk/platform/session_service.dart';
@@ -151,6 +152,31 @@ void main() {
       }
     });
   }, skip: Platform.isAndroid);
+
+  testWidgets('the status bar can be hidden, also after full screen', (tester) async {
+    Future<void> top(bool free) async {
+      final end = DateTime.now().add(const Duration(seconds: 10));
+      while ((tester.view.viewPadding.top == 0) != free) {
+        if (DateTime.now().isAfter(end)) {
+          fail('the bar takes ${tester.view.viewPadding.top}, wanted it hidden: $free');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+      }
+    }
+
+    await tester.pumpWidget(const SizedBox());
+    await top(false);
+    await AppWindow.hideStatusBar(true);
+    await top(true);
+    await AppWindow.setFullScreen(true);
+    await AppWindow.setFullScreen(false);
+    await Future<void>.delayed(const Duration(seconds: 1));
+    await tester.pump();
+    await top(true);
+    await AppWindow.hideStatusBar(false);
+    await top(false);
+  }, skip: !Platform.isAndroid);
 
   testWidgets('empty state and new-connection form', (tester) async {
     await start(tester);

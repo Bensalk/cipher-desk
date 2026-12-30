@@ -16,6 +16,7 @@ import 'package:cipher_desk/src/rust/frb_generated.dart';
 import 'package:cipher_desk/state/persistence.dart';
 import 'package:cipher_desk/state/profiles.dart';
 import 'package:cipher_desk/state/settings.dart';
+import 'package:cipher_desk/ui/status_chip.dart';
 
 const host = String.fromEnvironment('RDPV_HOST');
 const port = int.fromEnvironment('RDPV_PORT', defaultValue: 3389);
@@ -23,6 +24,10 @@ const user = String.fromEnvironment('RDPV_USER');
 const password = String.fromEnvironment('RDPV_PASSWORD');
 // CI sets this, so a missing host makes the test fail instead of being skipped.
 const requireLive = bool.fromEnvironment('RDPV_REQUIRE_LIVE');
+
+/// The status says Connected (on a phone only its picture is shown).
+final connected = find.byWidgetPredicate(
+    (w) => w is StatusChip && w.state == RdpConnectionState.connected);
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -63,7 +68,7 @@ void main() {
 
     // The remote screen appears and the status says Connected.
     await pumpUntil(t, find.byType(RawImage));
-    await pumpUntil(t, find.text('Connected'));
+    await pumpUntil(t, connected);
     expect(find.byKey(const Key('button-disconnect')), findsOneWidget);
 
     // A real mouse over the picture (its pointer takes the remote shape), then
@@ -78,7 +83,7 @@ void main() {
     }
     await mouse.removePointer();
     await t.pump();
-    expect(find.text('Connected'), findsOneWidget);
+    expect(connected, findsOneWidget);
 
     // Touch input reaches the session without errors: a tap and the key bar.
     await t.tap(find.byType(RawImage), warnIfMissed: false);
@@ -105,7 +110,7 @@ void main() {
       await t.pump();
       await t.tap(find.byKey(const Key('key-⌫-14')));
       await t.pump();
-      expect(find.text('Connected'), findsOneWidget);
+      expect(connected, findsOneWidget);
       // From there, the phone's own keyboard is one tap away.
       await t.tap(find.byKey(const Key('button-device-keyboard')));
       await t.pump();
@@ -121,7 +126,7 @@ void main() {
       await t.tap(find.byType(RawImage), warnIfMissed: false);
       await t.pump();
       expect(kbField, findsOneWidget);
-      expect(find.text('Connected'), findsOneWidget);
+      expect(connected, findsOneWidget);
       await t.tap(kbButton);
       await t.pump();
       expect(kbField, findsNothing);
@@ -135,7 +140,7 @@ void main() {
       expect(find.byKey(const Key('button-device-keyboard')), findsNothing);
       await t.tap(find.byKey(const Key('key-a-30')));
       await t.pump();
-      expect(find.text('Connected'), findsOneWidget);
+      expect(connected, findsOneWidget);
       await t.tap(kbButton);
       await t.pump();
       expect(builtIn, findsNothing);

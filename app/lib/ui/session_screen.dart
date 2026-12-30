@@ -2038,6 +2038,27 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
 
   /// "Smooth" level: is video on, and on which graphics chip (full text on hover
   /// or long press).
+  /// A phone held upright: little room in the top bar.
+  bool get _narrow => MediaQuery.sizeOf(context).width < 600;
+
+  /// The top bar's buttons, closer together on a phone. Otherwise they would
+  /// cover the back arrow.
+  List<Widget> _packed(List<Widget> actions) => !_narrow
+      ? actions
+      : [
+          IconButtonTheme(
+            data: const IconButtonThemeData(
+              style: ButtonStyle(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.standard,
+                minimumSize: WidgetStatePropertyAll(Size(40, 48)),
+                padding: WidgetStatePropertyAll(EdgeInsets.zero),
+              ),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+          ),
+        ];
+
   Widget _videoIndicator(String note) {
     final on = note.startsWith('Smooth: on');
     final starting = note.startsWith('Smooth: starting');
@@ -2058,8 +2079,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(on ? Icons.videocam : Icons.videocam_off_outlined, size: 20),
-                const SizedBox(width: 4),
-                Text(on
+                if (!_narrow) const SizedBox(width: 4),
+                if (!_narrow) Text(on
                     ? (wide ? 'Smooth $_width × $_height, $perSecond/s' : 'Smooth')
                     : (starting ? 'Smooth…' : 'Smooth off')),
               ],
@@ -2530,7 +2551,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
           ? null
           : AppBar(
         title: Text(widget.profile.displayName),
-        actions: [
+        actions: _packed([
           if (!_ended && _state == RdpConnectionState.connected) ...[
             if (_watching) _takeControlButton(context),
             _viewMenu(),
@@ -2566,8 +2587,13 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             ),
           if (_videoNote != null && _state == RdpConnectionState.connected) _videoIndicator(_videoNote!),
           Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: StatusChip(state: _state, watching: _watching),
+            padding: EdgeInsets.only(right: _narrow && _state == RdpConnectionState.connected ? 0 : 8),
+            child: StatusChip(
+              state: _state,
+              watching: _watching,
+              // The buttons need the room.
+              small: _narrow && _state == RdpConnectionState.connected,
+            ),
           ),
           if (!_ended)
             IconButton(
@@ -2579,7 +2605,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                 _session.disconnect();
               },
             ),
-        ],
+        ]),
       ),
       body: Column(
         children: [
