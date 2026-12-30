@@ -31,8 +31,9 @@ and Cipher Desk on the device you connect from.
    username, password and **identity code**.
 7. **To connect from anywhere:** install [Tailscale](https://tailscale.com/download)
    and sign in. The page then also lists the Tailscale address (starting with `100.`).
+   Its free plan is for personal use; for work, use a paid plan or another VPN.
 8. **For a computer you want to reach when nobody is there** (for example an
-   office PC):
+   PC at home):
    - turn on **Start sharing when Cipher Desk opens** and **Open Cipher Desk when I
      sign in to Windows**;
    - set *Settings → System → Power →* sleep to **Never** while plugged in;

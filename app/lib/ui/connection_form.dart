@@ -203,7 +203,7 @@ class _ConnectionFormScreenState extends State<ConnectionFormScreen> {
                   controller: _name,
                   decoration: InputDecoration(
                     labelText: 'Name (optional)',
-                    hintText: 'e.g. Office PC',
+                    hintText: 'e.g. Home PC',
                     errorText: _problems['profileName'],
                   ),
                   textInputAction: TextInputAction.next,

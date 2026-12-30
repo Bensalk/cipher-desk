@@ -105,9 +105,9 @@ void main() {
 
     final store = ProfileStore();
     if (samples) {
-      final office = ConnectionProfile(
+      final home = ConnectionProfile(
         id: store.newId(),
-        name: 'Office PC',
+        name: 'Home PC',
         host: '192.0.2.10',
         port: 3395,
         username: 'alice',
@@ -124,21 +124,21 @@ void main() {
         clipboardMode: ClipboardMode.both,
         wakeMac: '00:11:22:33:44:55',
       );
-      final lab = ConnectionProfile(
+      final laptop = ConnectionProfile(
         id: store.newId(),
-        name: 'Lab VM',
+        name: 'Family laptop',
         host: '198.51.100.24',
         port: 3389,
-        username: 'lab\\tester',
+        username: 'sam',
       );
-      for (final p in [office, server, lab, ...extra]) {
+      for (final p in [home, server, laptop, ...extra]) {
         store.upsert(p);
       }
       // Oldest first, as they would happen.
-      store.addHistory(office.id, 'connected', DateTime(2026, 10, 25, 8, 58));
-      store.addHistory(lab.id, 'HostNotFound', DateTime(2026, 10, 26, 14, 5));
+      store.addHistory(home.id, 'connected', DateTime(2026, 10, 25, 8, 58));
+      store.addHistory(laptop.id, 'HostNotFound', DateTime(2026, 10, 26, 14, 5));
       store.addHistory(server.id, 'WrongCredentials', DateTime(2026, 10, 27, 20, 41));
-      store.addHistory(office.id, 'connected', DateTime(2026, 10, 28, 9, 12));
+      store.addHistory(home.id, 'connected', DateTime(2026, 10, 28, 9, 12));
     }
     final settings = AppSettings()..themeMode = theme;
     await t.pumpWidget(RepaintBoundary(
@@ -185,7 +185,7 @@ void main() {
       await t.pumpAndSettle();
 
       // Password prompt, with a throwaway value (shown masked).
-      await t.tap(find.text('Lab VM'));
+      await t.tap(find.text('Family laptop'));
       await t.pumpAndSettle();
       await t.enterText(find.byKey(const Key('connect-password')), _throwaway());
       await t.pumpAndSettle();

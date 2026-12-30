@@ -2,7 +2,7 @@
 
 The app can only protect its own side of the connection. This checklist covers
 the computer you connect **to** (SA-4), and how to reach it from outside your
-home or office (SA-1). The **Check readiness** item in a connection's menu tests
+home (SA-1). The **Check readiness** item in a connection's menu tests
 the parts the app can see.
 
 ## 1. Which Windows editions work

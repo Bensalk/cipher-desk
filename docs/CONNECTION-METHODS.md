@@ -27,10 +27,11 @@ Step-by-step tutorials:
 
 ## Reaching a computer from somewhere else
 
-All three methods work on the same network (same Wi-Fi or office network). From
+All three methods work on the same network (same Wi-Fi or cable network). From
 anywhere else, use **Tailscale** (free for personal use): install it on both devices
 and sign in with the same account. Each device gets an address starting with
-`100.`, which you use as the computer address in Cipher Desk. Turn on two-factor
+`100.`, which you use as the computer address in Cipher Desk. Tailscale's free plan is
+for personal use; for work, use a paid plan or another VPN. Turn on two-factor
 login for your Tailscale account.
 
 Never open ports 3389, 3395 or 5900 on your router. Computers with open

@@ -195,9 +195,9 @@ void main() {
         password: 'x',
         onQualityChanged: (_) {},
         profile: const ConnectionProfile(
-          id: 'office',
-          name: 'Office PC',
-          host: 'office.example.com',
+          id: 'home',
+          name: 'Home PC',
+          host: 'home-pc.example.com',
           port: 3395,
           username: 'alice',
           method: ConnectionMethod.shareScreen,
@@ -277,7 +277,7 @@ void main() {
             ),
             TrustedDevice(
               id: 'code:0a1b2c',
-              name: 'Studio laptop',
+              name: 'Family laptop',
               address: '100.64.0.15',
               added: DateTime(2026, 12, 28),
             ),
@@ -300,7 +300,7 @@ void main() {
         name: name,
         place: file.path,
         when: DateTime(2026, 12, 28 + i, 9 + i, 15),
-        from: 'Office PC',
+        from: 'Home PC',
       ));
     }
     await show(t, phone, ReceivedScreen(list: list));
