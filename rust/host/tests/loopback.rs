@@ -1159,7 +1159,8 @@ fn a_new_password_counts_at_once_and_the_old_one_no_longer() {
         ..
     } = r;
     host.stop();
-    let new = test_password();
+    // (`test_password` twice can give the same one: Windows' clock is coarse.)
+    let new = format!("New-{old}");
     let (tx, events) = mpsc::channel();
     let _host = rdpv_host::start_on(
         HostConfig {
