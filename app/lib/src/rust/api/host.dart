@@ -52,6 +52,10 @@ bool hostServiceStashPassword({
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ShareHost>>
 abstract class ShareHost implements RustOpaqueInterface {
+  /// Lets the viewer in control play this computer's sound when its user
+  /// switches that on, or no longer (also while one is connected).
+  void allowSound({required bool allowed});
+
   /// Allows (`true`) or refuses (`false`) a viewer waiting after
   /// [`HostUpdateKind::ApprovalRequested`].
   void approve({required bool allow});
@@ -66,11 +70,13 @@ abstract class ShareHost implements RustOpaqueInterface {
   /// Starts sharing with the saved password. `data_dir` is the app's private
   /// data folder (the Host certificate is kept there). When `require_approval`
   /// is true, each viewer must be allowed from this computer ([`ShareHost::approve`]).
+  /// `allow_sound`: see [`ShareHost::allow_sound`].
   Stream<HostUpdate> start({
     required int port,
     required String username,
     required String dataDir,
     required bool requireApproval,
+    required bool allowSound,
   });
 
   /// Stops sharing and disconnects the viewer.

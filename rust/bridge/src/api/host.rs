@@ -167,19 +167,28 @@ impl ShareHost {
     /// Starts sharing with the saved password. `data_dir` is the app's private
     /// data folder (the Host certificate is kept there). When `require_approval`
     /// is true, each viewer must be allowed from this computer ([`ShareHost::approve`]).
+    /// `allow_sound`: see [`ShareHost::allow_sound`].
     pub fn start(
         &self,
         port: u16,
         username: String,
         data_dir: String,
         require_approval: bool,
+        allow_sound: bool,
         sink: StreamSink<HostUpdate>,
     ) {
         #[cfg(windows)]
-        self.start_windows(port, username, data_dir, require_approval, sink);
+        self.start_windows(
+            port,
+            username,
+            data_dir,
+            require_approval,
+            allow_sound,
+            sink,
+        );
         #[cfg(not(windows))]
         {
-            let _ = (port, username, data_dir, require_approval);
+            let _ = (port, username, data_dir, require_approval, allow_sound);
             let _ = sink.add(HostUpdate::failed(
                 "Sharing this screen works on Windows only.",
             ));
@@ -198,6 +207,20 @@ impl ShareHost {
         }
         #[cfg(not(windows))]
         let _ = allow;
+    }
+
+    /// Lets the viewer in control play this computer's sound when its user
+    /// switches that on, or no longer (also while one is connected).
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn allow_sound(&self, allowed: bool) {
+        #[cfg(windows)]
+        if let Ok(h) = self.handle.lock() {
+            if let Some(handle) = h.as_ref() {
+                handle.allow_sound(allowed);
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = allowed;
     }
 
     /// Offers files to the connected viewer, which downloads them. Does nothing
@@ -232,6 +255,7 @@ impl ShareHost {
         username: String,
         data_dir: String,
         require_approval: bool,
+        allow_sound: bool,
         sink: StreamSink<HostUpdate>,
     ) {
         init_host_log(&data_dir);
@@ -261,6 +285,7 @@ impl ShareHost {
             tailnet_only: false,
             // The switch for it belongs to always-on sharing.
             ask_control: false,
+            sound: rdpv_host::sound::SoundConfig::of_this_computer(allow_sound),
         };
         match rdpv_host::start(
             config,

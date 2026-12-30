@@ -9,6 +9,7 @@ This product depends on third-party open-source components, including:
   (Copyright Devolutions Inc.); its licence files are in that folder.
   rust/third_party/ironrdp-egfx is a lightly changed copy of ironrdp-egfx 0.5.1
   (Copyright Devolutions Inc.); its licence files are in that folder.
+- ropus (https://crates.io/crates/ropus) — BSD-3-Clause, the Opus sound codec in Rust
 - Flutter (https://flutter.dev) — BSD-3-Clause
 - flutter_rust_bridge (https://github.com/fzyzcjy/flutter_rust_bridge) — MIT
 

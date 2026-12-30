@@ -60,6 +60,7 @@ fn params_with(port: u16, password: &str, pin: Option<String>, quality: Quality)
         quality,
         second_factor: None,
         place: PlaceWish::IfFree,
+        sound: None,
     }
 }
 
@@ -117,6 +118,7 @@ fn start_config<S: rdpv_host::FrameSource + Send + 'static>(
             second_factor,
             tailnet_only: false,
             ask_control,
+            sound: None,
         },
         "127.0.0.1".parse().expect("ip"),
         source,

@@ -49,6 +49,10 @@ class ShareController extends ChangeNotifier {
   /// an away-from-home connection still works with no one at the host.
   bool askBeforeConnecting = false;
 
+  /// Lets the viewer in control hear this PC, once its user switches the
+  /// sound on there. Off by default.
+  bool allowSound = false;
+
   ShareStatus status = ShareStatus.off;
   String? message;
 
@@ -88,6 +92,7 @@ class ShareController extends ChangeNotifier {
         startWhenAppOpens = j['start_when_app_opens'] == true;
         openAtSignIn = j['open_at_sign_in'] == true;
         askBeforeConnecting = j['ask_before_connecting'] == true;
+        allowSound = j['allow_sound'] == true;
       }
     } on Object {
       // A damaged file falls back to the defaults.
@@ -107,6 +112,7 @@ class ShareController extends ChangeNotifier {
         'start_when_app_opens': startWhenAppOpens,
         'open_at_sign_in': openAtSignIn,
         'ask_before_connecting': askBeforeConnecting,
+        'allow_sound': allowSound,
       }));
     } on FileSystemException {
       // Settings stay in memory for this run.
@@ -118,6 +124,7 @@ class ShareController extends ChangeNotifier {
     int? port,
     bool? startWhenAppOpens,
     bool? askBeforeConnecting,
+    bool? allowSound,
   }) async {
     if (username != null && username.trim().isNotEmpty) this.username = username.trim();
     if (port != null && port > 0 && port < 65536) this.port = port;
@@ -126,6 +133,10 @@ class ShareController extends ChangeNotifier {
       this.askBeforeConnecting = askBeforeConnecting;
       // Turning asking off forgets the always-allowed devices.
       if (!askBeforeConnecting) forgetAllowedDevices();
+    }
+    if (allowSound != null) {
+      this.allowSound = allowSound;
+      _host?.allowSound(allowed: allowSound); // at once, also while connected
     }
     await _save();
     notifyListeners();
@@ -208,6 +219,7 @@ class ShareController extends ChangeNotifier {
           username: username,
           dataDir: (await _paths()).dir,
           requireApproval: askBeforeConnecting,
+          allowSound: allowSound,
         )
         .listen(_onUpdate, onDone: () {
       if (isOn) {

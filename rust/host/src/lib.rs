@@ -32,6 +32,7 @@ mod limiter;
 pub mod pointer;
 mod shared;
 mod sharp;
+pub mod sound;
 mod timing;
 mod video;
 pub use limiter::is_tailnet_or_local;
@@ -121,6 +122,8 @@ pub struct HostConfig {
     /// The user of the device in control is asked before another one takes
     /// its place (only without `require_approval`).
     pub ask_control: bool,
+    /// This computer's sound, for the viewer in control. `None`: not here.
+    pub sound: Option<sound::SoundConfig>,
 }
 
 /// How long to wait for the person at the computer to allow a viewer before
@@ -146,6 +149,7 @@ pub struct HostHandle {
     thread: Option<std::thread::JoinHandle<()>>,
     approvals: tokio::sync::mpsc::UnboundedSender<bool>,
     unblock: Arc<std::sync::atomic::AtomicBool>,
+    sound: sound::Sound,
     #[cfg(windows)]
     clip: Option<clipboard::ClipHandle>,
 }
@@ -167,6 +171,12 @@ impl HostHandle {
     /// waiting on a popup), without sharing the whole Host handle.
     pub fn approver(&self) -> Approver {
         Approver(self.approvals.clone())
+    }
+
+    /// Lets the viewer in control play this computer's sound, or no longer
+    /// (also while it is connected).
+    pub fn allow_sound(&self, allowed: bool) {
+        self.sound.allow(allowed);
     }
 
     /// Offers these files to the connected viewer, which downloads them. Does
@@ -328,11 +338,13 @@ where
     let give_way = giveway::GiveWay::default();
     let speeds = beat::Speeds::default();
     let consent = consent::Consent::default();
+    let sound = sound::Sound::new(config.sound);
     let approvals = Arc::new(tokio::sync::Mutex::new(approve_rx));
     let display = ScreenDisplay {
         source: Arc::new(Mutex::new(screen.in_control())),
         watching: None,
         consent: consent.clone(),
+        sound: Some(sound.clone()),
         give_way: give_way.clone(),
         speeds: speeds.clone(),
         captures: Arc::default(),
@@ -347,6 +359,7 @@ where
         goes_on: Arc::clone(&goes_on),
         tell_version: false,
         can_ask: false,
+        plays_sound: false,
         moved_to: moved_to.clone(),
     };
     let username = config.username.trim().to_owned();
@@ -392,6 +405,7 @@ where
         .context("runtime")?;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let ev = events;
+    let its_sound = sound.clone();
     let thread = std::thread::Builder::new()
         .name("cipher-desk-host".into())
         .spawn(move || {
@@ -419,6 +433,8 @@ where
                     source: Arc::new(Mutex::new(screen.watching(door))),
                     watching: Some(watching),
                     consent: consent::Consent::default(),
+                    // (Whoever only watches doesn't get the sound.)
+                    sound: None,
                     give_way: give_way.clone(),
                     speeds: speeds.clone(),
                     captures: Arc::default(),
@@ -433,6 +449,7 @@ where
                     goes_on: Arc::default(),
                     tell_version: false,
                     can_ask: false,
+                    plays_sound: false,
                     moved_to: pointer::MovedTo::default(),
                 };
                 let (acceptor, pub_key) = (acceptor.clone(), identity.pub_key.clone());
@@ -481,12 +498,14 @@ where
                     sink,
                     moved_to,
                     consent,
+                    sound: its_sound.clone(),
                 })
                 .with_display_handler(display)
                 .with_connection_handler(Some(Box::new(guard)));
             // Clipboard and file transfer are Windows-only (only Windows hosts).
             #[cfg(windows)]
             let builder = builder.with_cliprdr_factory(Some(Box::new(host_clip)));
+            let builder = builder.with_sound_factory(its_sound.factory());
             let builder = builder.with_gfx_factory(
                 video_factory.map(|f| Box::new(f) as Box<dyn ironrdp_server::GfxServerFactory>),
             );
@@ -531,6 +550,7 @@ where
         thread: Some(thread),
         approvals: approve_tx,
         unblock,
+        sound,
         #[cfg(windows)]
         clip,
     })
@@ -620,6 +640,10 @@ struct ScreenDisplay<S: FrameSource> {
     consent: consent::Consent,
     /// This viewer can ask its user.
     can_ask: bool,
+    /// Sends this computer's sound to the viewer in control.
+    sound: Option<sound::Sound>,
+    /// This viewer can play it.
+    plays_sound: bool,
     /// Counts the capture threads started, so only the last one lets go of
     /// the screen when it ends.
     captures: Arc<AtomicU32>,
@@ -665,6 +689,7 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         self.goes_on.store(goes_on, Ordering::SeqCst);
         self.tell_version = rdpv_core::session::wants_host_version(name, build);
         self.can_ask = rdpv_core::session::asks_for_control(name, build);
+        self.plays_sound = rdpv_core::session::plays_sound(name, build);
     }
 
     async fn request_initial_size(&mut self, client_size: DesktopSize) -> DesktopSize {
@@ -727,6 +752,9 @@ impl<S: FrameSource + Send + 'static> RdpServerDisplay for ScreenDisplay<S> {
         {
             let place = ironrdp_pdu::pointer::PointerPositionAttribute { x, y };
             let _ = tx.try_send(DisplayUpdate::PointerPosition(place));
+        }
+        if let Some(sound) = &self.sound {
+            sound.viewer_is(self.plays_sound.then(|| tx.downgrade()));
         }
         let watches = self.watching.is_some();
         if watches {

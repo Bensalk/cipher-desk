@@ -38,6 +38,7 @@ pub mod secret;
 pub mod session;
 pub mod session_log;
 pub mod settings;
+pub mod sound;
 pub mod status;
 pub mod tls;
 pub mod vault;

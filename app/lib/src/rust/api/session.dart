@@ -8,7 +8,7 @@ import 'errors.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `add`, `approval`, `cancel_incoming_files`, `changed`, `clamped`, `describe_files`, `describe_size`, `disconnect`, `drive_loop`, `drive`, `ended`, `file_received`, `frame_ready`, `frame`, `from_core`, `keep_running`, `line`, `new`, `new`, `note_handoff`, `offer_local_clipboard`, `pause`, `pending_disconnect`, `picture`, `policy`, `poll`, `reconnect`, `reconnecting`, `remote_clipboard`, `resized`, `run`, `screen_parts`, `screen_pixels`, `send_files`, `send_input`, `send`, `size`, `spawn`, `status`, `to_core`, `union`, `video_note_text`, `video_note`, `video_note`, `vnc`, `wait_for_approval`
+// These functions are ignored because they are not marked as `pub`: `add`, `add`, `answer_control`, `approval`, `cancel_incoming_files`, `change_places`, `changed`, `clamped`, `describe_files`, `describe_size`, `disconnect`, `drive_loop`, `drive`, `ended`, `file_received`, `frame_ready`, `frame`, `from_core`, `in_turn`, `keep_running`, `line`, `line`, `new`, `new`, `new`, `new`, `note_handoff`, `offer_local_clipboard`, `pause`, `pending_disconnect`, `picture`, `pointer`, `policy`, `poll`, `reconnect`, `reconnecting`, `remote_clipboard`, `resized`, `run`, `screen_parts`, `screen_pixels`, `send_files`, `send_input`, `send`, `set_sound`, `size`, `spawn`, `status`, `to_core`, `union`, `video_note_text`, `video_note`, `video_note`, `vnc`, `wait_for_answer`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Command`, `Drive`, `Reconnect`, `Remote`, `Target`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
 
@@ -61,6 +61,11 @@ abstract class RdpSession implements RustOpaqueInterface {
   /// Sends local files to the remote computer, which downloads them. Sent
   /// only if clipboard sharing to the remote is allowed for this connection.
   void sendFiles({required List<String> paths});
+
+  /// Share screen: plays the shared computer's sound here, or not. It may be
+  /// switched on before the computer offers it
+  /// ([`UpdateKind::SoundOffered`]): it starts then.
+  void setSound({required bool play});
 
   /// Connects on a worker thread; updates arrive on `sink` (a Dart stream).
   /// The password is used for this connection only and never stored here.
@@ -321,4 +326,8 @@ enum UpdateKind {
   /// call [`RdpSession::approve_certificate`] with the answer within 30
   /// seconds. With `label` "over" the question is no longer open.
   controlAsked,
+
+  /// Share screen: the computer lets this device play its sound
+  /// (`connected`), or no longer. It starts with [`RdpSession::set_sound`].
+  soundOffered,
 }

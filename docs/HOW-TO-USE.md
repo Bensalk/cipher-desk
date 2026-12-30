@@ -191,6 +191,14 @@ computer itself.
   or takes over. No answer in 30 seconds means No. Meant for several people; leave it off if
   you use the computer alone from several devices, because nobody can answer on a device you
   left connected. The shared computer and all devices need version 1.2.74.
+- **Sound of the shared computer** (Share screen; Windows and Android viewers, off at first):
+  on the shared computer turn on *Let the other device hear this PC* on its Share screen page,
+  then tap the **speaker button** at the top of the session (on phones in the panel of the
+  small floating button; in full screen in the controls button). Your choice is remembered for
+  each connection. The shared computer's own speakers stay on, and no microphone is ever used.
+  On a slow line the sound gives way to the picture and the mouse. A device that only watches
+  hears nothing. For now only when sharing was started by hand, not with always-on sharing.
+  Both sides need version 1.4.0 or newer.
 - **Network drops:** the app reconnects by itself (up to 6 tries in about 1.5 minutes) to the same computer
   with the same certificate. It never retries a wrong password.
 - **Idle:** sessions end after 30 minutes without input (change it in Settings).

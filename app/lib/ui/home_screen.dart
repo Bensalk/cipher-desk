@@ -250,6 +250,7 @@ class _HomeScreenState extends State<HomeScreen> {
     await PasswordVault.delete(p.id);
     final paths = await _appPaths();
     ViewMemory(paths.views).forget(p.id);
+    ViewMemory(paths.sound).forget(p.id);
     if (!shared) {
       forgetCertificate(pinsPath: paths.pins, host: p.host, port: p.port);
     }

@@ -1,0 +1,45 @@
+[package]
+name = "rdpv-sound"
+description = "Cipher Desk sound: records what a shared computer plays, and plays it on the viewer (Windows and Android)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Opus in Rust: what the viewer unpacks comes from the network, so no C code.
+# Pinned: a new version is looked at before it is used.
+ropus = "=0.14.0"
+tracing.workspace = true
+thiserror.workspace = true
+
+# Android's AAudio, through the system's own library.
+[target.'cfg(target_os = "android")'.dependencies]
+ndk = { version = "0.9", default-features = false, features = ["audio", "api-level-29"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Media_Audio",
+  "Win32_Security",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
+] }
+
+# Same lints as the workspace, except that unsafe code is "deny" instead of
+# "forbid": only `src/win.rs` and `src/android.rs` (the system's sound
+# interfaces) allow it, with a SAFETY comment on every call (reviewed
+# exception, CONTRIBUTING.md).
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(frb_expand)"] }
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"

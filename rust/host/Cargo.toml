@@ -15,11 +15,13 @@ ironrdp-server = { path = "../third_party/ironrdp-server", features = ["qoiz", "
 ironrdp-cliprdr.workspace = true
 # "Video" picture level: H.264 over the graphics pipeline (src/video.rs).
 rdpv-media = { path = "../media" }
+rdpv-sound = { path = "../sound" }
 ironrdp-egfx = "0.5"
 ironrdp-dvc = "0.10"
 # Exact copies of still screen parts beside video (src/sharp.rs).
 ironrdp-graphics.workspace = true
 ironrdp-svc.workspace = true
+ironrdp-rdpsnd.workspace = true
 ironrdp-core.workspace = true
 ironrdp-pdu.workspace = true
 anyhow = "1"

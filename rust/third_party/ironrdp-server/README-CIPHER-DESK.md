@@ -93,6 +93,8 @@ Changes from 0.13.0:
   Upstream leaves the others unanswered until the session ends.
 - `server.rs`: `NewSize` / `accept_new_size`: when the desktop size changes,
   messages the client sent before it heard of it no longer end the connection.
+- `server.rs`: of the sound that waits, the newest 10 pieces are kept (upstream:
+  4); Cipher Desk's are only 20 ms long.
 - `server.rs`: closing a connection's TLS may take at most 2 seconds.
 - `helper.rs`: `cert.tbs_certificate` / `.subject_public_key_info` are now
   `cert.tbs_certificate()` / `.subject_public_key_info()` — `x509-cert` 0.3.0

@@ -43,6 +43,9 @@ class FakeSession implements RdpSession {
   void takeControl() => sent.add('take control');
 
   @override
+  void setSound({required bool play}) => sent.add('sound $play');
+
+  @override
   void approveCertificate({required bool approve}) => sent.add('answer $approve');
 
   @override
@@ -261,6 +264,36 @@ void main() {
     await t.tapAt(Offset(r.left - 10, r.center.dy));
     await t.pump();
     expect(s.sent, isEmpty);
+    await close(t);
+  });
+
+  testWidgets('the speaker button: only when offered, and remembered', (t) async {
+    final dir = Directory.systemTemp.createTempSync('sound');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final button = find.byKey(const Key('button-sound'));
+    var s = await open(t, dir: dir.path);
+    expect(button, findsNothing);
+    s.updates.add(update(UpdateKind.soundOffered, connected: true));
+    await settle(t);
+    expect(s.sent, isEmpty, reason: 'off until the user wants it');
+    await t.tap(button);
+    await t.pump();
+    expect(s.sent, ['sound true']);
+    // No longer allowed at the computer.
+    s.updates.add(update(UpdateKind.soundOffered));
+    await settle(t);
+    expect(button, findsNothing);
+    await close(t);
+
+    // The next time it is on by itself, and can be switched off.
+    api.session = FakeSession();
+    s = await open(t, dir: dir.path);
+    expect(s.sent, ['sound true']);
+    s.updates.add(update(UpdateKind.soundOffered, connected: true));
+    await settle(t);
+    await t.tap(button);
+    await t.pump();
+    expect(s.sent, ['sound true', 'sound false']);
     await close(t);
   });
 

@@ -39,7 +39,8 @@ Only the latest release receives security fixes.
 - **Logging is capped at `info` in release builds** and the authentication
   library's (`sspi`) logs are always disabled, because at debug level it
   records credential buffers.
-- Drive, printer, USB and audio redirection are **off**.
+- Drive, printer and USB redirection are **off**, and no microphone is ever used.
+  A shared computer's sound (Share screen) is **off until both sides turn it on**.
   Clipboard sharing is **chosen per connection**, in both or one direction: text up
   to 1 MB, and copied files. It is on for new Share screen connections and off for
   others until you turn it on. When it is off, the clipboard channel is not offered

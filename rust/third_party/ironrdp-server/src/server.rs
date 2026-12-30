@@ -1453,7 +1453,8 @@ impl RdpServer {
         // This is still a naive solution; better long-term: compute the
         // actual delay, add IO priority, encode audio, use UDP, etc. 4 frames
         // is roughly low hundreds of ms in regular setups.
-        const WAVE_KEEP: usize = 4;
+        // Cipher Desk: 10, as its pieces are only 20 ms long.
+        const WAVE_KEEP: usize = 10;
         let wave_total = events
             .iter()
             .filter(|e| matches!(e, ServerEvent::Rdpsnd(RdpsndServerMessage::Wave(..))))

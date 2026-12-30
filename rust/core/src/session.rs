@@ -90,6 +90,9 @@ pub struct ConnectParams {
     pub second_factor: Option<crate::second_factor::SecondFactor>,
     /// Share screen: what to do if another device is connected there.
     pub place: PlaceWish,
+    /// Share screen: where the shared computer's sound goes, once it is
+    /// switched on ([`Session::set_sound`]). `None`: no sound channel.
+    pub sound: Option<crate::sound::SoundSink>,
 }
 
 /// How long [`Session::admitted`] waits (the host gives another device a few
@@ -220,6 +223,9 @@ pub enum SessionEvent {
     /// The host is a Cipher Desk older than this one; `version` if it said so
     /// (hosts before 1.2.67 don't).
     OlderHost { version: Option<String> },
+    /// Share screen: the computer lets this device play its sound, or no
+    /// longer. See [`Session::set_sound`].
+    SoundOffered(bool),
 }
 
 /// What the remote mouse pointer looks like.
@@ -345,6 +351,12 @@ pub struct Session {
     heard: bool,
     /// The user is asked whether another device may take control.
     control_asked: bool,
+    /// The user wants to hear the shared computer.
+    sound_on: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// This device can play it.
+    hears: bool,
+    /// The shared computer allows it.
+    sound_offered: bool,
     /// Another device's user may have to agree first.
     may_wait: bool,
     /// Events from [`Session::admitted`], for the next poll.
@@ -492,6 +504,7 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         quality,
         second_factor,
         place,
+        sound,
     } = params;
 
     // The log: about this device on top, and never the other one's name.
@@ -532,6 +545,17 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
             ),
         );
         tracing::info!("video: asking the host for video pictures");
+    }
+    let hears = sound.is_some();
+    let sound_on = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
+    if let Some(sink) = sound {
+        connector = connector.with_static_channel(ironrdp_rdpsnd::client::Rdpsnd::new(Box::new(
+            crate::sound::Pieces {
+                sink,
+                on: std::sync::Arc::clone(&sound_on),
+                formats: [crate::sound::format()],
+            },
+        )));
     }
     let clip = if clipboard.is_enabled() {
         let queue = ClipQueue::default();
@@ -623,6 +647,9 @@ pub fn connect(params: ConnectParams) -> Result<Session, ConnectFailure> {
         slow_notes: (None, 0),
         heard: false,
         control_asked: false,
+        sound_on,
+        hears,
+        sound_offered: false,
         may_wait: matches!(place, PlaceWish::TakeOver | PlaceWish::TakeControl),
         early: Vec::new(),
         loop_stats: LoopStats::default(),
@@ -1850,6 +1877,21 @@ impl Session {
                     self.control_asked = false;
                     events.push(SessionEvent::ControlAskedNoMore);
                 }
+                ActiveStageOutput::PointerPosition { x, y } if (x, y) == SOUND_PLACE => {
+                    self.sound_offered = self.hears;
+                    if !self.hears {
+                        continue;
+                    }
+                    if self.sound_on.load(std::sync::atomic::Ordering::SeqCst) {
+                        self.say(SOUND_ON_PLACE)?;
+                    }
+                    events.push(SessionEvent::SoundOffered(true));
+                }
+                ActiveStageOutput::PointerPosition { x, y } if (x, y) == NO_SOUND_PLACE => {
+                    if std::mem::take(&mut self.sound_offered) {
+                        events.push(SessionEvent::SoundOffered(false));
+                    }
+                }
                 ActiveStageOutput::PointerPosition { x, y } => {
                     events.push(SessionEvent::PointerAt { x, y });
                 }
@@ -1981,13 +2023,28 @@ impl Session {
     /// Tells the host what the user said after [`SessionEvent::ControlAsked`].
     /// Does nothing when nobody asks (any more).
     pub fn answer_control(&mut self, yes: bool) -> Result<(), ConnectionError> {
-        use ironrdp_pdu::input::fast_path::{FastPathInput, FastPathInputEvent};
-        use ironrdp_pdu::input::mouse::{MousePdu, PointerFlags};
-
         if self.ended || !std::mem::take(&mut self.control_asked) {
             return Ok(());
         }
-        let (x_position, y_position) = if yes { YES_PLACE } else { NO_PLACE };
+        self.say(if yes { YES_PLACE } else { NO_PLACE })
+    }
+
+    /// Share screen: switches the shared computer's sound on or off here. It
+    /// may be on before the host offers it ([`SessionEvent::SoundOffered`]):
+    /// it starts then.
+    pub fn set_sound(&mut self, on: bool) -> Result<(), ConnectionError> {
+        self.sound_on.store(on, std::sync::atomic::Ordering::SeqCst);
+        if self.ended || !self.sound_offered {
+            return Ok(());
+        }
+        self.say(if on { SOUND_ON_PLACE } else { SOUND_OFF_PLACE })
+    }
+
+    /// Tells the host something with a place a mouse can't move to.
+    fn say(&mut self, (x_position, y_position): (u16, u16)) -> Result<(), ConnectionError> {
+        use ironrdp_pdu::input::fast_path::{FastPathInput, FastPathInputEvent};
+        use ironrdp_pdu::input::mouse::{MousePdu, PointerFlags};
+
         // (Not through `send_input`, which would take it for the mouse's.)
         let event = FastPathInputEvent::MouseEvent(MousePdu {
             flags: PointerFlags::MOVE,
@@ -2238,7 +2295,8 @@ fn connector_config(
         hardware_id: None,
         request_data: None,
         autologon: false,
-        // S3: audio redirection off.
+        // S3: no sound from other computers, and never this one's microphone.
+        // (Share screen has its own switch, see `crate::sound`.)
         enable_audio_playback: false,
         // None: follows enable_audio_playback (off), as before.
         audio_playback_mode: None,
@@ -2290,6 +2348,12 @@ pub const NOT_ASKED_PLACE: (u16, u16) = (NOT_A_PLACE - 1, 3);
 /// to hosts that know them.)
 pub const YES_PLACE: (u16, u16) = (NOT_A_PLACE - 1, 1);
 pub const NO_PLACE: (u16, u16) = (NOT_A_PLACE - 1, 2);
+/// The host's sound can be heard, or no longer (see [`plays_sound`]).
+pub const SOUND_PLACE: (u16, u16) = (NOT_A_PLACE - 1, 4);
+pub const NO_SOUND_PLACE: (u16, u16) = (NOT_A_PLACE - 1, 5);
+/// The viewer's user switched it on or off. (Only sent once it was offered.)
+pub const SOUND_ON_PLACE: (u16, u16) = (NOT_A_PLACE - 1, 3);
+pub const SOUND_OFF_PLACE: (u16, u16) = (NOT_A_PLACE - 1, 4);
 
 /// A Cipher Desk version in 16 bits: three for the first number, five for the
 /// second, eight for the third.
@@ -2361,7 +2425,7 @@ fn copy_is_over(clip: &ClipState, rx: &crate::xfer::Receiver) {
 /// The name every viewer gives.
 const CLIENT_NAME: &str = "rdpv";
 /// The build number this viewer gives: the version it last changed with.
-const CLIENT_BUILD: u32 = 1274;
+const CLIENT_BUILD: u32 = 1400;
 /// The build number of a viewer that draws the mouse pointer itself (older
 /// viewers say 0).
 const POINTER_BUILD: u32 = 1258;
@@ -2383,6 +2447,12 @@ pub fn goes_on_with_copies(client_name: &str, client_build: u32) -> bool {
 /// 1274).
 pub fn asks_for_control(client_name: &str, client_build: u32) -> bool {
     client_name == CLIENT_NAME && (client_build & 0xFFFF) >= 1274
+}
+
+/// Share screen: whether the viewer that announced this knows what
+/// [`SOUND_PLACE`] means (since build 1400).
+pub fn plays_sound(client_name: &str, client_build: u32) -> bool {
+    client_name == CLIENT_NAME && (client_build & 0xFFFF) >= 1400
 }
 
 /// Share screen: whether the viewer that announced this goes on watching by

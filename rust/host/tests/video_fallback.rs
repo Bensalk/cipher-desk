@@ -78,6 +78,7 @@ fn a_failing_encoder_still_leaves_the_whole_screen_on_the_viewer() {
             second_factor: None,
             tailnet_only: false,
             ask_control: false,
+            sound: None,
         },
         "127.0.0.1".parse().expect("ip"),
         StillPicture { width, height },
@@ -103,6 +104,7 @@ fn a_failing_encoder_still_leaves_the_whole_screen_on_the_viewer() {
         quality: Quality::Video,
         second_factor: None,
         place: rdpv_core::session::PlaceWish::IfFree,
+        sound: None,
     })
     .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
     assert_eq!(s.size(), (width, height));

@@ -156,6 +156,8 @@ pub fn run() -> anyhow::Result<()> {
             second_factor: Some(gate),
             tailnet_only: settings.tailnet_only,
             ask_control: settings.ask_control,
+            // (So far only when sharing by hand.)
+            sound: None,
         },
         settings.graphics,
         settings.smooth,
@@ -180,6 +182,8 @@ pub fn run() -> anyhow::Result<()> {
                 second_factor: None,
                 tailnet_only: settings.tailnet_only,
                 ask_control: false,
+                // (So far only when sharing by hand.)
+                sound: None,
             },
             settings.graphics,
             settings.smooth,

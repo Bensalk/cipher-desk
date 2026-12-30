@@ -76,6 +76,8 @@ pub(crate) struct Handler<S: InputSink> {
     pub moved_to: crate::pointer::MovedTo,
     /// Told of its user's answers.
     pub consent: crate::consent::Consent,
+    /// Told when its user switches the sound on or off.
+    pub sound: crate::sound::Sound,
 }
 
 impl<S: InputSink> RdpServerInputHandler for Handler<S> {
@@ -112,6 +114,12 @@ impl<S: InputSink> RdpServerInputHandler for Handler<S> {
             }
             MouseEvent::Move { x, y } if (x, y) == rdpv_core::session::NO_PLACE => {
                 return self.consent.answered(false);
+            }
+            MouseEvent::Move { x, y } if (x, y) == rdpv_core::session::SOUND_ON_PLACE => {
+                return self.sound.wants(true);
+            }
+            MouseEvent::Move { x, y } if (x, y) == rdpv_core::session::SOUND_OFF_PLACE => {
+                return self.sound.wants(false);
             }
             MouseEvent::Move { x, y } => {
                 self.moved_to.note(x, y);

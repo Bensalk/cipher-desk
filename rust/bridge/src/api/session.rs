@@ -89,6 +89,9 @@ pub enum UpdateKind {
     /// call [`RdpSession::approve_certificate`] with the answer within 30
     /// seconds. With `label` "over" the question is no longer open.
     ControlAsked,
+    /// Share screen: the computer lets this device play its sound
+    /// (`connected`), or no longer. It starts with [`RdpSession::set_sound`].
+    SoundOffered,
 }
 
 /// Something the UI should show. Only the fields named for its `kind` are set.
@@ -267,6 +270,8 @@ enum Command {
     ApproveCertificate(bool),
     Watch,
     TakeControl,
+    /// The switch for the sound was used ([`RdpSession::set_sound`]).
+    Sound,
     /// End the session: `None` = the user disconnected; otherwise the reason
     /// shown (e.g. the Android background grace period ended).
     Disconnect(Option<ConnectionError>),
@@ -279,6 +284,8 @@ pub struct RdpSession {
     rx: std::sync::Mutex<Option<Receiver<Command>>>,
     /// Input goes out at once, whatever the session waits for.
     wake: Wake,
+    /// The user wants to hear the shared computer; also after reconnects.
+    sound: std::sync::Arc<AtomicBool>,
 }
 
 impl RdpSession {
@@ -290,6 +297,7 @@ impl RdpSession {
             tx,
             rx: std::sync::Mutex::new(Some(rx)),
             wake: Wake::default(),
+            sound: std::sync::Arc::default(),
         }
     }
 
@@ -417,6 +425,7 @@ impl RdpSession {
             return;
         };
         let wake = self.wake.clone();
+        let sound = std::sync::Arc::clone(&self.sound);
         let spawned = std::thread::Builder::new()
             .name("rdp-session".into())
             .spawn(move || {
@@ -437,7 +446,7 @@ impl RdpSession {
                     }
                 };
                 let send = |u: SessionUpdate| sink.add(u).is_ok();
-                run(&target, password, &send, &rx, &wake);
+                run(&target, password, &send, &rx, &wake, &sound);
             });
         if spawned.is_err() {
             tracing::error!("could not start the session thread");
@@ -576,6 +585,16 @@ impl RdpSession {
     #[flutter_rust_bridge::frb(sync)]
     pub fn take_control(&self) {
         let _ = self.tx.send(Command::TakeControl);
+    }
+
+    /// Share screen: plays the shared computer's sound here, or not. It may be
+    /// switched on before the computer offers it
+    /// ([`UpdateKind::SoundOffered`]): it starts then.
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn set_sound(&self, play: bool) {
+        self.sound.store(play, Ordering::SeqCst);
+        let _ = self.tx.send(Command::Sound);
+        self.wake.wake();
     }
 
     /// Disconnects politely.
@@ -766,6 +785,12 @@ impl Remote {
             Self::Vnc(_) => Ok(()),
         }
     }
+    fn set_sound(&mut self, on: bool) -> Result<(), ConnectionError> {
+        match self {
+            Self::Rdp(s) => s.set_sound(on),
+            Self::Vnc(_) => Ok(()),
+        }
+    }
     fn cancel_incoming_files(&mut self) -> bool {
         match self {
             Self::Rdp(s) => s.cancel_incoming_files(),
@@ -807,6 +832,7 @@ fn run(
     send: Send<'_>,
     rx: &Receiver<Command>,
     wake: &Wake,
+    sound: &AtomicBool,
 ) {
     let Target {
         host,
@@ -855,6 +881,7 @@ fn run(
                 policy.max_auto_reconnects,
                 false,
                 &Role::new(),
+                sound,
             ),
             Err(f) => fail(f.error()),
         };
@@ -885,6 +912,16 @@ fn run(
     } else {
         None
     };
+    // One player for the whole session, also after reconnects. The device's
+    // output is only opened when sound arrives.
+    let player = (*share_screen)
+        .then(rdpv_sound::play::Player::new)
+        .flatten()
+        .map(|player| {
+            rdpv_core::sound::SoundSink(std::sync::Arc::new(move |piece, at| {
+                player.play(piece, at);
+            }))
+        });
     // The password stays in this thread (wiped when dropped) for the whole
     // session, so a dropped network can be reconnected without asking again.
     let params = |pin: Option<String>, place: PlaceWish| ConnectParams {
@@ -900,6 +937,7 @@ fn run(
         quality: quality.to_core(),
         second_factor: second_factor.clone(),
         place,
+        sound: player.clone(),
     };
     let role = Role::new();
     let connect = |pin: Option<String>, place: PlaceWish| {
@@ -1007,6 +1045,7 @@ fn run(
         policy.max_auto_reconnects,
         *chip_colours,
         &role,
+        sound,
     );
 }
 
@@ -1071,6 +1110,7 @@ fn keep_running(
     max_reconnects: u8,
     chip_colours: bool,
     role: &Role,
+    sound: &AtomicBool,
 ) {
     let delay = |attempt| {
         let later = if role.next.get() == PlaceWish::Watch {
@@ -1081,7 +1121,7 @@ fn keep_running(
         ConnectionError::reconnect_delay(attempt) + later
     };
     loop {
-        match drive(session, send, rx, idle, chip_colours, &role.watching) {
+        match drive(session, send, rx, idle, chip_colours, &role.watching, sound) {
             Drive::Ended(err) => {
                 send(SessionUpdate::ended(err));
                 return;
@@ -1310,6 +1350,7 @@ fn wait_for_answer(rx: &Receiver<Command>) -> Option<Answer> {
                 | Command::OfferClipboard(_)
                 | Command::SendFiles(_)
                 | Command::TakeControl
+                | Command::Sound
                 | Command::CancelIncomingFiles,
             ) => {}
         }
@@ -1323,6 +1364,7 @@ fn drive(
     idle_limit: Option<Duration>,
     chip_colours: bool,
     watching: &AtomicBool,
+    sound: &AtomicBool,
 ) -> Drive {
     // Updates go to the screen from a helper thread, in order, so this loop
     // never waits while a big picture is handed over: it goes straight back
@@ -1372,7 +1414,7 @@ fn drive(
             });
         if helper.is_err() {
             // No helper thread: hand over directly, as before.
-            return drive_loop(s, send, None, rx, idle_limit, &busy, false, watching);
+            return drive_loop(s, send, None, rx, idle_limit, &busy, false, watching, sound);
         }
         let queue = |handover: Handover| {
             !gone.load(std::sync::atomic::Ordering::Acquire) && tx.send(handover).is_ok()
@@ -1388,6 +1430,7 @@ fn drive(
             &busy,
             chip_colours,
             watching,
+            sound,
         );
         drop(tx);
         out
@@ -1516,6 +1559,7 @@ fn drive_loop(
     busy: &std::sync::atomic::AtomicBool,
     in_parts: bool,
     watching: &AtomicBool,
+    sound: &AtomicBool,
 ) -> Drive {
     // (Told right after the start.)
     watching.store(false, Ordering::SeqCst);
@@ -1524,6 +1568,9 @@ fn drive_loop(
     if !send(SessionUpdate::status("Connected", true)) {
         s.disconnect();
         return Drive::UiGone;
+    }
+    if let Err(e) = s.set_sound(sound.load(Ordering::SeqCst)) {
+        tracing::debug!(?e, "sound");
     }
     let mut last_input = std::time::Instant::now();
     let mut input_timing = InputTiming::new();
@@ -1599,6 +1646,11 @@ fn drive_loop(
                 // (Only when asked; else it does nothing.)
                 Ok(Command::ApproveCertificate(yes)) => {
                     if let Err(e) = s.answer_control(yes) {
+                        return ended(e);
+                    }
+                }
+                Ok(Command::Sound) => {
+                    if let Err(e) = s.set_sound(sound.load(Ordering::SeqCst)) {
                         return ended(e);
                     }
                 }
@@ -1729,6 +1781,12 @@ fn drive_loop(
                     send(SessionUpdate {
                         label: Some("over".to_owned()),
                         ..SessionUpdate::new(UpdateKind::ControlAsked)
+                    });
+                }
+                SessionEvent::SoundOffered(offered) => {
+                    send(SessionUpdate {
+                        connected: offered,
+                        ..SessionUpdate::new(UpdateKind::SoundOffered)
                     });
                 }
                 SessionEvent::OlderHost { version } => {

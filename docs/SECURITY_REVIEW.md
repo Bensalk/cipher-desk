@@ -27,7 +27,7 @@ No critical or high-severity issue is open.
 |-----|-------------|--------|----------|
 | S1 | NLA + TLS 1.2+ only, no fallback | ✅ | Live T8 (no-NLA host refused); `connector_config`; `tls.rs` (TLS 1.2/1.3 only) |
 | S2 | Certificate pinning, warning on change | ✅ | Live T1, T4, L2; unit tests in `pins.rs`, reconnect rules |
-| S3 | Drive/printer/USB/audio redirection off; clipboard opt-in | ✅ | `connector_config` (no such channels; audio off); live C3 |
+| S3 | Drive/printer/USB redirection off, never a microphone; clipboard and the shared computer's sound opt-in | ✅ | `connector_config` (no such channels); live C3; `rust/host/tests/sound.rs` (nothing is recorded until both sides want it); `check-policy.sh` |
 | S4 | Passwords only in the OS vault; wiped; redacted from logs | 🟡 | Linux vault live (T11, vault tests); live T7 and L7 (no password in logs, three encodings); Windows vault in CI; Android Keystore needs a device |
 | S5 | OS confirmation before a saved password is used | 🟡 | Windows Hello, every time unless the user chooses otherwise, with warning; Android BiometricPrompt; Linux keyring (unlocked at login; it asks for its password when locked). Needs devices |
 | S6 | Clipboard limit, indicator, one direction, sensitive on Android | 🟡 | Live C1–C6 (engine); indicator and Android flag need Flutter/device |
@@ -90,7 +90,7 @@ the SA-5 independent review** before it ships in a release.
 |-------|--------|
 | clippy with `-D warnings` (project lints: no `unwrap`/`expect`/print/`dbg`) | ✅ clean |
 | clippy `pedantic` (review only) | Only style notes in our code; all 24 integer-cast warnings are in generated FFI glue (list lengths), not reachable with real data |
-| `unsafe` code | None in our crates (`forbid`); only the generated FFI module, the Host's Windows capture/input module and the Media Foundation video module (`rust/media/src/mf.rs`, with its Direct3D 11 device for decoding on the graphics chip, and `rust/media/src/chip.rs`, for the Host's screen pictures that stay on the graphics chip; Android's decoder, `rust/media/src/android.rs`, uses safe wrappers only), explicitly allowed, each call with a SAFETY comment |
+| `unsafe` code | None in our crates (`forbid`); only the generated FFI module, the Host's Windows capture/input module and the Media Foundation video module (`rust/media/src/mf.rs`, with its Direct3D 11 device for decoding on the graphics chip, and `rust/media/src/chip.rs`, for the Host's screen pictures that stay on the graphics chip; Android's decoder, `rust/media/src/android.rs`, uses safe wrappers only) and the sound devices (`rust/sound/src/win.rs`, and one call in `android.rs`), explicitly allowed, each call with a SAFETY comment |
 | cargo-deny (advisories, bans, licences, sources) | ✅ clean, no ignored advisories. RUSTSEC-2023-0071 (`rsa` timing attack) is fixed since v1.1.1: the sign-in libraries were moved to sspi 0.24 / picky 7.0.0-rc.31, which use the fixed rsa 0.10.0. Since v1.2.16 this comes from the published IronRDP releases (ironrdp-connector / ironrdp-acceptor 0.13), no patched copies |
 | OSV-Scanner | CI only (could not be installed here) |
 | CodeQL (Rust, Actions) | CI only |

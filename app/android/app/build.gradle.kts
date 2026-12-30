@@ -24,6 +24,11 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // Test builds can be a second app beside the usual one (release.yml's
+        // "test_app"): its own name, id and data.
+        val testApp = System.getenv("CIPHER_DESK_TEST_APP") == "true"
+        if (testApp) applicationIdSuffix = ".test"
+        manifestPlaceholders["appLabel"] = if (testApp) "Cipher Desk Test" else "Cipher Desk"
     }
 
     // Release signing (S12): the keystore is never in the repository. CI provides it from

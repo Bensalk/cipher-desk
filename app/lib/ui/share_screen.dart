@@ -839,6 +839,16 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
               trailing: const Icon(Icons.chevron_right),
               onTap: _ownTrustedDevices,
             ),
+          SwitchListTile(
+            key: const Key('share-sound'),
+            title: const Text('Let the other device hear this PC'),
+            subtitle: const Text(
+                'Plays what this PC plays (never a microphone) on the device in control, once its '
+                'user turns on the speaker button there. This PC\'s own speakers stay on. '
+                'Not with always-on sharing yet.'),
+            value: s.allowSound,
+            onChanged: (v) => s.update(allowSound: v),
+          ),
           const SizedBox(height: 8),
           if (Platform.isWindows)
             Align(

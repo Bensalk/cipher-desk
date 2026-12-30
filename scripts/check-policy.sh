@@ -39,13 +39,21 @@ fi
 # logged (counts and sizes are fine). Addresses and user folders are taken out
 # of every line by rust/core/src/private.rs.
 if grep -rnE --include='*.rs' '(^|[(,])[[:space:]]*[?%](paths?|names?|file_name|files|host|username)[[:space:]]*,' \
-     rust/core/src rust/host/src rust/host-service/src rust/bridge/src rust/media/src 2>/dev/null; then
+     rust/core/src rust/host/src rust/host-service/src rust/bridge/src rust/media/src rust/sound/src 2>/dev/null; then
   echo "policy: file names, paths, hosts and user names must not be logged." >&2
   fail=1
 fi
 if grep -rn --include='*.rs' 'with_writer(' rust/host-service/src rust/bridge/src/api/*.rs \
      | grep -v 'private::Scrubbed'; then
   echo "policy: every log must be written through rdpv_core::private::Scrubbed." >&2
+  fail=1
+fi
+# Sound goes one way only: what the shared computer plays. Nothing may open a
+# microphone (S3).
+if grep -rnE --include='*.rs' '\b(eCapture|eAll|eCommunications|AudioDirection::Input)\b' \
+     rust/sound rust/host/src rust/core/src rust/bridge/src 2>/dev/null \
+   || grep -n 'RECORD_AUDIO' app/android/app/src/main/AndroidManifest.xml; then
+  echo "policy: no microphone (S3)." >&2
   fail=1
 fi
 [ "$fail" -eq 0 ] && echo "policy: OK"

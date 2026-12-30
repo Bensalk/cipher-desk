@@ -181,6 +181,7 @@ fn start_logged(addr: SocketAddr, h: &Host, capture: Option<Capture>) -> io::Res
                         &send,
                         &crx,
                         &rdpv_core::wire::Wake::default(),
+                        &std::sync::atomic::AtomicBool::new(false),
                     );
                 });
             }
@@ -190,6 +191,7 @@ fn start_logged(addr: SocketAddr, h: &Host, capture: Option<Capture>) -> io::Res
                 &send,
                 &crx,
                 &rdpv_core::wire::Wake::default(),
+                &std::sync::atomic::AtomicBool::new(false),
             ),
         }
     });
@@ -614,6 +616,7 @@ fn live_vnc_session_streams_the_screen() -> TestResult {
             &send,
             &crx,
             &rdpv_core::wire::Wake::default(),
+            &std::sync::atomic::AtomicBool::new(false),
         );
     });
     let live = Live {

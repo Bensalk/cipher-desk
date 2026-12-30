@@ -408,6 +408,26 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   _ViewMode? _rememberedView() =>
       _ViewMode.values.asNameMap()[ViewMemory(_paths.views).of(widget.profile.id)];
 
+  /// Share screen: the computer lets this device play its sound, and whether
+  /// the user wants that (kept for each connection; off at first).
+  bool _soundOffered = false;
+  late bool _soundOn = ViewMemory(_paths.sound).of(widget.profile.id) == 'on';
+
+  void _setSound(bool on) {
+    setState(() => _soundOn = on);
+    ViewMemory(_paths.sound).keep(widget.profile.id, on ? 'on' : 'off');
+    _session.setSound(play: on);
+  }
+
+  Widget _soundButton() => IconButton(
+        key: const Key('button-sound'),
+        tooltip: _soundOn ? 'Sound of the computer: on' : 'Sound of the computer: off',
+        isSelected: _soundOn,
+        icon: const Icon(Icons.volume_off_outlined),
+        selectedIcon: const Icon(Icons.volume_up_outlined),
+        onPressed: () => _setSound(!_soundOn),
+      );
+
   /// Screen pixels per logical pixel, for "Original size" (one remote pixel
   /// on one screen pixel).
   double _dpr = 1;
@@ -916,6 +936,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             chipColours: _colours != null,
           );
     _sub = stream.listen(_onUpdate, onError: (_) => _onEnded(null));
+    if (_soundOn) _session.setSound(play: true); // it starts once it is offered
   }
 
   void _onUpdate(SessionUpdate u) {
@@ -932,6 +953,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                   ? RdpConnectionState.checkIdentity
                   : RdpConnectionState.connecting);
           _watching = false; // else it is told next
+          _soundOffered = false; // the same
         });
         if (u.connected) {
           _tookIt = _takes;
@@ -999,6 +1021,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
         } else {
           _onlyWatching(null);
         }
+      case UpdateKind.soundOffered:
+        setState(() => _soundOffered = u.connected);
       case UpdateKind.certificateChanged:
         setState(() => _changedFingerprints = (u.pinned ?? '', u.fingerprint ?? ''));
       case UpdateKind.resized:
@@ -2467,6 +2491,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                 icon: const Icon(Icons.zoom_out_map),
                 onPressed: _resetZoom,
               ),
+            if (_soundOffered && _narrow) _soundButton(),
             if (_isAndroid && _sendsClipboard)
               IconButton(
                 tooltip: 'Send clipboard to the remote computer',
@@ -2558,7 +2583,8 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
             if (widget.profile.method != ConnectionMethod.vnc && widget.onQualityChanged != null)
               _qualityMenu(),
             if (!_watching) _softKeyboardButton(),
-            // Phones have no room in the top bar; there it is in the keys panel.
+            // Phones have no room in the top bar; there these are in the keys panel.
+            if (_soundOffered && !_narrow) _soundButton(),
             if (!_isAndroid)
               IconButton(
                 key: const Key('button-report-problem-live'),
@@ -2719,6 +2745,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                                     if (_watching) _takeControlButton(context),
                                     _viewMenu(),
                                     if (!_watching) _softKeyboardButton(),
+                                    if (_soundOffered) _soundButton(),
                                     IconButton(
                                       key: const Key('button-exit-fullscreen'),
                                       tooltip: 'Exit full screen',

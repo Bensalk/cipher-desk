@@ -20,6 +20,10 @@ on:
         description: "Also create a draft release (tag v<version> on this commit) with the files"
         type: boolean
         default: false
+      test_app:
+        description: "Android: build \"Cipher Desk Test\", a second app beside the usual one (never for a release)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -261,12 +265,15 @@ jobs:
           RDPV_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           RDPV_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           VERSION: ${{ needs.version.outputs.version }}
+          CIPHER_DESK_TEST_APP: ${{ inputs.test_app == true }}
         run: |
           export RUSTFLAGS="--remap-path-prefix=$HOME=/home --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$GITHUB_WORKSPACE=/src"
           flutter pub get
           bash ../scripts/ci-run.sh "Android release build" flutter build apk --release
           mkdir -p ../dist
-          cp build/app/outputs/flutter-apk/app-release.apk "../dist/cipher-desk-${VERSION}-android.apk"
+          # (Another file name, so no update program takes the test app for the usual one.)
+          name=cipher-desk; [ "$CIPHER_DESK_TEST_APP" = true ] && name=test-app-cipher-desk
+          cp build/app/outputs/flutter-apk/app-release.apk "../dist/$name-${VERSION}-android.apk"
           rm -f "$RUNNER_TEMP/release.jks"
       - name: Signature check (never the debug key) and certificate fingerprint
         env:

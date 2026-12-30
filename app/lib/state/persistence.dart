@@ -29,6 +29,9 @@ class AppPaths {
   String get touchPointer => '$dir${Platform.pathSeparator}touch_pointer.json';
   String get statusBar => '$dir${Platform.pathSeparator}status_bar.json';
   String get views => '$dir${Platform.pathSeparator}views.json';
+
+  /// Connections whose computer is heard here (see `view_memory.dart`).
+  String get sound => '$dir${Platform.pathSeparator}sound.json';
   String get received => '$dir${Platform.pathSeparator}received.json';
 
   static Future<AppPaths> resolve() async {

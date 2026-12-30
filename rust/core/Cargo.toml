@@ -18,6 +18,7 @@ ironrdp-blocking.workspace = true
 ironrdp-input.workspace = true
 ironrdp-cliprdr.workspace = true
 ironrdp-svc.workspace = true
+ironrdp-rdpsnd.workspace = true
 # "Video" picture level: the graphics pipeline (H.264) and Windows' decoder.
 ironrdp-egfx = "0.5"
 ironrdp-dvc = "0.10"
