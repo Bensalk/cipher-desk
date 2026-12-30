@@ -56,3 +56,9 @@ strip = "symbols"
 # (see rust/third_party/ironrdp-egfx/README-CIPHER-DESK.md).
 [patch.crates-io]
 ironrdp-egfx = { path = "rust/third_party/ironrdp-egfx" }
+
+# The sound codec would be too slow for tests otherwise.
+[profile.dev.package.ropus]
+opt-level = 3
+[profile.dev.package.wide]
+opt-level = 3

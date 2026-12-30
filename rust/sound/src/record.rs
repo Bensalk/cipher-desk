@@ -27,6 +27,9 @@ pub const FEWER_BITS: u32 = 48_000;
 
 /// After this much silence nothing is sent any more.
 const SILENT_PIECES: u32 = 15;
+/// More than this never waits: a computer that is too busy to keep up leaves
+/// out the oldest, so the sound doesn't fall behind the picture.
+const MOST_WAITING: usize = 15 * PIECE;
 /// The last bit before a silence is sent after this long.
 const REMAINS: Duration = Duration::from_millis(60);
 
@@ -85,6 +88,14 @@ impl Pieces {
         if clock.saturating_sub(self.at) > waiting + 200 {
             self.at = clock.saturating_sub(waiting);
         }
+        let too_many = self.recorded.len().saturating_sub(MOST_WAITING);
+        if too_many > 0 {
+            let pieces = too_many.div_ceil(PIECE);
+            self.recorded.drain(..pieces * PIECE);
+            #[allow(clippy::cast_possible_truncation)]
+            let ms = pieces as u32 * PIECE_MS;
+            self.at = self.at.wrapping_add(ms);
+        }
         let whole = self.recorded.len() / PIECE * PIECE;
         let mut out = Vec::new();
         for piece in self.recorded[..whole].chunks_exact(PIECE) {
@@ -128,13 +139,28 @@ mod tests {
         assert_eq!(got.len(), 88_200 / PIECE);
         assert!(got.windows(2).all(|w| w[1].1 - w[0].1 == PIECE_MS));
         // Then silence: a little of it, then nothing.
-        pieces.recorded().extend(vec![0; PIECE * 200]);
-        let after = pieces.take(ms(5000)).unwrap().len();
+        let mut after = 0;
+        for n in 0..50 {
+            pieces.recorded().extend(vec![0; PIECE]);
+            after += pieces.take(ms(1000 + n * 20)).unwrap().len();
+        }
         assert!((14..=17).contains(&after), "{after}");
         // Sound again much later: its time says so.
         pieces.recorded().extend(vec![5000; PIECE]);
         let later = pieces.take(ms(60_000)).unwrap();
         assert!(later[0].1 > got.last().unwrap().1 + 1000);
+    }
+
+    #[test]
+    fn a_computer_that_cannot_keep_up_leaves_out_the_oldest() {
+        let mut pieces = Pieces::new().unwrap();
+        let start = Instant::now();
+        pieces.recorded().extend(vec![5000; PIECE]);
+        let before = pieces.take(start).unwrap()[0].1;
+        pieces.recorded().extend(vec![5000; PIECE * 100]);
+        let got = pieces.take(start + Duration::from_secs(2)).unwrap();
+        assert_eq!(got.len(), 15);
+        assert!(got[0].1 >= before + 1600, "{}", got[0].1);
     }
 
     #[test]
