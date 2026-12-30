@@ -6,6 +6,9 @@ Download any version from the [Releases page](https://github.com/Bensalk/cipher-
 
 **If you share a computer's screen, press *Update* on its Share screen page after installing.**
 
+### Changed
+- A new connection starts with *Share*; *Private* and *VNC* come after it.
+
 ### Fixed
 - A file copied earlier on the shared computer could arrive once more by itself, when another program there touched the clipboard. The same file is now sent again only when somebody copies it again.
 - On a very busy shared computer, typing, the mouse and other messages could wait behind the pictures. They now get their turn after each picture.
