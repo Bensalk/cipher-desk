@@ -13,9 +13,10 @@ should I use?** in the form and answer two questions.
 | **Reach the sign-in screen** | Only with sign-in screen access turned on (a background service) | Yes | No |
 | **Encryption** | Yes (TLS) | Yes (TLS) | No, so only on your own network or Tailscale |
 | **Identity check** | Identity code | Certificate fingerprint | None (use Tailscale) |
-| **Clipboard** | No | Yes (if you allow it) | No |
+| **Clipboard** | Yes (text and files; can be turned off) | Yes (if you allow it) | No |
 | **File transfer** | Both ways, by copy-paste; no size limit | One-way, to the remote only; 256 MB, one at a time; Windows hosts only | None |
 | **Default port** | 3395 | 3389 | 5900 |
+| **Two devices at once** | Yes: one in control, one watching | No | Depends on the VNC program |
 | **Best for** | Helping someone, or when the screen must stay visible | Working on your PC privately from anywhere | Computers where you can't install Cipher Desk |
 
 Step-by-step tutorials:

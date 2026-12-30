@@ -8,7 +8,7 @@
 <h4 align="center">A security-focused, open-source remote desktop app for Windows, Linux and Android: screen sharing, Remote Desktop (RDP) and VNC.</h4>
 
 <p align="center">
-  <a href="https://github.com/Bensalk/cipher-desk/releases"><img src="https://img.shields.io/badge/release-v1.2.75-00796B?style=flat-square" alt="Release v1.2.75"></a>
+  <a href="https://github.com/Bensalk/cipher-desk/releases"><img src="https://img.shields.io/badge/release-v1.3.0-00796B?style=flat-square" alt="Release v1.3.0"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android%2010%2B-00796B?style=flat-square" alt="Windows, Linux, Android 10+">
   <img src="https://img.shields.io/badge/Rust-1.97-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/Flutter-stable-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter">
@@ -34,7 +34,7 @@
 Cipher Desk connects to your own computers from a PC, a Linux machine or an Android phone or tablet, in three ways: privately with Windows Remote Desktop, by sharing a Windows computer's screen with Cipher Desk itself, or with VNC. Made by **Bensal** with security first: it encrypts every connection (VNC is used only on your own network or Tailscale), checks the computer's identity, and never stores a password anywhere except your device's own secure storage. New to Cipher Desk? Follow the [step-by-step guide](docs/HOW-TO-USE.md).
 
 > [!NOTE]
-> **v1.0.0 is the first stable release.** It passes all automated tests, including live connections to test computers, and has gone through a thorough self-review of security-sensitive code (permissions, path handling, the sign-in lockout, and more). It has not yet had an **independent** security review by someone other than the author — see [docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) for exactly what was and wasn't checked.
+> Every release passes all automated tests, including live connections to test computers, and the security-sensitive code (permissions, path handling, the sign-in lockout, and more) has gone through a thorough self-review. It has not yet had an **independent** security review by someone other than the author — see [docs/SECURITY_REVIEW.md](docs/SECURITY_REVIEW.md) for exactly what was and wasn't checked.
 
 ## Key Features
 
@@ -53,7 +53,7 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 - **Watch or take over** (Share screen) – if another device is connected to the shared computer, you can watch beside it (screen only) and take control with one tap, or take over; nobody has to be at the computer.
 - **Online / offline dot** on each saved connection – a green dot means the computer answers right now, red means it doesn't. Checked every 15 seconds.
 - **Always-on sharing** – Share screen keeps working in the background as a Windows service, even when no one is signed in. Set it to start when Windows starts; approve trusted devices to connect without being asked each time.
-- **Clipboard sharing** – two-way text clipboard, on by default for new connections; turn it off in Settings or per connection, or limit it to one direction.
+- **Clipboard sharing** – two-way, on for new Share screen connections and off for others until you turn it on (in Settings or per connection); it can be limited to one direction.
 - **Works on touch screens** – tap to click, long-press to right-click, two-finger scroll, pinch to zoom up to 4×, and a touch pointer (an arrow that follows your finger, size in Settings), a keyboard button that opens the device keyboard on Android, and a built-in Windows-style keyboard (on every device) with Ctrl, Alt and Shift that stay held (for Ctrl+C or Alt+Tab), Windows key, Esc, F1–F12, arrows and a number pad.
 - **Saved connections** – search, Wake-on-LAN, a *Check readiness* test, connection history, and export / import without passwords.
 - **Reliable** – reconnects by itself after a network drop (retries for about 1.5 minutes before giving up), and never retries a wrong password, so accounts don't get locked.
@@ -111,19 +111,30 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 
 ## Download
 
-Latest: **v1.2.75** – all files and checksums are on the [Releases page](https://github.com/Bensalk/cipher-desk/releases). Release notes are in [CHANGELOG.md](CHANGELOG.md).
+Latest: **v1.3.0** – all files and checksums are on the [Releases page](https://github.com/Bensalk/cipher-desk/releases). Release notes are in [CHANGELOG.md](CHANGELOG.md).
 
 | System | Download | |
 |---|---|---|
-| **Android 10+** | [cipher-desk-1.2.75-android.apk](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.75/cipher-desk-1.2.75-android.apk) | Allow installing from your browser or file manager when asked |
-| **Windows 10/11** (installer) | [cipher-desk-1.2.75-windows-x64.msi](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.75/cipher-desk-1.2.75-windows-x64.msi) | Installs for your user only; no administrator rights needed |
-| **Windows** (portable) | [cipher-desk-1.2.75-windows-x64-portable.zip](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.75/cipher-desk-1.2.75-windows-x64-portable.zip) | Unzip anywhere and run `cipher_desk.exe` |
-| **Debian / Ubuntu** | [cipher-desk_1.2.75_amd64.deb](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.75/cipher-desk_1.2.75_amd64.deb) | `sudo apt install ./cipher-desk_1.2.75_amd64.deb` |
-| **Other Linux** | [cipher-desk-1.2.75-x86_64.AppImage](https://github.com/Bensalk/cipher-desk/releases/download/v1.2.75/cipher-desk-1.2.75-x86_64.AppImage) | Make it executable and run it |
+| **Android 10+** | [cipher-desk-1.3.0-android.apk](https://github.com/Bensalk/cipher-desk/releases/download/v1.3.0/cipher-desk-1.3.0-android.apk) | Allow installing from your browser or file manager when asked |
+| **Windows 10/11** (installer) | [cipher-desk-1.3.0-windows-x64.msi](https://github.com/Bensalk/cipher-desk/releases/download/v1.3.0/cipher-desk-1.3.0-windows-x64.msi) | Installs for your user only; no administrator rights needed |
+| **Windows** (portable) | [cipher-desk-1.3.0-windows-x64-portable.zip](https://github.com/Bensalk/cipher-desk/releases/download/v1.3.0/cipher-desk-1.3.0-windows-x64-portable.zip) | Unzip anywhere and run `cipher_desk.exe` |
+| **Debian / Ubuntu** | [cipher-desk_1.3.0_amd64.deb](https://github.com/Bensalk/cipher-desk/releases/download/v1.3.0/cipher-desk_1.3.0_amd64.deb) | `sudo apt install ./cipher-desk_1.3.0_amd64.deb` |
+| **Other Linux** | [cipher-desk-1.3.0-x86_64.AppImage](https://github.com/Bensalk/cipher-desk/releases/download/v1.3.0/cipher-desk-1.3.0-x86_64.AppImage) | Make it executable and run it |
 
 - Check a download with `SHA256SUMS.txt` from the same release (`sha256sum -c --ignore-missing SHA256SUMS.txt`, or `Get-FileHash` on Windows).
-- The Windows files are not code-signed yet, so Windows SmartScreen may warn you: choose *More info → Run anyway* after checking the checksum.
-- Updates install over the existing app and keep your connections.
+- Updates install over the existing app and keep your connections. On a computer that shares its screen, press **Update** on the *Share screen* page afterwards.
+
+### Windows says "unknown publisher"
+
+Windows may show *Windows protected your PC* or *Unknown publisher* when you open the installer. That is because the Windows files are **not code-signed**: a signing certificate costs money every year, and Cipher Desk is a free project. The warning means that Windows doesn't know who made the file, not that it found something bad. Check yourself that your download is the real file:
+
+1. Download only from this repository's [Releases page](https://github.com/Bensalk/cipher-desk/releases), and open `SHA256SUMS.txt` from the same release.
+2. In the folder with the download, open PowerShell and run:
+   ```powershell
+   Get-FileHash .\cipher-desk-1.3.0-windows-x64.msi
+   ```
+3. Compare the long number with the one beside the same file name in `SHA256SUMS.txt`. Capital or small letters don't matter.
+4. If they are the same, open the file and choose **More info → Run anyway**. If they differ, delete the file and download it again.
 
 ## Building
 
@@ -169,13 +180,14 @@ $ flutter run -d linux                       # or: -d windows, or an Android dev
 - **No accounts, no tracking.** Cipher Desk has no analytics, telemetry or ads, and there is no Cipher Desk server: it talks to your computers directly.
 - **Passwords stay on your device.** Saved connection passwords live only in the operating system's secure storage. They are never written to the app's files, never exported, and never logged. Setting up or changing Share screen's own sharing password briefly uses a short-lived handoff file in your own app folder instead, locked to your account and deleted right after use (see `docs/THREAT_MODEL.md`).
 - **Identity checked every time.** Each computer's certificate is pinned after you approve it; a changed certificate blocks the connection.
-- **Clipboard per connection**: on by default for convenience, and easy to turn off in Settings (for new connections) or per connection, or to limit to one direction. Screenshots of the app are blocked on Android and Windows by default. While sharing its screen, the Cipher Desk window is always hidden from the viewer.
+- **Clipboard per connection**: on for new Share screen connections, off for others until you turn it on; easy to turn off, or to limit to one direction. Screenshots of the app are blocked on Android and Windows by default. While sharing its screen, the Cipher Desk window is always hidden from the viewer.
 - **VNC only where it is safe.** VNC isn't encrypted, so it is used only with addresses on your own network or Tailscale.
 - **Android permissions, and why:**
 
   | Permission | Why |
   |---|---|
   | Internet | Connects to your computers |
+  | View network connections | Says in a problem report how the device is connected (Wi-Fi or mobile data, never the network's name) |
   | Notifications / foreground service | Keeps a session open while you switch apps, and shows that a session is open |
 
   Windows and Linux need no special permissions; Windows Hello is used only to confirm a saved password.

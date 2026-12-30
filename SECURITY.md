@@ -40,18 +40,19 @@ Only the latest release receives security fixes.
   library's (`sspi`) logs are always disabled, because at debug level it
   records credential buffers.
 - Drive, printer, USB and audio redirection are **off**.
-  Clipboard sharing is **opt-in per connection**, plain text only, up to 1 MB,
-  in both or one direction. When it is off, the clipboard channel is not offered
+  Clipboard sharing is **chosen per connection**, in both or one direction: text up
+  to 1 MB, and copied files. It is on for new Share screen connections and off for
+  others until you turn it on. When it is off, the clipboard channel is not offered
   to the host at all. On Android, text from the host is marked sensitive.
-- **Automatic reconnect** after a network drop: at most 3 attempts, only to a
+- **Automatic reconnect** after a network drop: at most 6 attempts, only to a
   computer presenting the same trusted certificate, and **never after a wrong
   password or account problem** (to avoid locking the account). To reconnect
   without asking again, the password is kept in the app's memory (wiped when
   the session ends) for the length of the session.
 - **Android:** while a session is open the app shows a notification (it never
   names the computer) and keeps the session for at most 5 minutes in the
-  background, then disconnects. Permissions: network, foreground service and
-  notifications only.
+  background, then disconnects. Permissions: network (and whether it is Wi-Fi
+  or mobile data), foreground service and notifications only.
 - Outside access is intended **only through a VPN** (e.g. WireGuard or
   Tailscale). Never expose RDP port 3389 to the internet.
 - **File transfer** (Share screen's copy-paste, Private Remote Desktop's
@@ -69,8 +70,8 @@ See also `docs/THREAT_MODEL.md` (threats and accepted risks),
 
 - A compromised host can read anything you send through the shared clipboard,
   and sees everything you type in the session.
-- An independent security review (SA-5) has not been done yet; it is required
-  before the first public release.
+- An independent security review (SA-5) has not been done yet. The author's own
+  review is in `docs/SECURITY_REVIEW.md`.
 - The first connection to a host relies on you checking the certificate
   fingerprint shown by the app against the host.
 - Malware on your own device (for example an Android app with accessibility

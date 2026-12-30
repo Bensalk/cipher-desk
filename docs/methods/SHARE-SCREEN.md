@@ -22,7 +22,7 @@ and Cipher Desk on the device you connect from.
 3. A strong **password** is created for you and kept in Windows' secure password
    storage. Tap the eye icon to see it. The refresh icon makes a new one (devices
    using the old one must then use the new one). Tap **Change password** to set your
-   own instead; tap **Reset to generated** to go back to the generated one.
+   own instead (at least 10 characters); tap **Reset to generated** to go back to the generated one.
 4. Optional: change the **Username for viewers** (any name; it is not your Windows
    account) and the **Port** (3395). Tap **Save**.
 5. Tap **Start sharing**. The first time, Windows asks whether Cipher Desk may use
@@ -55,9 +55,9 @@ and Cipher Desk on the device you connect from.
 4. Optional: **Save password**.
 5. **Connect.** The first time, compare the identity code with the one on the
    Share page. Tap **They match — trust** only if they do.
-6. If the connection is in *Ask each time* mode, an **approval prompt** appears on
-   the host computer. The viewer sees "waiting for approval" and the host has 30
-   seconds to allow or refuse. If nobody answers, the connection is refused.
+6. With **Ask to connect** on (Share screen page of the shared computer), you can also
+   connect without the password: a question appears at that computer, and somebody there
+   has 30 seconds to allow it. If nobody answers, the connection is refused.
 
 While someone is connected, the computer shows **"Your screen is being shared"**
 with a **Stop** button at the top of Cipher Desk.
@@ -71,8 +71,17 @@ Cipher Desk window minimised, and there is no size limit.
 While a file is arriving, a progress bar appears over the session with the file
 name and how much is left; tap the **×** on it to cancel — the part already
 received is deleted, and anything you'd already copied in full before that stays.
-Everything that arrives is also saved automatically to a **Received** folder (open
-it from the session's menu).
+On Android, files arrive in **Download/Cipher Desk**. On Windows they wait in Cipher
+Desk's **Received** folder until you paste them, and are deleted there after one hour. If
+the connection breaks during a copy, it goes on after connecting again.
+
+## Several devices
+
+If another device is connected with the password, you are asked what to do: **Watch**
+(see the screen while it stays in control), **Take over** (it is disconnected) or
+**Cancel**. While you watch, **Take control** gives you the mouse and keyboard and the other
+device goes on watching. For computers used by several people, turn on **Ask before another
+device takes control**.
 
 ## Two-step verification (Google Authenticator)
 
@@ -100,9 +109,10 @@ without needing the authenticator app at all.
   15 minutes; other devices can still connect normally. (A flood of wrong passwords
   from many different devices at once refuses everyone for 15 minutes, as a
   separate safety net against a real attack.)
-- **Always-allow connections:** open the connection's detail page and turn on *Always
-  allow* to skip the approval prompt for that device every time. Leave the default
-  *Ask each time* for devices you don't own or fully trust.
+- **Always allow a device:** after allowing a device that asked to connect over
+  Tailscale, the person at the computer can choose *Always allow this device*. Only do
+  this for devices you own or fully trust. **Trusted devices** on the Share screen page
+  shows them and removes them.
 - **Cipher Desk's own window is hidden** from the person viewing (it looks black or
   is left out), so they can never read the sharing password from it.
 - **What can't be controlled remotely:** the Windows sign-in and lock screen (so you
@@ -143,7 +153,6 @@ Notes:
   was started as administrator; everything else, including the sign-in screen, works.
 - Turn it off from the app **before uninstalling Cipher Desk** (a normal uninstall
   can't remove a system service).
-- **Clipboard sharing** is not available with Share screen.
 - **Main screen only:** with several monitors, the main one is shared.
 - **Stop sharing** at any time with the Stop button on the Share page or in the
   banner. Closing Cipher Desk also stops it.

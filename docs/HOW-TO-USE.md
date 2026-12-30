@@ -27,14 +27,19 @@ Download from the project's **Releases** page and check the file against
 
 | System | File | Notes |
 |--------|------|-------|
-| Windows 10/11 (64-bit) | `CipherDesk-<version>-x64.msi` | Installs for your user only (no administrator rights), adds a Start-menu entry and, if you keep it ticked, a desktop shortcut. Installing a newer version upgrades in place. |
-| Windows, no install | `CipherDesk-<version>-windows-x64-portable.zip` | Unzip anywhere (e.g. a USB drive) and run `cipher_desk.exe`. See *Portable copies*. |
+| Windows 10/11 (64-bit) | `cipher-desk-<version>-windows-x64.msi` | Installs for your user only (no administrator rights), adds a Start-menu entry and, if you keep it ticked, a desktop shortcut. Installing a newer version upgrades in place. |
+| Windows, no install | `cipher-desk-<version>-windows-x64-portable.zip` | Unzip anywhere (e.g. a USB drive) and run `cipher_desk.exe`. See *Portable copies*. |
 | Debian / Ubuntu | `cipher-desk_<version>_amd64.deb` | `sudo apt install ./cipher-desk_<version>_amd64.deb`. Adds an app-menu entry. |
-| Other Linux | `Cipher_Desk-<version>-x86_64.AppImage` | Make it executable and run it. |
-| Android 10+ | `CipherDesk-<version>-android.apk` | Allow installing from this source when asked. Compare the signing certificate with the one in the release notes. |
+| Other Linux | `cipher-desk-<version>-x86_64.AppImage` | Make it executable and run it. |
+| Android 10+ | `cipher-desk-<version>-android.apk` | Allow installing from this source when asked. Compare the signing certificate with the one in the release notes. |
 
-If the release notes say the Windows files are **unsigned**, Windows SmartScreen
-may warn you; check the SHA-256 checksum first.
+The Windows files are **not code-signed**, so Windows may warn you about an unknown
+publisher; the [README](../README.md#windows-says-unknown-publisher) explains why and how to
+check the file first.
+
+**Updating a computer that shares its screen:** after installing the new version, open the
+**Share screen** page there and press **Update**. A device connected to it at that moment is
+disconnected and comes back by itself.
 
 ## 2. Add a computer
 
@@ -185,7 +190,7 @@ computer itself.
   or takes over. No answer in 30 seconds means No. Meant for several people; leave it off if
   you use the computer alone from several devices, because nobody can answer on a device you
   left connected. The shared computer and all devices need version 1.2.74.
-- **Network drops:** the app reconnects by itself (up to 3 tries) to the same computer
+- **Network drops:** the app reconnects by itself (up to 6 tries in about 1.5 minutes) to the same computer
   with the same certificate. It never retries a wrong password.
 - **Idle:** sessions end after 30 minutes without input (change it in Settings).
 - **Android:** the screen stays on from connecting until the session ends, while the app is in front. A notification shows while a session is open. If you leave the app for
@@ -215,7 +220,7 @@ connections always start with clipboard sharing off.
 - **Windows portable ZIP:** the `portable.txt` file next to the app keeps your
   connections, settings and trusted certificates in a `data` folder beside it.
 - **Linux AppImage:** create a folder named like the AppImage plus `.data` (for example
-  `Cipher_Desk-1.0.0-x86_64.AppImage.data`) next to it to do the same.
+  `cipher-desk-1.3.0-x86_64.AppImage.data`) next to it to do the same.
 
 Passwords are never written to the drive. "Save password" is off by default; if you
 turn it on, the password is stored on the computer you are using, not on the drive,

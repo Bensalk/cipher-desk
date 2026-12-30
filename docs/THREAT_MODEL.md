@@ -79,7 +79,7 @@ connection outcomes (no content, no passwords) for the user's own reference.
 | I3 | Password left in memory | Wiped on drop (`SecretString`, zeroize). Kept during a session to allow reconnecting; copies inside libraries and, on Android, in Dart cannot be wiped at once | `secret.rs`; accepted risk R-4 |
 | I4 | Screen visible to screenshots, screen recording, recent-apps (T3, T4) | Android `FLAG_SECURE` on by default | `MainActivity.kt` |
 | I5 | Computer name visible on the lock screen (T4) | The session notification is generic and private | `SessionService.kt` |
-| I6 | Clipboard leaks (T2 reads what you copy; T3 reads what the host copies) | Clipboard on by default for new connections (owner's choice, for convenience), can be turned off app-wide or per connection; text up to 1 MB and copied files (file and folder names checked, see H12); one-direction options; host text marked sensitive on Android; Android reads only in the foreground | `clipboard.rs`; live C1–C6 |
+| I6 | Clipboard leaks (T2 reads what you copy; T3 reads what the host copies) | Clipboard on for new Share screen connections (owner's choice, for convenience) and off for others, can be turned off per connection; text up to 1 MB and copied files (file and folder names checked, see H12); one-direction options; host text marked sensitive on Android; Android reads only in the foreground | `clipboard.rs`; live C1–C6 |
 | I7 | Backups or device transfer copy app data (T5) | `allowBackup=false` and data-extraction rules exclude everything | `AndroidManifest.xml`, `data_extraction_rules.xml` |
 | I8 | Other local users read app data on Linux | Files written with mode 0600 | `fsutil.rs` `files_are_private` |
 | I9 | Owner's data in the public repository or release files (T7) | SA-9: gitleaks pre-commit and CI over full history, noreply identity, `.gitignore`, local paths removed from release builds and the SBOM and checked | `scripts/hooks/pre-commit`, `.gitleaks.toml`, `release-build.sh`, `check-binaries.sh`, `make-sbom.sh` |
@@ -88,7 +88,7 @@ connection outcomes (no content, no passwords) for the user's own reference.
 
 | # | Threat | Mitigation | Evidence |
 |---|--------|-----------|----------|
-| D1 | Account lockout through automatic retries (A5) | Never retry after a password or account error (SA-8); at most 3 network retries | Unit `wrong_password_while_reconnecting_stops_at_once`, `error_matrix`; live **L5** |
+| D1 | Account lockout through automatic retries (A5) | Never retry after a password or account error (SA-8); at most 6 network retries | Unit `wrong_password_while_reconnecting_stops_at_once`, `error_matrix`; live **L5** |
 | D2 | T2 announces a huge desktop (e.g. 65535 × 65535 = 17 GB) to crash the app | Desktop sizes over 8K are refused | `session.rs` `check_desktop_size` (**R33**, found by this review) |
 | D3 | T2 sends huge clipboard text | 1 MB limit; oversized text dropped with a notice | Live C5 |
 | D4 | T2 sends malformed protocol data | IronRDP parsing (upstream fuzzed); errors end the session cleanly | SA-3 fuzzing of our own parsers (Stage 9) |
@@ -155,5 +155,5 @@ connection outcomes (no content, no passwords) for the user's own reference.
 
 ## 6. Open items
 
-- **SA-5:** an independent security review before the first public release (not done by
-  the author of the code).
+- **SA-5:** an independent security review, not done by the author of the code. Still
+  open; the README and `SECURITY.md` say so.
