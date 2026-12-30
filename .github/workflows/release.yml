@@ -229,7 +229,7 @@ jobs:
           foreach ($f in 'cipher_desk.exe', 'flutter_windows.dll', 'cipher-desk-host-service.exe', 'data\app.so') {
             if (-not (Test-Path "$env:LOCALAPPDATA\Programs\Cipher Desk\$f")) { throw "$f is missing after installing over the same version" }
           }
-          $entries = @(Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -eq 'Cipher Desk')
+          $entries = @(Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\UserData\*\Products\*\InstallProperties | Where-Object DisplayName -eq 'Cipher Desk')
           if ($entries.Count -ne 1) { throw "$($entries.Count) entries in Windows' list of programs instead of 1" }
           $p = Start-Process msiexec -ArgumentList "/x `"$($msi.FullName)`" /qn /l*v uninstall.log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content uninstall.log -Tail 50; throw "uninstall failed: $($p.ExitCode)" }
