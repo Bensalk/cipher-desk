@@ -185,6 +185,7 @@ computer itself.
   watch and 1.2.73 or newer for *Take control* (an older device in control is disconnected
   instead), all of them 1.2.69 or newer to take over. With *Ask to connect*, the person at the
   computer decides, so nobody can watch or take over.
+  <p align="center"><img src="screenshots/desktop-computer-in-use.png" width="480" alt="Watch, take over or cancel"> <img src="screenshots/desktop-watching.png" width="480" alt="Watching, with Take control"></p>
 - **Ask before another device takes control** (switch on the Share screen page, off at
   first): whoever is in control is asked *Give control?* before another device takes control
   or takes over. No answer in 30 seconds means No. Meant for several people; leave it off if

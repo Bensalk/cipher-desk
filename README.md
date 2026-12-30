@@ -72,19 +72,23 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 | **Settings** | **Clear errors** | **Error help** | **Dark theme** |
 | <img src="docs/screenshots/phone-settings.png" width="230"> | <img src="docs/screenshots/phone-wrong-password.png" width="230"> | <img src="docs/screenshots/phone-error-help.png" width="230"> | <img src="docs/screenshots/phone-connections-dark.png" width="230"> |
 
-**Desktop** (Windows and Linux)
+**Share screen: two devices and a smooth picture**
 
-| Connected to a computer | Readiness check |
+| Another device is connected: watch or take over | Watching, with *Take control* |
 |:---:|:---:|
-| <img src="docs/screenshots/desktop-session.png" width="420"> | <img src="docs/screenshots/desktop-readiness.png" width="420"> |
-| **Connections** | **Trusted computers** |
-| <img src="docs/screenshots/desktop-connections.png" width="420"> | <img src="docs/screenshots/desktop-trusted-computers.png" width="420"> |
+| <img src="docs/screenshots/desktop-computer-in-use.png" width="420"> | <img src="docs/screenshots/desktop-watching.png" width="420"> |
+| **Asked before giving control** (optional) | **Smooth and the other picture levels** |
+| <img src="docs/screenshots/desktop-give-control.png" width="420"> | <img src="docs/screenshots/desktop-smooth.png" width="420"> |
 
-**Tablet**
-
-| Connections | Settings |
+| Trusted devices | Received files |
 |:---:|:---:|
-| <img src="docs/screenshots/tablet-connections.png" width="300"> | <img src="docs/screenshots/tablet-settings.png" width="300"> |
+| <img src="docs/screenshots/phone-trusted-devices.png" width="230"> | <img src="docs/screenshots/phone-received-files.png" width="230"> |
+
+**Desktop and tablet**
+
+| Connected to a computer | Connections on a tablet |
+|:---:|:---:|
+| <img src="docs/screenshots/desktop-session.png" width="420"> | <img src="docs/screenshots/tablet-connections.png" width="300"> |
 
 **Built-in keyboard** (every device: Ctrl, Alt and Shift stay held, Windows key, F-keys, arrows, number pad)
 
@@ -92,7 +96,7 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 |:---:|:---:|
 | <img src="docs/screenshots/desktop-keyboard.png" width="420"> | <img src="docs/screenshots/phone-keyboard.png" width="230"> |
 
-> Screenshots are taken automatically from the real app by the [Screenshots workflow](.github/workflows/screenshots.yml), on Linux at phone, tablet and desktop sizes. The remote desktop shown is the project's local test computer. Only sample names and documentation addresses (`example.com`, `192.0.2.x`) are used. Run it again from the Actions tab after UI changes.
+> Screenshots are taken automatically from the real app by the [Screenshots workflow](.github/workflows/screenshots.yml), on Linux at phone, tablet and desktop sizes. The remote desktop shown is the project's local test computer; the Share screen pictures use the app's own pages with a drawn sample desktop instead of a second computer. Only sample names and documentation addresses (`example.com`, `192.0.2.x`) are used. Run it again from the Actions tab after UI changes.
 
 ## How To Use
 
