@@ -76,6 +76,8 @@ pub(crate) struct Handler<S: InputSink> {
     pub moved_to: crate::pointer::MovedTo,
     /// Told of its user's answers.
     pub consent: crate::consent::Consent,
+    /// Told of everything it does.
+    pub hands: crate::hands::Hands,
 }
 
 impl<S: InputSink> RdpServerInputHandler for Handler<S> {
@@ -102,6 +104,7 @@ impl<S: InputSink> RdpServerInputHandler for Handler<S> {
                 }
             }
         };
+        self.hands.note(input);
         self.sink.send(input);
     }
 
@@ -145,6 +148,7 @@ impl<S: InputSink> RdpServerInputHandler for Handler<S> {
             // Side buttons, horizontal and relative movement are not used by the viewer.
             _ => return,
         };
+        self.hands.note(input);
         self.sink.send(input);
     }
 }

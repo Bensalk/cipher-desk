@@ -93,6 +93,9 @@ Changes from 0.13.0:
   Upstream leaves the others unanswered until the session ends.
 - `server.rs`: `NewSize` / `accept_new_size`: when the desktop size changes,
   messages the client sent before it heard of it no longer end the connection.
+- `server.rs`: after each picture, input and other messages get their turn
+  (`yield_now`). Upstream sends pictures one after the other for as long as the
+  next one is ready, so on a busy computer the others wait for seconds.
 - `server.rs`: closing a connection's TLS may take at most 2 seconds.
 - `helper.rs`: `cert.tbs_certificate` / `.subject_public_key_info` are now
   `cert.tbs_certificate()` / `.subject_public_key_info()` — `x509-cert` 0.3.0

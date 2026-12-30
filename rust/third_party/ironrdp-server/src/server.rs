@@ -1692,6 +1692,10 @@ impl RdpServer {
                         {
                             (RunState::Continue, enc) => {
                                 encoder = enc;
+                                // Cipher Desk: on a busy computer the next
+                                // picture is always there already; input and
+                                // other messages get their turn after each.
+                                tokio::task::yield_now().await;
                                 continue;
                             }
                             (state, _) => {

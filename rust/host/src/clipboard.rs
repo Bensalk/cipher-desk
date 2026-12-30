@@ -103,6 +103,8 @@ pub(crate) struct Viewer {
     pub peer: crate::limiter::Peer,
     /// Whether the viewer goes on with a copy after a break.
     pub goes_on: Arc<AtomicBool>,
+    /// When it last pressed something.
+    pub hands: crate::hands::Hands,
 }
 
 impl Viewer {
@@ -447,14 +449,24 @@ fn save_last_sent(receive_dir: &std::path::Path, paths: &[PathBuf]) {
     }
 }
 
+/// Why the clipboard is looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// A viewer (re)connected or asked for it.
+    Connected,
+    /// It changed, and somebody may have copied something.
+    Copied,
+    /// It changed, but nobody pressed anything.
+    Touched,
+}
+
 /// Sends the files copied here (Explorer) to the viewer, if the clipboard
 /// holds files. Returns whether it did (or skipped them on purpose).
 ///
-/// `refresh`: called because a viewer (re)connected or asked for the
-/// clipboard, not because something was copied. Files already sent once are
-/// then not sent again: the clipboard simply still holds the last copy, and
-/// sending it would make the viewer receive the same file again.
-fn offer_copied_files(inner: &Inner, refresh: bool) -> bool {
+/// Files already sent once are only sent again after a copy by hand: else the
+/// clipboard simply still holds the last copy, and sending it would make the
+/// viewer receive the same file again.
+fn offer_copied_files(inner: &Inner, why: Why) -> bool {
     let from_helper = || {
         let files = COPIED_FILES_SOURCE.get().and_then(|source| source());
         if let Some(f) = &files {
@@ -485,10 +497,20 @@ fn offer_copied_files(inner: &Inner, refresh: bool) -> bool {
     const REOFFER_WINDOW_MS: u64 = 5_000;
     if let Ok(mut last) = inner.last_offered.lock() {
         let now = now_ms();
-        if refresh && last.0 == paths {
+        if why == Why::Connected && last.0 == paths {
             tracing::debug!(
                 count = paths.len(),
                 "host clip: same files as already sent; not sending again on reconnect"
+            );
+            return true;
+        }
+        if why == Why::Touched && last.0 == paths {
+            drop(last); // (the description can take a while)
+            tracing::info!(
+                count = paths.len(),
+                "host clip: a program touched the clipboard, nobody copied; not sending the \
+                 same files again ({})",
+                winclip::describe()
             );
             return true;
         }
@@ -556,6 +578,13 @@ fn spawn_poller(inner: Arc<Inner>) -> Poller {
                 }
                 let mut seq = winclip::sequence_number();
                 if seq != prev {
+                    // (Asked at once: reading the clipboard can take long.)
+                    let hands = &inner.viewer.hands;
+                    let why = if hands.may_have_copied(winclip::without_input()) {
+                        Why::Copied
+                    } else {
+                        Why::Touched
+                    };
                     // Explorer puts several formats on the clipboard one after
                     // another: let it finish before reading the file list.
                     std::thread::sleep(SETTLE);
@@ -610,7 +639,7 @@ fn spawn_poller(inner: Arc<Inner>) -> Poller {
                     // Files copied here go to the viewer; otherwise text (or
                     // nothing). Files already on the clipboard when the viewer
                     // connected are not sent: only a new copy is.
-                    if offer_copied_files(&inner, false) {
+                    if offer_copied_files(&inner, why) {
                         // User copied files: clear the text cache (new clipboard content).
                         if let Ok(mut cache) = inner.last_text.lock() {
                             *cache = None;
@@ -925,14 +954,14 @@ impl CliprdrBackend for Backend {
         if self.inner.offer_the_rest() {
             return;
         }
-        if !offer_copied_files(&self.inner, true) {
+        if !offer_copied_files(&self.inner, Why::Connected) {
             advertise(&self.inner);
         }
     }
 
     fn on_request_format_list(&mut self) {
         // Same logic as on_ready: offer files if present, else advertise text.
-        if !offer_copied_files(&self.inner, true) {
+        if !offer_copied_files(&self.inner, Why::Connected) {
             advertise(&self.inner);
         }
     }
@@ -1227,6 +1256,21 @@ mod winclip {
     pub fn sequence_number() -> u32 {
         // SAFETY: reads a global counter, no state kept.
         unsafe { GetClipboardSequenceNumber() }
+    }
+
+    /// How long this computer has had no input at all (keyboard, mouse; the
+    /// viewer's counts too). `None`: Windows doesn't say.
+    pub fn without_input() -> Option<std::time::Duration> {
+        use windows::Win32::System::SystemInformation::GetTickCount;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        let mut last = LASTINPUTINFO {
+            cbSize: u32::try_from(core::mem::size_of::<LASTINPUTINFO>()).ok()?,
+            dwTime: 0,
+        };
+        // SAFETY: `last` is a valid local with its size set; both only read.
+        let (known, now) = unsafe { (GetLastInputInfo(&raw mut last).as_bool(), GetTickCount()) };
+        let ms = now.wrapping_sub(last.dwTime);
+        known.then(|| std::time::Duration::from_millis(ms.into()))
     }
 
     /// A short description of the clipboard for the log: the program that

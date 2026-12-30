@@ -2,6 +2,14 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.3.2 (31 Dec 2026)
+
+**If you share a computer's screen, press *Update* on its Share screen page after installing.**
+
+### Fixed
+- A file copied earlier on the shared computer could arrive once more by itself, when another program there touched the clipboard. The same file is now sent again only when somebody copies it again.
+- On a very busy shared computer, typing, the mouse and other messages could wait behind the pictures. They now get their turn after each picture.
+
 ## v1.3.1 (30 Dec 2026)
 
 **If you share a computer's screen, press *Update* on its Share screen page after installing.**
