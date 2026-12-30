@@ -177,8 +177,8 @@ void main() {
       await start(t, device);
       await shot(t, device, 'connections');
 
-      // Connection menu.
-      await t.tap(find.byTooltip('More').at(1));
+      // Connection menu, of the one with a Wake-on-LAN address (the server).
+      await t.tap(find.byTooltip('More').at(2));
       await t.pumpAndSettle();
       await shot(t, device, 'connection-menu');
       await t.tapAt(const Offset(5, 5)); // close the menu
