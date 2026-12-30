@@ -30,6 +30,11 @@ fn test_password() -> String {
     )
 }
 
+/// Never the right one: the same letters backwards.
+fn wrong_password(right: &str) -> String {
+    right.chars().rev().collect()
+}
+
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
         .and_then(|l| l.local_addr())
@@ -2035,7 +2040,11 @@ fn only_the_right_password_learns_that_the_computer_is_in_use() {
         sees_pictures(&mut first, 90);
         first
     });
-    let mut p = params(r.port, "wrong", Some(r.fingerprint.clone()));
+    let mut p = params(
+        r.port,
+        &wrong_password(&r.password),
+        Some(r.fingerprint.clone()),
+    );
     p.place = PlaceWish::TakeOver;
     match connect(p) {
         Err(f) => assert_eq!(f.error(), ConnectionError::WrongCredentials),
@@ -2179,7 +2188,11 @@ fn a_second_device_watches_while_the_first_one_stays_in_control() {
         come(&r, PlaceWish::IfFree).err(),
         Some(ConnectionError::InUse)
     );
-    match connect(params(r.port, "wrong", Some(r.fingerprint.clone()))) {
+    match connect(params(
+        r.port,
+        &wrong_password(&r.password),
+        Some(r.fingerprint.clone()),
+    )) {
         Err(f) => assert_eq!(f.error(), ConnectionError::WrongCredentials),
         Ok(_) => panic!("a wrong password got in"),
     }
