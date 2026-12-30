@@ -203,11 +203,13 @@ void main() {
       // Field errors from the Rust validator.
       await t.enterText(find.byKey(const Key('field-host')), 'rdp://studio.example.com');
       await t.enterText(find.byKey(const Key('field-port')), '70000');
-      await t.ensureVisible(find.byKey(const Key('button-save')));
+      // (Below the window's edge the list hasn't made it yet.)
+      final form = find.byType(Scrollable).first;
+      await t.scrollUntilVisible(find.byKey(const Key('button-save')), 200, scrollable: form);
       await t.pumpAndSettle();
       await t.tap(find.byKey(const Key('button-save')));
       await t.pumpAndSettle();
-      await t.ensureVisible(find.byKey(const Key('field-name')));
+      await t.scrollUntilVisible(find.byKey(const Key('field-name')), -200, scrollable: form);
       await t.pumpAndSettle();
       await shot(t, device, 'form-errors');
       await back(t);
@@ -279,6 +281,7 @@ void main() {
       await t.tap(find.byKey(const Key('button-connect')));
       await pumpUntil(t, find.byType(RawImage), seconds: 45);
       await pumpFor(t, const Duration(seconds: 4)); // let the first screen updates arrive
+      ScaffoldMessenger.of(t.element(find.byType(Scaffold).first)).clearSnackBars();
       await shot(t, device, 'session');
 
       // The built-in keyboard (Ctrl/Alt/Shift that stay held, Windows key, F-keys,
