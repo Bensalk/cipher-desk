@@ -1324,7 +1324,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
     if (!mounted) return;
     // The app's own version, from the build summary ("Cipher Desk 1.1.0 …"),
     // so it never goes out of date.
-    final version = RegExp(r'\d+\.\d+\.\d+').firstMatch(coreSummary())?.group(0) ?? 'unknown';
+    final version = RegExp(r'\d+\.\d+\.\d+(-t\d+)?').firstMatch(coreSummary())?.group(0) ?? 'unknown';
     var content = rust_log.sessionLogExport(appVersion: version);
     // Why the last attempt was blocked, as the viewer showed it (only what the
     // viewer already knows; nothing extra from the host).

@@ -10,3 +10,4 @@ pub mod api;
 mod frb_generated;
 #[cfg(windows)]
 mod host_seen;
+mod share_log;

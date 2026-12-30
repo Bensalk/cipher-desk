@@ -22,6 +22,8 @@ pub type Open = dyn Fn() -> Result<Box<dyn Output>, SoundError> + Send + Sync;
 const REST: Duration = Duration::from_secs(3);
 /// A device that could not be opened (or broke) is tried again after this.
 const AGAIN: Duration = Duration::from_secs(2);
+/// An output that broke sooner than this may do so every time.
+const SOON: Duration = Duration::from_secs(5);
 /// Pieces that may wait for the player's thread.
 const QUEUE: usize = 100;
 
@@ -72,6 +74,7 @@ impl Player {
 
 fn run(arrived: &Receiver<Packed>, open: &Open) {
     let mut again: Option<Instant> = None;
+    let mut broke_soon = 0_u32;
     loop {
         // Nothing plays: wait for sound, with the device closed.
         let Ok(first) = arrived.recv() else { return };
@@ -88,13 +91,23 @@ fn run(arrived: &Receiver<Packed>, open: &Open) {
                 continue;
             }
         };
+        let begin = Instant::now();
         match session(first, arrived, &mut *speaker) {
-            Ok(true) => again = None,
+            Ok(true) => {
+                again = None;
+                broke_soon = 0;
+            }
             Ok(false) => return,
             Err(e) => {
                 // (Headphones pulled out: the next one is opened at once.)
                 tracing::info!(error = %e, "sound: the output is gone, looking for another one");
-                again = None;
+                // One that breaks again and again gets a pause.
+                broke_soon = if begin.elapsed() < SOON {
+                    broke_soon + 1
+                } else {
+                    0
+                };
+                again = (broke_soon > 1).then(|| Instant::now() + AGAIN);
             }
         }
     }
@@ -283,6 +296,25 @@ mod tests {
         kept.lock().unwrap().clear();
         send(20);
         wait_for(|| loud(&kept) > PIECE * 5);
+    }
+
+    #[test]
+    fn an_output_that_always_breaks_is_not_opened_all_the_time() {
+        let opened = Arc::new(AtomicU32::new(0));
+        let count = Arc::clone(&opened);
+        let player = Player::on(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(Tape {
+                kept: Arc::default(),
+                breaks_after: Some(0),
+            }))
+        }))
+        .unwrap();
+        for n in 0..200 {
+            player.play(vec![1, 2, 3], n);
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        assert_eq!(opened.load(Ordering::SeqCst), 2);
     }
 
     #[test]

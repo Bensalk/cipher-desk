@@ -2,10 +2,21 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
-## v1.4.1 (test build)
+## v1.4.0-t2 (test build)
 
 ### Added
 - **Sound of the shared computer** (Share screen; Windows and Android viewers): off until it is allowed on the shared computer's Share screen page *and* turned on with the speaker button during the session. Never a microphone. For now only when sharing was started by hand, not with always-on sharing. Both sides need this version.
+
+## v1.3.2 (31 Dec 2026)
+
+**If you share a computer's screen, press *Update* on its Share screen page after installing.**
+
+### Changed
+- A new connection starts with *Share*; *Private* and *VNC* come after it.
+
+### Fixed
+- A file copied earlier on the shared computer could arrive once more by itself, when another program there touched the clipboard. The same file is now sent again only when somebody copies it again.
+- On a very busy shared computer, typing, the mouse and other messages could wait behind the pictures. They now get their turn after each picture.
 
 ## v1.3.1 (30 Dec 2026)
 

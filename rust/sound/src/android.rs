@@ -19,6 +19,18 @@ fn failed(what: &'static str) -> impl FnOnce(AudioError) -> SoundError {
     move |e| SoundError::System(format!("{what}: {e:?}"))
 }
 
+/// Frames the device took. (`ndk` 0.9 calls every answer but 0 an error;
+/// Android's real errors are negative.)
+fn taken(answer: Result<u32, AudioError>) -> Result<usize, SoundError> {
+    match answer {
+        Ok(frames) => Ok(frames as usize),
+        Err(AudioError::__Unknown(frames)) if frames > 0 => {
+            Ok(usize::try_from(frames).unwrap_or_default())
+        }
+        Err(e) => Err(failed("playing")(e)),
+    }
+}
+
 pub(crate) struct Speaker {
     stream: AudioStream,
     step: Vec<i16>,
@@ -71,9 +83,9 @@ impl Output for Speaker {
             let frames = (left.len() / CHANNELS) as i32;
             // SAFETY: `left` holds `frames` frames of the stream's format
             // (checked in `open`), and AAudio only reads them during the call.
-            let written = unsafe { self.stream.write(left.as_ptr().cast(), frames, WAIT_NS) }
-                .map_err(failed("playing"))?;
-            from += usize::try_from(written).unwrap_or(0) * CHANNELS;
+            let written =
+                taken(unsafe { self.stream.write(left.as_ptr().cast(), frames, WAIT_NS) })?;
+            from += written * CHANNELS;
             tries += 1;
             if written == 0 && tries > 10 {
                 return Err(SoundError::System("the output takes nothing".into()));
@@ -86,5 +98,42 @@ impl Output for Speaker {
 impl Drop for Speaker {
     fn drop(&mut self) {
         let _ = self.stream.request_stop();
+    }
+}
+
+/// Run on an emulator by `scripts/test-sound-android.sh`.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_device_takes_the_sound() -> Result<(), SoundError> {
+        let mut speaker = Speaker::open()?;
+        let mut at = 0_u32;
+        let begin = std::time::Instant::now();
+        for _ in 0..150 {
+            speaker.feed(&mut |out| {
+                for both in out.chunks_exact_mut(CHANNELS) {
+                    both.fill(if (at / 55).is_multiple_of(2) {
+                        2000
+                    } else {
+                        -2000
+                    });
+                    at += 1;
+                }
+            })?;
+        }
+        assert_eq!(at, RATE / 1000 * STEP_MS * 150);
+        let took = begin.elapsed();
+        assert!(took.as_secs() < 10, "1.5 s of sound took {took:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn real_errors_stay_errors() {
+        assert!(matches!(taken(Err(AudioError::__Unknown(480))), Ok(480)));
+        assert!(matches!(taken(Ok(0)), Ok(0)));
+        assert!(taken(Err(AudioError::Disconnected)).is_err());
+        assert!(taken(Err(AudioError::__Unknown(-1))).is_err());
     }
 }

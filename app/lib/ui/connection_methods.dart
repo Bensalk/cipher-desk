@@ -5,6 +5,13 @@ import '../src/rust/api/store.dart' show ConnectionMethod;
 /// Names, explanations and icons of the three connection methods, and the
 /// "Which method should I use?" helper.
 extension ConnectionMethodText on ConnectionMethod {
+  /// In the order they are offered; a new connection starts with the first.
+  static const inOrder = [
+    ConnectionMethod.shareScreen,
+    ConnectionMethod.privateRemoteDesktop,
+    ConnectionMethod.vnc,
+  ];
+
   String get label => switch (this) {
         ConnectionMethod.privateRemoteDesktop => 'Private Remote Desktop',
         ConnectionMethod.shareScreen => 'Share screen',

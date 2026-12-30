@@ -16,6 +16,8 @@ use tracing_subscriber::util::SubscriberInitExt;
 ///    the tracing crate level (`release_max_level_info` feature).
 /// 2. [`rdpv_core::session_log::SessionLog`] — the in-memory ring buffer that
 ///    powers the "Report Problem" export.
+///
+/// A third one writes to the Share screen log file once sharing starts.
 #[flutter_rust_bridge::frb(sync)]
 pub fn init_logging() {
     // EnvFilter as a global layer + fmt layer + SessionLog ring-buffer.
@@ -25,6 +27,11 @@ pub fn init_logging() {
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)
                 .with_writer(|| rdpv_core::private::Scrubbed(std::io::stdout())),
+        )
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(|| rdpv_core::private::Scrubbed(crate::share_log::ShareLog)),
         )
         .with(rdpv_core::session_log::SessionLog)
         .try_init();

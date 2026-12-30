@@ -26,6 +26,8 @@ pub mod frames;
 mod giveway;
 #[cfg(any(windows, test))]
 mod glide;
+#[cfg_attr(not(windows), allow(dead_code))] // only Windows hosts share files
+mod hands;
 pub mod identity;
 pub mod input;
 mod limiter;
@@ -339,6 +341,7 @@ where
     let speeds = beat::Speeds::default();
     let consent = consent::Consent::default();
     let sound = sound::Sound::new(config.sound);
+    let hands = hands::Hands::default();
     let approvals = Arc::new(tokio::sync::Mutex::new(approve_rx));
     let display = ScreenDisplay {
         source: Arc::new(Mutex::new(screen.in_control())),
@@ -389,6 +392,7 @@ where
         clipboard::Viewer {
             peer: clip_peer,
             goes_on: Arc::clone(&goes_on),
+            hands: hands.clone(),
         },
         events.clone(),
         config.data_dir.join("Received"),
@@ -499,6 +503,7 @@ where
                     moved_to,
                     consent,
                     sound: its_sound.clone(),
+                    hands,
                 })
                 .with_display_handler(display)
                 .with_connection_handler(Some(Box::new(guard)));

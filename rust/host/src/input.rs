@@ -78,6 +78,8 @@ pub(crate) struct Handler<S: InputSink> {
     pub consent: crate::consent::Consent,
     /// Told when its user switches the sound on or off.
     pub sound: crate::sound::Sound,
+    /// Told of everything it does.
+    pub hands: crate::hands::Hands,
 }
 
 impl<S: InputSink> RdpServerInputHandler for Handler<S> {
@@ -104,6 +106,7 @@ impl<S: InputSink> RdpServerInputHandler for Handler<S> {
                 }
             }
         };
+        self.hands.note(input);
         self.sink.send(input);
     }
 
@@ -153,6 +156,7 @@ impl<S: InputSink> RdpServerInputHandler for Handler<S> {
             // Side buttons, horizontal and relative movement are not used by the viewer.
             _ => return,
         };
+        self.hands.note(input);
         self.sink.send(input);
     }
 }

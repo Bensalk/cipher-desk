@@ -22,7 +22,7 @@ pub struct Watch {
 pub fn about(role: &str) -> Vec<String> {
     let mut lines = vec![format!(
         "this device is {role}, Cipher Desk {}",
-        env!("CARGO_PKG_VERSION")
+        crate::version::shown()
     )];
     lines.extend(rdpv_media::device::about());
     if let Some(c) = rdpv_media::device::connection() {

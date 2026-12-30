@@ -6,6 +6,18 @@ pub const APP_NAME: &str = "Cipher Desk";
 /// Version of this core library (from Cargo).
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The number of a test build ("t2"), given by the release workflow.
+const TEST: Option<&str> = option_env!("CIPHER_DESK_TEST");
+
+/// The version as people see it: "1.4.0", or "1.4.0-t2" for a test build.
+#[must_use]
+pub fn shown() -> String {
+    match TEST {
+        Some(test) if !test.is_empty() => format!("{CORE_VERSION}-{test}"),
+        _ => CORE_VERSION.to_owned(),
+    }
+}
+
 /// The RDP engine this build uses.
 pub const ENGINE: &str = "IronRDP (connector 0.13, session 0.14)";
 
@@ -16,7 +28,7 @@ pub fn summary() -> String {
     } else {
         "release"
     };
-    format!("{APP_NAME} {CORE_VERSION} ({ENGINE}, {profile})")
+    format!("{APP_NAME} {} ({ENGINE}, {profile})", shown())
 }
 
 /// Confirms the IronRDP engine is linked by touching one of its public types.

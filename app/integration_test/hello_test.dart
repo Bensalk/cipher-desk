@@ -14,6 +14,7 @@ import 'package:cipher_desk/session/video_colours.dart';
 import 'package:cipher_desk/src/rust/api/errors.dart';
 import 'package:cipher_desk/src/rust/api/info.dart';
 import 'package:cipher_desk/src/rust/api/log.dart';
+import 'package:cipher_desk/src/rust/api/store.dart' show ConnectionMethod;
 import 'package:cipher_desk/src/rust/frb_generated.dart';
 import 'package:cipher_desk/state/persistence.dart';
 import 'package:cipher_desk/state/profiles.dart';
@@ -209,7 +210,14 @@ void main() {
     await start(tester);
     await tester.tap(find.byKey(const Key('button-new')));
     await tester.pumpAndSettle();
-    // Private Remote Desktop is the default.
+    // Share screen is offered first and is the default.
+    final picker = tester.widget<SegmentedButton<ConnectionMethod>>(find.byKey(const Key('field-method')));
+    expect(picker.selected, {ConnectionMethod.shareScreen});
+    expect(picker.segments.map((s) => s.value), [
+      ConnectionMethod.shareScreen,
+      ConnectionMethod.privateRemoteDesktop,
+      ConnectionMethod.vnc,
+    ]);
     expect(find.byKey(const Key('field-username')), findsOneWidget);
 
     // Someone must see the screen, and Cipher Desk can be installed: Share screen.
@@ -249,6 +257,8 @@ void main() {
   testWidgets('valid form saves a profile without the password', (tester) async {
     final store = await start(tester);
     await tester.tap(find.byKey(const Key('button-new')));
+    await tester.pumpAndSettle();
+    await tapVisible(tester, find.byKey(const Key('method-privateRemoteDesktop')));
     await tester.pumpAndSettle();
     await typeVisible(tester, find.byKey(const Key('field-name')), 'Office');
     await typeVisible(tester, find.byKey(const Key('field-host')), '192.0.2.10');

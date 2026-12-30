@@ -20,15 +20,16 @@ on:
         description: "Also create a draft release (tag v<version> on this commit) with the files"
         type: boolean
         default: false
-      test_app:
-        description: "Android: build \"Cipher Desk Test\", a second app beside the usual one (never for a release)"
-        type: boolean
-        default: false
+      test:
+        description: "Test build: its number (t1, t2, …), shown after the version; Android: a second app beside the usual one. Empty for a release"
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 env:
+  CIPHER_DESK_TEST: ${{ inputs.test }}
   RUST_TOOLCHAIN: "1.97.0"
   CARGO_TERM_COLOR: always
   APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-x86_64.AppImage
@@ -40,6 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      shown: ${{ steps.v.outputs.shown }}
       skip: ${{ steps.v.outputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -58,7 +60,11 @@ jobs:
           if [ "$REF_TYPE" = tag ] && [ "v$app" != "$REF_NAME" ]; then
             echo "::error::tag $REF_NAME does not match version $app"; exit 1
           fi
+          if [ -n "$CIPHER_DESK_TEST" ] && ! printf '%s' "$CIPHER_DESK_TEST" | grep -Eqx 't[0-9]{1,3}'; then
+            echo "::error::a test build's number looks like t2"; exit 1
+          fi
           echo "version=$app" >> "$GITHUB_OUTPUT"
+          echo "shown=$app${CIPHER_DESK_TEST:+-$CIPHER_DESK_TEST}" >> "$GITHUB_OUTPUT"
           # Publishing a release made with "Run workflow" creates its tag; that tag
           # push must not build everything again.
           skip=false
@@ -265,14 +271,13 @@ jobs:
           RDPV_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           RDPV_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           VERSION: ${{ needs.version.outputs.version }}
-          CIPHER_DESK_TEST_APP: ${{ inputs.test_app == true }}
         run: |
           export RUSTFLAGS="--remap-path-prefix=$HOME=/home --remap-path-prefix=$HOME/.cargo=/cargo --remap-path-prefix=$GITHUB_WORKSPACE=/src"
           flutter pub get
           bash ../scripts/ci-run.sh "Android release build" flutter build apk --release
           mkdir -p ../dist
           # (Another file name, so no update program takes the test app for the usual one.)
-          name=cipher-desk; [ "$CIPHER_DESK_TEST_APP" = true ] && name=test-app-cipher-desk
+          name=cipher-desk; [ -n "$CIPHER_DESK_TEST" ] && name=test-app-cipher-desk
           cp build/app/outputs/flutter-apk/app-release.apk "../dist/$name-${VERSION}-android.apk"
           rm -f "$RUNNER_TEMP/release.jks"
       - name: Signature check (never the debug key) and certificate fingerprint
@@ -324,15 +329,21 @@ jobs:
           bash scripts/make-sbom.sh release
           cp artifacts/linux/pubspec.lock "release/dart-dependencies.pubspec.lock"
       - name: Collect files and checksums
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           cp artifacts/linux/*.deb artifacts/linux/*.AppImage artifacts/windows/*.msi \
              artifacts/windows/*.zip artifacts/android/*.apk \
              artifacts/android/android-signing-certificate.txt release/
+          # A test build says so in its file names.
+          if [ -n "$CIPHER_DESK_TEST" ]; then
+            for f in release/*"$VERSION"*; do mv "$f" "${f/$VERSION/$VERSION-$CIPHER_DESK_TEST}"; done
+          fi
           cd release && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Create a draft release (the owner reviews and publishes it)
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', needs.version.outputs.version) }}
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('v{0}', needs.version.outputs.shown) }}
           REPO: ${{ github.repository }}
         run: |
           {

@@ -65,8 +65,8 @@ class _ConnectionFormScreenState extends State<ConnectionFormScreen> {
     _username = TextEditingController(text: p?.username ?? '');
     _mac = TextEditingController(text: p?.wakeMac ?? '');
     _savePassword = p?.savePassword ?? false;
-    _method = p?.method ?? ConnectionMethod.privateRemoteDesktop;
-    _quality = p?.quality ?? PictureQuality.balanced;
+    _method = p?.method ?? ConnectionMethodText.inOrder.first;
+    _quality = p?.quality ?? shareScreenQuality;
     _clipboard = p?.clipboardMode ??
         (widget.clipboardDefault ? ClipboardMode.both : ClipboardMode.off);
   }
@@ -429,7 +429,7 @@ class _MethodPicker extends StatelessWidget {
           key: const Key('field-method'),
           showSelectedIcon: false,
           segments: [
-            for (final m in ConnectionMethod.values)
+            for (final m in ConnectionMethodText.inOrder)
               ButtonSegment(
                 value: m,
                 icon: Icon(m.icon),
