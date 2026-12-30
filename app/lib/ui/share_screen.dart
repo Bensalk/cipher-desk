@@ -400,6 +400,19 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
   Widget _signInScreenCard(ColorScheme scheme) {
     final missing = HostService.exePath() == null;
     final installed = _service.installed;
+    // A portable copy leaves another version's service alone (a test copy
+    // must not change the installed Cipher Desk).
+    if (widget.share.portable && installed && _service.needsUpdate) {
+      return const Card(
+        child: ListTile(
+          key: Key('service-of-the-installed'),
+          leading: Icon(Icons.verified_user_outlined),
+          title: Text('Always-on sharing belongs to the installed Cipher Desk'),
+          subtitle: Text('It goes on as before. This portable copy can share beside it, on '
+              'another port: press Start sharing and use the port shown below.'),
+        ),
+      );
+    }
     final children = <Widget>[
       // The primary control: one switch that makes this PC always available to
       // connect without anyone clicking Start Sharing — it runs

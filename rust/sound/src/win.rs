@@ -304,4 +304,51 @@ mod tests {
             Err(e) => assert!(matches!(e, SoundError::NoDevice), "{e}"),
         }
     }
+
+    /// What is played is recorded, as it is. (By hand: it is heard.)
+    #[test]
+    #[ignore = "needs a sound output, and plays a tone"]
+    fn records_what_is_played() {
+        let playing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let goes_on = std::sync::Arc::clone(&playing);
+        let speaker = std::thread::spawn(move || {
+            let mut speaker = Speaker::open()?;
+            let mut n = 0_usize;
+            while goes_on.load(std::sync::atomic::Ordering::SeqCst) {
+                speaker.feed(&mut |out| {
+                    for v in out.iter_mut() {
+                        *v = if (n / 100).is_multiple_of(2) {
+                            6000
+                        } else {
+                            -6000
+                        };
+                        n += 1;
+                    }
+                })?;
+            }
+            Ok::<_, SoundError>(n)
+        });
+        std::thread::sleep(Duration::from_millis(1500));
+        let mut recorded = Vec::new();
+        let started = Instant::now();
+        let read = Loopback::open().and_then(|mut recorder| {
+            while started.elapsed() < Duration::from_secs(3) {
+                recorder.read(&mut recorded)?;
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(())
+        });
+        playing.store(false, std::sync::atomic::Ordering::SeqCst);
+        let played = speaker.join();
+        assert!(read.is_ok(), "{read:?}");
+        assert!(matches!(played, Ok(Ok(n)) if n > 0), "{played:?}");
+        let ms = recorded.len() / CHANNELS * 1000 / RATE as usize;
+        assert!((2500..=3300).contains(&ms), "{ms} ms recorded in 3 s");
+        let loud = recorded.iter().filter(|v| v.unsigned_abs() > 3000).count();
+        assert!(
+            loud * 10 > recorded.len() * 8,
+            "{loud} of {}",
+            recorded.len()
+        );
+    }
 }

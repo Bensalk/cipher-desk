@@ -2,7 +2,7 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
-## v1.4.0 (test build)
+## v1.4.1 (test build)
 
 ### Added
 - **Sound of the shared computer** (Share screen; Windows and Android viewers): off until it is allowed on the shared computer's Share screen page *and* turned on with the speaker button during the session. Never a microphone. For now only when sharing was started by hand, not with always-on sharing. Both sides need this version.

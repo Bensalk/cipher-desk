@@ -198,7 +198,7 @@ computer itself.
   each connection. The shared computer's own speakers stay on, and no microphone is ever used.
   On a slow line the sound gives way to the picture and the mouse. A device that only watches
   hears nothing. For now only when sharing was started by hand, not with always-on sharing.
-  Both sides need version 1.4.0 or newer.
+  Both sides need version 1.4 or newer.
 - **Network drops:** the app reconnects by itself (up to 6 tries in about 1.5 minutes) to the same computer
   with the same certificate. It never retries a wrong password.
 - **Idle:** sessions end after 30 minutes without input (change it in Settings).

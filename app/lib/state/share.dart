@@ -32,6 +32,9 @@ class ShareController extends ChangeNotifier {
 
   final Future<AppPaths> Function() _paths;
 
+  /// This is a portable copy, maybe beside an installed Cipher Desk.
+  bool portable = false;
+
   /// Only Windows can share its own screen.
   static bool get supported => Platform.isWindows;
 
@@ -81,6 +84,7 @@ class ShareController extends ChangeNotifier {
   /// Loads the saved settings (no secrets in that file) and the identity code.
   Future<void> load() async {
     if (!supported) return;
+    portable = (await _paths()).portable;
     try {
       final f = File(await _file());
       if (await f.exists()) {
@@ -204,20 +208,25 @@ class ShareController extends ChangeNotifier {
     // The always-on background service listens on the same port. While it
     // runs, viewers can already connect, and a second copy here could only
     // fail with "port in use", so say so instead of trying.
-    if (await _serviceRunning()) {
+    // (A portable copy is a second Cipher Desk on this PC: it shares beside the
+    // service, on a port of its own.)
+    final paths = await _paths();
+    final beside = await _serviceRunning();
+    if (beside && !paths.portable) {
       status = ShareStatus.off;
       message = 'Always-on sharing is already running on this PC, so viewers '
           'can connect now. You don\'t need to start sharing here.';
       notifyListeners();
       return;
     }
+    if (beside && port == defaultPortFor(method: ConnectionMethod.shareScreen)) port += 10;
     final host = _host ??= ShareHost.create();
     await _sub?.cancel();
     _sub = host
         .start(
           port: port,
           username: username,
-          dataDir: (await _paths()).dir,
+          dataDir: paths.dir,
           requireApproval: askBeforeConnecting,
           allowSound: allowSound,
         )
