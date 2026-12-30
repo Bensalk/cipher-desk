@@ -7,7 +7,7 @@
 //!   worker        (started by the service in the active session)
 //!   tray          (the status icon, started by the service as the signed-in person)
 //!   go-online     (from the tray icon or the Start menu, with the administrator prompt)
-//!   set ask=on|off  set networks=tailscale|any  set graphics=on|off
+//!   set ask=on|off  set sound=on|off  set networks=tailscale|any  set graphics=on|off
 //!   set smooth=on|off  set video=auto|N          (from the app, with the prompt;
 //!                       N: the encoder's number in the status list, from 1)
 //!   trusted-list | trusted-forget ask:ADDRESS|code:ID|all  (the same way)
@@ -112,7 +112,7 @@ fn main() {
         other => {
             eprintln!("unknown command: {other:?}");
             eprintln!(
-                "use: install | uninstall | start | stop | status | new-password | import-password | show-password | twostep-begin | twostep-finish CODE | twostep-off | trusted-list | trusted-forget ask:ADDRESS|code:ID|all | set ask=on|off | set askcontrol=on|off | set networks=tailscale|any | set graphics=on|off | set smooth=on|off | set video=auto|N | video-info | go-online"
+                "use: install | uninstall | start | stop | status | new-password | import-password | show-password | twostep-begin | twostep-finish CODE | twostep-off | trusted-list | trusted-forget ask:ADDRESS|code:ID|all | set ask=on|off | set askcontrol=on|off | set sound=on|off | set networks=tailscale|any | set graphics=on|off | set smooth=on|off | set video=auto|N | video-info | go-online"
             );
             std::process::exit(2);
         }

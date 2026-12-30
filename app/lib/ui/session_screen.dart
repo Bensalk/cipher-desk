@@ -1291,6 +1291,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   String? _trackLockout(ErrorInfo? error) {
     final p = widget.profile;
     if (p.method != ConnectionMethod.shareScreen) return null;
+    // "Ask to connect" goes to a door of its own (home_screen.dart `_ask`).
+    if (p.username == 'ask' && (error?.id == 'HostRefused' || error?.id == 'Timeout')) {
+      return 'That computer probably doesn\'t offer "Ask to connect". It works only where always-on '
+          'sharing runs, with "Ask to connect" turned on there. Connect with the password instead.';
+    }
     final key = LockoutTracker.keyFor(p.host, p.port);
     final started = _connectedAt;
     if (started != null) {

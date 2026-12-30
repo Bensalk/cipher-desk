@@ -130,6 +130,7 @@ class ShareController extends ChangeNotifier {
     bool? askBeforeConnecting,
     bool? allowSound,
   }) async {
+    final before = (this.username, this.port, this.askBeforeConnecting);
     if (username != null && username.trim().isNotEmpty) this.username = username.trim();
     if (port != null && port > 0 && port < 65536) this.port = port;
     if (startWhenAppOpens != null) this.startWhenAppOpens = startWhenAppOpens;
@@ -143,7 +144,25 @@ class ShareController extends ChangeNotifier {
       _host?.allowSound(allowed: allowSound); // at once, also while connected
     }
     await _save();
+    if (before != (this.username, this.port, this.askBeforeConnecting)) await _useNow();
     notifyListeners();
+  }
+
+  /// Changed settings wait for the connected device to leave.
+  bool get restartsLater => _restartsLater;
+  bool _restartsLater = false;
+
+  /// The host reads its settings when it starts: starts it again if it runs.
+  /// A connected device isn't thrown out for it, except by a new password
+  /// ([throwOut]).
+  Future<void> _useNow({bool throwOut = false}) async {
+    if (!isOn) return;
+    if (status == ShareStatus.viewing && !throwOut) {
+      _restartsLater = true;
+      return;
+    }
+    stop();
+    await start();
   }
 
   /// Adds or removes Cipher Desk from this user's sign-in programs.
@@ -164,19 +183,21 @@ class ShareController extends ChangeNotifier {
   }
 
   /// Replaces the sharing password with a new random one. Anyone using the
-  /// old one is refused from the next connection on.
-  void newPassword() {
+  /// old one is refused, and disconnected, at once.
+  Future<void> newPassword() async {
     hasPassword = hostNewPassword() == VaultResult.ok;
     notifyListeners();
+    if (hasPassword) await _useNow(throwOut: true);
   }
 
   /// Sets a password the user typed (the caller checks strength first).
-  /// Returns true if it was saved.
-  bool setOwnPassword(String password) {
+  /// Returns true if it was saved; the old one is refused from now on.
+  Future<bool> setOwnPassword(String password) async {
     final ok = hostSetPassword(password: password) == VaultResult.ok;
     if (ok) {
       hasPassword = true;
       notifyListeners();
+      await _useNow(throwOut: true);
     }
     return ok;
   }
@@ -356,6 +377,7 @@ class ShareController extends ChangeNotifier {
         if (status == ShareStatus.viewing ||
             status == ShareStatus.approvalPending) {
           status = ShareStatus.waiting;
+          if (_restartsLater) _useNow();
         }
       case HostUpdateKind.lockedOut:
         status = ShareStatus.lockedOut;
@@ -409,6 +431,7 @@ class ShareController extends ChangeNotifier {
   }
 
   void stop() {
+    _restartsLater = false;
     _host?.stop();
     _sub?.cancel();
     _sub = null;

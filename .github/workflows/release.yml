@@ -211,6 +211,8 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: ./packaging/windows/build-portable.ps1 -BundleDir app/build/windows/x64/runner/Release -Version "$env:VERSION" -OutDir dist
       - name: Install, check and uninstall the MSI (per user, silently)
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           $msi = Get-ChildItem dist/*.msi | Select-Object -First 1
           $p = Start-Process msiexec -ArgumentList "/i `"$($msi.FullName)`" /qn /l*v install.log" -Wait -PassThru
@@ -218,6 +220,17 @@ jobs:
           $exe = "$env:LOCALAPPDATA\Programs\Cipher Desk\cipher_desk.exe"
           if (-not (Test-Path $exe)) { throw "not installed per user at $exe" }
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Cipher Desk.lnk")) { throw "no Start-menu shortcut" }
+          # Another build of the same version replaces it (test build -> release).
+          & "$env:ProgramFiles\Git\bin\bash.exe" scripts/ci-run.sh "Second MSI" pwsh -NoProfile -File packaging/windows/build-msi.ps1 -BundleDir app/build/windows/x64/runner/Release -Version "$env:VERSION" -OutDir again
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $msi = Get-ChildItem again/*.msi | Select-Object -First 1
+          $p = Start-Process msiexec -ArgumentList "/i `"$($msi.FullName)`" /qn /l*v again.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content again.log -Tail 50; throw "installing over the same version failed: $($p.ExitCode)" }
+          foreach ($f in 'cipher_desk.exe', 'flutter_windows.dll', 'cipher-desk-host-service.exe', 'data\app.so') {
+            if (-not (Test-Path "$env:LOCALAPPDATA\Programs\Cipher Desk\$f")) { throw "$f is missing after installing over the same version" }
+          }
+          $entries = @(Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -eq 'Cipher Desk')
+          if ($entries.Count -ne 1) { throw "$($entries.Count) entries in Windows' list of programs instead of 1" }
           $p = Start-Process msiexec -ArgumentList "/x `"$($msi.FullName)`" /qn /l*v uninstall.log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content uninstall.log -Tail 50; throw "uninstall failed: $($p.ExitCode)" }
           if (Test-Path $exe) { throw "files left after uninstall" }

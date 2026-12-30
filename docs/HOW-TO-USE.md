@@ -197,7 +197,7 @@ computer itself.
   small floating button; in full screen in the controls button). Your choice is remembered for
   each connection. The shared computer's own speakers stay on, and no microphone is ever used.
   On a slow line the sound gives way to the picture and the mouse. A device that only watches
-  hears nothing. For now only when sharing was started by hand, not with always-on sharing.
+  hears nothing. Always-on sharing and sharing started by hand each have their own switch.
   Both sides need version 1.4 or newer.
 - **Network drops:** the app reconnects by itself (up to 6 tries in about 1.5 minutes) to the same computer
   with the same certificate. It never retries a wrong password.

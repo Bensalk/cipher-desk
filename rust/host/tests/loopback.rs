@@ -1142,6 +1142,55 @@ fn balanced_is_sharper_than_speed() {
     );
 }
 
+/// What the Share screen page does after a new password: sharing starts again
+/// on the same port, also while a viewer is connected.
+#[test]
+fn a_new_password_counts_at_once_and_the_old_one_no_longer() {
+    let r = start();
+    let mut s = connect(params(r.port, &r.password, Some(r.fingerprint.clone())))
+        .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
+    sees_pictures(&mut s, 1);
+    let Running {
+        _host: host,
+        port,
+        password: old,
+        fingerprint,
+        _dir: dir,
+        ..
+    } = r;
+    host.stop();
+    let new = test_password();
+    let (tx, events) = mpsc::channel();
+    let _host = rdpv_host::start_on(
+        HostConfig {
+            port,
+            username: USER.into(),
+            password: SecretString::new(new.clone()),
+            data_dir: dir.path().to_path_buf(),
+            require_approval: false,
+            second_factor: None,
+            tailnet_only: false,
+            ask_control: false,
+            sound: None,
+        },
+        "127.0.0.1".parse().expect("ip"),
+        SyntheticSource::new(640, 480),
+        RecordingSink(Arc::default()),
+        tx,
+    )
+    .expect("starts again on the same port");
+    assert_eq!(
+        events.recv_timeout(Duration::from_secs(30)),
+        Ok(HostEvent::Listening { port })
+    );
+    assert!(ends(&mut s).is_some(), "the old connection goes on");
+    let refused = connect(params(port, &old, Some(fingerprint.clone())));
+    assert!(refused.is_err(), "the old password still works");
+    let mut s = connect(params(port, &new, Some(fingerprint)))
+        .unwrap_or_else(|f| panic!("the new password is refused: {f:?}"));
+    sees_pictures(&mut s, 1);
+}
+
 /// "Ask to connect": the viewer signs in, the Host asks the person at the
 /// computer, and the answer decides. Returns how the viewer's session went.
 fn ask_and_answer(allow: bool) -> Result<usize, Option<ConnectionError>> {

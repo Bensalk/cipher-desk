@@ -10,8 +10,15 @@ use rdpv_core::vault;
 use super::vault::VaultResult;
 use crate::frb_generated::StreamSink;
 
-/// Vault entry for the sharing password.
-const VAULT_ID: &str = "share-screen-host";
+/// Vault entry for the sharing password. A portable copy has its own: it can
+/// share beside the installed Cipher Desk, and must not change its password.
+fn vault_id() -> &'static str {
+    if rdpv_core::portable::current().is_some() {
+        "share-screen-host-portable"
+    } else {
+        "share-screen-host"
+    }
+}
 
 /// What happened, for the Share page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,14 +96,14 @@ pub fn host_fingerprint(data_dir: String) -> Option<String> {
 /// Whether a sharing password is saved (`Ok` = yes, `NotFound` = no).
 #[flutter_rust_bridge::frb(sync)]
 pub fn host_has_password() -> VaultResult {
-    super::vault::vault_check_password(VAULT_ID.into())
+    super::vault::vault_check_password(vault_id().into())
 }
 
 /// Saves a new random sharing password in the vault (replacing the old one).
 #[flutter_rust_bridge::frb(sync)]
 pub fn host_new_password() -> VaultResult {
     match new_password() {
-        Some(p) => vault::save(VAULT_ID, &p).into(),
+        Some(p) => vault::save(vault_id(), &p).into(),
         None => VaultResult::Unavailable,
     }
 }
@@ -108,13 +115,13 @@ pub fn host_set_password(password: String) -> VaultResult {
     if !rdpv_core::policy::sharing_password_ok(&password) {
         return VaultResult::NotFound;
     }
-    vault::save(VAULT_ID, &SecretString::new(password)).into()
+    vault::save(vault_id(), &SecretString::new(password)).into()
 }
 
 /// The saved sharing password, to show on screen when the user asks.
 #[flutter_rust_bridge::frb(sync)]
 pub fn host_reveal_password() -> Option<String> {
-    vault::load(VAULT_ID).ok().map(|p| p.expose().to_owned())
+    vault::load(vault_id()).ok().map(|p| p.expose().to_owned())
 }
 
 /// Writes a user-chosen password for the **service** to a machine-encrypted
@@ -262,7 +269,7 @@ impl ShareHost {
         let fail = |sink: &StreamSink<HostUpdate>, message: &str| {
             let _ = sink.add(HostUpdate::failed(message));
         };
-        let password = match vault::load(VAULT_ID) {
+        let password = match vault::load(vault_id()) {
             Ok(p) => p,
             Err(_) => return fail(&sink, "Create a sharing password first."),
         };
@@ -387,7 +394,7 @@ mod tests {
     #[test]
     fn vault_id_is_valid() {
         // Vault ids allow letters, digits, '-' and '_' only.
-        assert!(VAULT_ID
+        assert!(vault_id()
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
     }

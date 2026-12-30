@@ -50,6 +50,9 @@ pub struct Settings {
     /// The user of the device in control is asked before another one takes
     /// control. Off unless turned on.
     pub ask_control: bool,
+    /// The viewer in control may play this computer's sound. Off unless turned
+    /// on.
+    pub sound: bool,
     /// Accept connections only over Tailscale (and from this PC itself).
     pub tailnet_only: bool,
     /// Two-step verification is on (the key itself is in `secrets`).
@@ -73,6 +76,7 @@ impl Default for Settings {
             port: DEFAULT_PORT,
             ask: false,
             ask_control: false,
+            sound: false,
             tailnet_only: true,
             twostep: false,
             graphics: true,
@@ -102,6 +106,7 @@ pub fn parse_settings(text: &str) -> Settings {
             }
             "ask" => s.ask = value == "on",
             "askcontrol" => s.ask_control = value == "on",
+            "sound" => s.sound = value == "on",
             "networks" => s.tailnet_only = value != "any",
             "twostep" => s.twostep = value == "on",
             "graphics" => s.graphics = value != "off",
@@ -126,11 +131,12 @@ fn on_off(b: bool) -> &'static str {
 /// The text written to `config.txt`.
 pub fn settings_text(s: &Settings) -> String {
     format!(
-        "username={}\nport={}\nask={}\naskcontrol={}\nnetworks={}\ntwostep={}\ngraphics={}\nsmooth={}\nvideo={}\n",
+        "username={}\nport={}\nask={}\naskcontrol={}\nsound={}\nnetworks={}\ntwostep={}\ngraphics={}\nsmooth={}\nvideo={}\n",
         s.username,
         s.port,
         on_off(s.ask),
         on_off(s.ask_control),
+        on_off(s.sound),
         if s.tailnet_only { "tailscale" } else { "any" },
         on_off(s.twostep),
         on_off(s.graphics),
@@ -168,10 +174,36 @@ pub fn load_password() -> anyhow::Result<Option<SecretString>> {
     Ok(Some(SecretString::new(text)))
 }
 
+/// Notices that the sharing password was changed (by the app, with the
+/// administrator prompt) after sharing started.
+pub struct PasswordWatch(Option<Vec<u8>>);
+
+impl PasswordWatch {
+    /// Call before [`load_password`], so no change is missed.
+    pub fn start() -> Self {
+        Self(Self::saved())
+    }
+
+    /// The encrypted bytes: new ones each time it is saved.
+    fn saved() -> Option<Vec<u8>> {
+        std::fs::read(password_file().ok()?).ok()
+    }
+
+    pub fn changed(&self) -> bool {
+        Self::differs(self.0.as_deref(), Self::saved().as_deref())
+    }
+
+    /// (A file that can't be read, or is just being written, says nothing.)
+    fn differs(before: Option<&[u8]>, now: Option<&[u8]>) -> bool {
+        now.is_some_and(|now| !now.is_empty() && before != Some(now))
+    }
+}
+
 /// Saves (or replaces) the sharing password, machine-encrypted.
 pub fn save_password(password: &SecretString) -> anyhow::Result<()> {
     let bytes = rdpv_host::winsecret::machine_protect(password.expose().as_bytes())?;
-    std::fs::write(password_file()?, bytes).context("write the password")?;
+    // (In one go: the running service reads it meanwhile.)
+    rdpv_core::fsutil::write_atomically(&password_file()?, &bytes).context("write the password")?;
     Ok(())
 }
 
@@ -331,6 +363,7 @@ mod tests {
         assert_eq!(s.username, "bob");
         assert_eq!(s.port, 4000);
         assert!(!s.ask, "ask to connect is off unless turned on");
+        assert!(!s.sound, "no sound unless turned on");
         assert!(s.tailnet_only, "Tailscale only unless turned off");
         assert!(
             s.graphics,
@@ -344,12 +377,23 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_password_is_noticed() {
+        let differs = PasswordWatch::differs;
+        assert!(!differs(Some(b"old"), Some(b"old")));
+        assert!(differs(Some(b"old"), Some(b"new")));
+        assert!(differs(None, Some(b"new")));
+        assert!(!differs(Some(b"old"), None), "can't be read just now");
+        assert!(!differs(Some(b"old"), Some(b"")), "being written");
+    }
+
+    #[test]
     fn settings_round_trip() {
         let s = Settings {
             username: "x".into(),
             port: 5000,
             ask: true,
             ask_control: true,
+            sound: true,
             tailnet_only: false,
             twostep: true,
             graphics: false,

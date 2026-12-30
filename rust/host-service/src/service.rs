@@ -43,7 +43,7 @@ fn run_service() -> anyhow::Result<()> {
     match crate::config::data_dir().and_then(|d| crate::secure::lock_down(&d)) {
         Ok(()) => {
             if let Ok(d) = crate::config::data_dir() {
-                let _ = std::fs::write(d.join("version.txt"), env!("CARGO_PKG_VERSION"));
+                let _ = std::fs::write(d.join("version.txt"), rdpv_core::version::shown());
             }
         }
         Err(e) => tracing::error!(error = %format!("{e:#}"), "could not lock the service folder"),

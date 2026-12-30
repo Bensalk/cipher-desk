@@ -15,6 +15,7 @@ class HostServiceStatus {
     this.twoStep = false,
     this.ask = false,
     this.askControl = false,
+    this.sound = false,
     this.tailscaleOnly = true,
     this.graphics = false,
     this.smooth = true,
@@ -38,6 +39,9 @@ class HostServiceStatus {
 
   /// The device in control is asked before another one takes control.
   final bool askControl;
+
+  /// The device in control may play this PC's sound.
+  final bool sound;
 
   /// Connections are accepted only over Tailscale.
   final bool tailscaleOnly;
@@ -194,6 +198,7 @@ class HostService {
       twoStep: m['TWOSTEP'] == '1',
       ask: m['ASK'] == '1',
       askControl: m['ASK_CONTROL'] == '1',
+      sound: m['SOUND'] == '1',
       tailscaleOnly: m['TAILSCALE_ONLY'] != '0',
       graphics: m['GRAPHICS'] == '1',
       smooth: m['SMOOTH'] == '1',
@@ -330,6 +335,12 @@ class HostService {
   /// (restarts sharing).
   static Future<void> setAskControl(bool on) async {
     await _elevated('set askcontrol=${on ? 'on' : 'off'}');
+    await _readResult();
+  }
+
+  /// Let the device in control hear this PC (restarts sharing).
+  static Future<void> setSound(bool on) async {
+    await _elevated('set sound=${on ? 'on' : 'off'}');
     await _readResult();
   }
 

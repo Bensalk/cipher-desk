@@ -108,6 +108,7 @@ pub fn run() -> anyhow::Result<()> {
     let data_dir = crate::config::data_dir()?;
     // Never work relative to the system folder the service started in.
     std::env::set_current_dir(&data_dir).context("enter the service folder")?;
+    let saved_password = crate::config::PasswordWatch::start();
     let password =
         crate::config::load_password()?.context("no sharing password is set for the service")?;
     let settings = crate::config::load_settings();
@@ -131,6 +132,16 @@ pub fn run() -> anyhow::Result<()> {
     }
     rdpv_host::clipboard::read_files_as_signed_in_user();
 
+    // The viewer in control hears this computer, if that is turned on and its
+    // user switches it on too.
+    let sound = || {
+        settings
+            .sound
+            .then(|| rdpv_host::sound::SoundConfig::of_this_computer(true))
+            .flatten()
+    };
+    tracing::info!(allowed = settings.sound, "sound for the other device");
+
     let (tx, rx) = mpsc::channel::<(Door, HostEvent)>();
     // Two-step verification (read at each sign-in, so turning it on or off
     // applies at once).
@@ -145,6 +156,7 @@ pub fn run() -> anyhow::Result<()> {
         asked: None,
         checked: std::time::Instant::now(),
     };
+    let mut password_checked = std::time::Instant::now();
     let password_host = start(
         Door::Password,
         HostConfig {
@@ -156,8 +168,7 @@ pub fn run() -> anyhow::Result<()> {
             second_factor: Some(gate),
             tailnet_only: settings.tailnet_only,
             ask_control: settings.ask_control,
-            // (So far only when sharing by hand.)
-            sound: None,
+            sound: sound(),
         },
         settings.graphics,
         settings.smooth,
@@ -182,8 +193,7 @@ pub fn run() -> anyhow::Result<()> {
                 second_factor: None,
                 tailnet_only: settings.tailnet_only,
                 ask_control: false,
-                // (So far only when sharing by hand.)
-                sound: None,
+                sound: sound(),
             },
             settings.graphics,
             settings.smooth,
@@ -214,6 +224,30 @@ pub fn run() -> anyhow::Result<()> {
 
     // Stay alive, logging what happens, until the service ends this process.
     loop {
+        if password_checked.elapsed() >= TRUST_CHECK {
+            password_checked = std::time::Instant::now();
+            if saved_password.changed() {
+                tracing::info!("the sharing password was changed: starting again with the new one");
+                for (place, door) in [
+                    (Door::Password as u32, Door::Password),
+                    (crate::link::WATCHER, Door::Password),
+                    (Door::Ask as u32, Door::Ask),
+                ] {
+                    if let Some(who) = link.viewer_disconnected(place) {
+                        let time = crate::history::local_time();
+                        crate::history::record(
+                            &time,
+                            "Disconnected (new password)",
+                            &who,
+                            door.label(),
+                        );
+                    }
+                }
+                // Ends every connection made with the old one; the service
+                // starts sharing again at once.
+                std::process::exit(i32::try_from(crate::link::EXIT_RESTART).unwrap_or(1));
+            }
+        }
         if let Some((place, door)) = trust.lost() {
             tracing::info!(
                 ?door,

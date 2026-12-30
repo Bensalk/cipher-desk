@@ -2,10 +2,16 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
-## v1.4.0-t2 (test build)
+## v1.4.0-t3 (test build)
 
 ### Added
-- **Sound of the shared computer** (Share screen; Windows and Android viewers): off until it is allowed on the shared computer's Share screen page *and* turned on with the speaker button during the session. Never a microphone. For now only when sharing was started by hand, not with always-on sharing. Both sides need this version.
+- **Sound of the shared computer** (Share screen; Windows and Android viewers): off until it is allowed on the shared computer's Share screen page *and* turned on with the speaker button during the session. Never a microphone. Works with always-on sharing and with sharing started by hand. Both sides need this version.
+
+### Fixed
+- A new sharing password works at once, and the old one stops at once. Before, sharing that was already on went on with the old one until it was started again. A new username, port or *Ask me before each connection* is used at once too.
+- The portable copy has a sharing password of its own; changing it no longer changes the one of the installed Cipher Desk. (It makes a new one the first time.)
+- *Ask to connect* now says so when the other computer doesn't offer it.
+- The log of a screen shared by hand was empty.
 
 ## v1.3.2 (31 Dec 2026)
 

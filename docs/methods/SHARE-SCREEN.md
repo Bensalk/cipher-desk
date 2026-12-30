@@ -20,8 +20,8 @@ and Cipher Desk on the device you connect from.
 1. Install Cipher Desk ([download](../../README.md#download)) and open it.
 2. Open the **Share screen** tab (left side, or at the bottom on small windows).
 3. A strong **password** is created for you and kept in Windows' secure password
-   storage. Tap the eye icon to see it. The refresh icon makes a new one (devices
-   using the old one must then use the new one). Tap **Change password** to set your
+   storage. Tap the eye icon to see it. The refresh icon makes a new one: the old one
+   stops working at once, and a connected device is disconnected. Tap **Change password** to set your
    own instead (at least 10 characters); tap **Reset to generated** to go back to the generated one.
 4. Optional: change the **Username for viewers** (any name; it is not your Windows
    account) and the **Port** (3395). Tap **Save**.
@@ -149,7 +149,9 @@ Notes:
 - It needs administrator approval **once** to install and once to remove, because a
   background service is a system-wide change. Day to day it needs nothing.
 - Its password is kept encrypted on that computer and is different from the ordinary
-  Share screen password.
+  Share screen password. A new one works within a few seconds, and the old one stops.
+- The portable copy has a password of its own too, and shares on another port (3405)
+  beside always-on sharing.
 - Programs running as administrator still can't be clicked unless Cipher Desk itself
   was started as administrator; everything else, including the sign-in screen, works.
 - Turn it off from the app **before uninstalling Cipher Desk** (a normal uninstall

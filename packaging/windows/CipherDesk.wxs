@@ -3,7 +3,8 @@
   Windows installer (WiX Toolset v5). Built by packaging/windows/build-msi.ps1.
   - Per-user install by default (no administrator rights) into %LOCALAPPDATA%\Programs.
   - Start-menu shortcut, optional desktop shortcut, Add/Remove Programs entry.
-  - In-place upgrade (MajorUpgrade); downgrades are refused.
+  - In-place upgrade (MajorUpgrade); downgrades are refused. The same version is
+    replaced too, so a release installs over its own test builds.
   - Uninstall removes the program and, first, this user's saved passwords from
     Windows Credential Manager (the app's "remove saved passwords" option). Connections
     and settings in %APPDATA% are kept, in case the app is installed again.
@@ -18,7 +19,8 @@
            Scope="perUserOrMachine"
            Compressed="yes">
     <SummaryInformation Description="Cipher Desk installer" />
-    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="AppIcon" SourceFile="$(var.RepoDir)\app\windows\runner\resources\app_icon.ico" />

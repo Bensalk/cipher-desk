@@ -110,7 +110,8 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
       builder: (context) => AlertDialog(
         title: const Text('Make a new password?'),
         content: const Text(
-            'Phones and computers that saved the old password will need the new one.'),
+            'The old one stops working at once. A connected device is disconnected, and phones '
+            'and computers that saved the old password will need the new one.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
           FilledButton(
@@ -122,8 +123,8 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
       ),
     );
     if (ok == true) {
-      widget.share.newPassword();
-      setState(() => _shownPassword = null);
+      await widget.share.newPassword();
+      if (mounted) setState(() => _shownPassword = null);
     }
   }
 
@@ -140,9 +141,9 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
   Future<void> _setOwnInSessionPassword() async {
     final pw = await _askCustomPassword();
     if (pw == null) return;
-    if (widget.share.setOwnPassword(pw)) {
-      setState(() => _shownPassword = null);
-      _snack('Password saved.');
+    if (await widget.share.setOwnPassword(pw)) {
+      if (mounted) setState(() => _shownPassword = null);
+      _snack('Password saved. The old one no longer works.');
     } else {
       _snack("That password couldn't be saved.");
     }
@@ -167,7 +168,9 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
       return;
     }
     await widget.share.update(username: _user.text, port: port);
-    _snack(widget.share.isOn ? 'Saved. Stop and start sharing to use the new settings.' : 'Saved');
+    _snack(widget.share.restartsLater
+        ? 'Saved. Used as soon as the connected device has left.'
+        : 'Saved');
   }
 
   /// The devices the background service trusts. Showing and removing them
@@ -408,8 +411,9 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
           key: Key('service-of-the-installed'),
           leading: Icon(Icons.verified_user_outlined),
           title: Text('Always-on sharing belongs to the installed Cipher Desk'),
-          subtitle: Text('It goes on as before. This portable copy can share beside it, on '
-              'another port: press Start sharing and use the port shown below.'),
+          subtitle: Text('It goes on as before. This portable copy can share beside it, with its '
+              'own port and its own password: press Start sharing and use the ones shown below. '
+              '"Ask to connect" always goes to the installed one.'),
         ),
       );
     }
@@ -568,6 +572,19 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
               : 'Off — a device that knows the password can take control at once.'),
           value: _service.askControl,
           onChanged: (on) => _runService(() => HostService.setAskControl(on),
+              'Not changed (the admin prompt was declined).'),
+        ),
+        SwitchListTile(
+          key: const Key('service-sound'),
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.volume_up_outlined),
+          title: const Text('Let the other device hear this PC'),
+          subtitle: Text(_service.sound
+              ? 'On — the device in control can play what this PC plays (never a microphone), once '
+                  'its user turns on the speaker button there. This PC\'s own speakers stay on.'
+              : 'Off — no sound leaves this PC.'),
+          value: _service.sound,
+          onChanged: (on) => _runService(() => HostService.setSound(on),
               'Not changed (the admin prompt was declined).'),
         ),
         ListTile(
@@ -858,7 +875,7 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
             subtitle: const Text(
                 'Plays what this PC plays (never a microphone) on the device in control, once its '
                 'user turns on the speaker button there. This PC\'s own speakers stay on. '
-                'Not with always-on sharing yet.'),
+                'Always-on sharing has its own switch above.'),
             value: s.allowSound,
             onChanged: (v) => s.update(allowSound: v),
           ),

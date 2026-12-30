@@ -335,7 +335,7 @@ pub fn install() -> anyhow::Result<()> {
     crate::secure::lock_down(&dir)?;
     let fingerprint =
         rdpv_host::cert_fingerprint(&dir).unwrap_or_else(|_| "unavailable".to_owned());
-    let _ = std::fs::write(dir.join("version.txt"), env!("CARGO_PKG_VERSION"));
+    let _ = std::fs::write(dir.join("version.txt"), rdpv_core::version::shown());
 
     start()?;
 
@@ -502,7 +502,7 @@ pub fn elevate_self(args: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Changes one setting (`ask=on|off`, `askcontrol=on|off`, `networks=tailscale|any`,
+/// Changes one setting (`ask=on|off`, `askcontrol=on|off`, `sound=on|off`, `networks=tailscale|any`,
 /// `graphics=on|off`, `smooth=on|off` or `video=auto|<number in the list>`) and
 /// restarts sharing so it applies (a connected viewer is dropped).
 pub fn set(change: Option<String>) -> anyhow::Result<()> {
@@ -517,6 +517,8 @@ pub fn set(change: Option<String>) -> anyhow::Result<()> {
         }
         "askcontrol=on" => settings.ask_control = true,
         "askcontrol=off" => settings.ask_control = false,
+        "sound=on" => settings.sound = true,
+        "sound=off" => settings.sound = false,
         "networks=tailscale" => settings.tailnet_only = true,
         "networks=any" => settings.tailnet_only = false,
         "graphics=on" => settings.graphics = true,
@@ -555,6 +557,7 @@ pub fn set(change: Option<String>) -> anyhow::Result<()> {
     let mut r = Report::default();
     r.set("ASK", if settings.ask { "1" } else { "0" });
     r.set("ASK_CONTROL", if settings.ask_control { "1" } else { "0" });
+    r.set("SOUND", if settings.sound { "1" } else { "0" });
     r.set(
         "TAILSCALE_ONLY",
         if settings.tailnet_only { "1" } else { "0" },
@@ -623,6 +626,7 @@ pub fn status() -> anyhow::Result<()> {
             r.set("TWOSTEP", if settings.twostep { "1" } else { "0" });
             r.set("ASK", if settings.ask { "1" } else { "0" });
             r.set("ASK_CONTROL", if settings.ask_control { "1" } else { "0" });
+            r.set("SOUND", if settings.sound { "1" } else { "0" });
             r.set(
                 "TAILSCALE_ONLY",
                 if settings.tailnet_only { "1" } else { "0" },
@@ -642,7 +646,7 @@ pub fn status() -> anyhow::Result<()> {
                     let line = c.executable_path.to_string_lossy().to_lowercase();
                     line.contains(&t.to_string_lossy().to_lowercase())
                 });
-            let current = installed.trim() == env!("CARGO_PKG_VERSION");
+            let current = installed.trim() == rdpv_core::version::shown();
             r.set(
                 "NEEDS_UPDATE",
                 if current && safe_place { "0" } else { "1" },
@@ -654,7 +658,8 @@ pub fn status() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Replaces the service's sharing password and reports the new one.
+/// Replaces the service's sharing password and reports the new one. (The
+/// running worker notices: [`crate::config::PasswordWatch`].)
 pub fn new_password() -> anyhow::Result<()> {
     let password = rdpv_host::generate_password()?;
     crate::config::save_password(&password)?;
