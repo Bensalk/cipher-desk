@@ -72,15 +72,9 @@ Future<Uint8List> sampleDesktop(int width, int height) async {
   final recorder = ui.PictureRecorder();
   final c = Canvas(recorder);
   final all = Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble());
-  c.drawRect(
-    all,
-    Paint()
-      ..shader = const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [Color(0xFF0B3C49), Color(0xFF3E7C7B), Color(0xFFE0A458)],
-      ).createShader(all),
-  );
+  c.drawRect(all, Paint()..color = const Color(0xFF0F4C5C));
+  c.drawCircle(all.bottomRight, height * 0.9, Paint()..color = const Color(0xFF2A6F77));
+  c.drawCircle(all.bottomRight, height * 0.55, Paint()..color = const Color(0xFF5B9A8B));
   void text(String s, Offset at, double size, Color colour, {bool bold = false}) {
     (TextPainter(
       text: TextSpan(
@@ -152,7 +146,7 @@ void main() {
   Future<void> pumpFor(WidgetTester t, int ms) async {
     final end = DateTime.now().add(Duration(milliseconds: ms));
     while (DateTime.now().isBefore(end)) {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await Future<void>.delayed(const Duration(milliseconds: 15));
       await t.pump();
     }
   }
@@ -196,10 +190,11 @@ void main() {
     await show(
       t,
       desktop,
-      const SessionScreen(
+      SessionScreen(
         pinsPath: '/nowhere/pins.json',
         password: 'x',
-        profile: ConnectionProfile(
+        onQualityChanged: (_) {},
+        profile: const ConnectionProfile(
           id: 'office',
           name: 'Office PC',
           host: 'office.example.com',
@@ -216,10 +211,14 @@ void main() {
       s.updates
         ..add(update(UpdateKind.resized, width: 1280, height: 720))
         ..add(update(UpdateKind.status, label: 'Connected', connected: true))
-        ..add(update(UpdateKind.status, text: 'Smooth: on, graphics chip'))
-        ..add(update(UpdateKind.frame,
-            width: 1280, height: 720, rgba: await sampleDesktop(1280, 720)));
-      await pumpFor(t, 1000);
+        ..add(update(UpdateKind.status, text: 'Smooth: on, graphics chip'));
+      // Again and again, so the bar has pictures to count.
+      final picture = await sampleDesktop(1280, 720);
+      final again = Timer.periodic(const Duration(milliseconds: 33), (_) {
+        s.updates.add(update(UpdateKind.frame, width: 1280, height: 720, rgba: picture));
+      });
+      addTearDown(again.cancel);
+      await pumpFor(t, 2500);
     }
     return s;
   }

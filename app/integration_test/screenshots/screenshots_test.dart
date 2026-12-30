@@ -20,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:cipher_desk/main.dart';
 import 'package:cipher_desk/src/rust/api/session.dart' show ClipboardMode;
+import 'package:cipher_desk/src/rust/api/store.dart' show ConnectionMethod;
 import 'package:cipher_desk/src/rust/frb_generated.dart';
 import 'package:cipher_desk/state/persistence.dart';
 import 'package:cipher_desk/state/profiles.dart';
@@ -108,8 +109,9 @@ void main() {
         id: store.newId(),
         name: 'Office PC',
         host: '192.0.2.10',
-        port: 3389,
+        port: 3395,
         username: 'alice',
+        method: ConnectionMethod.shareScreen,
         savePassword: true,
         lastUsed: DateTime(2026, 10, 28, 9, 12),
       );
@@ -249,6 +251,7 @@ void main() {
         host: liveHost!,
         port: livePort!,
         username: liveUser!,
+        clipboardMode: ClipboardMode.both,
       );
       await start(t, device, extra: [test]);
 
