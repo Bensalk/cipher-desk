@@ -1000,7 +1000,7 @@ enum HeldBack {
 /// the decoder for it.
 const LOOK_AGAIN_FOR: Duration = Duration::from_millis(4);
 
-/// Counts for the viewer's video timing summary (one line every 5 seconds).
+/// Counts for the viewer's video timing summary (one line a minute).
 #[derive(Default)]
 struct DecodeStats {
     cpu: crate::cpu::CpuMeter,
@@ -1047,7 +1047,7 @@ impl DecodeStats {
                 self.held_wait += t;
             }
         }
-        if since.elapsed() >= Duration::from_secs(5) {
+        if since.elapsed() >= Duration::from_secs(60) {
             let secs = since.elapsed().as_secs_f64();
             let processor = self.cpu.take();
             tracing::info!(

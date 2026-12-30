@@ -1160,7 +1160,10 @@ impl RdpServer {
                         if let Err(ref error) = result {
                             // Cipher Desk: one line; probes and dropped
                             // connections are common and not errors of ours.
-                            warn!(error = %format!("{error:#}"), "Connection ended");
+                            let text = format!("{error:#}");
+                            // (Some errors end with a link to a manual.)
+                            let text = text.split(": https://").next().unwrap_or_default();
+                            warn!(error = %text, "Connection ended");
                         }
 
                         self.static_channels = StaticChannelSet::new();
@@ -2421,7 +2424,7 @@ fn slow_update_note(area: (u16, u16), encoded: Duration, sent: Duration, bytes: 
         Err(_) => false,
     };
     if allowed {
-        info!(
+        debug!(
             "timing host: encode {} ms, network write {} ms, {} KB for a {}x{} area",
             encoded.as_millis(),
             sent.as_millis(),

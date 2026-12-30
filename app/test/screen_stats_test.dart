@@ -6,13 +6,13 @@ void main() {
   DateTime at(int ms) => t0.add(Duration(milliseconds: ms));
 
   test('nothing happened: no line', () {
-    final s = ScreenStats();
+    final s = ScreenStats(every: const Duration(seconds: 5));
     s.frame(const Duration(milliseconds: 2), const Duration(milliseconds: 3));
     expect(s.summary(at(10000)), isNull);
   });
 
   test('a line every 5 s with arrived and shown pictures', () {
-    final s = ScreenStats();
+    final s = ScreenStats(every: const Duration(seconds: 5));
     for (var i = 0; i < 50; i++) {
       s.arrived(at(i * 100));
       if (i.isEven) s.shown(at(i * 100 + 10), const Duration(milliseconds: 8), whole: i == 0);
@@ -28,13 +28,14 @@ void main() {
   });
 
   test('key to screen counts the first key until the next picture', () {
-    final s = ScreenStats();
+    final s = ScreenStats(every: const Duration(seconds: 5));
     s.keyDown(at(0));
     s.keyDown(at(30)); // same wait: the first key counts
     s.shown(at(120), Duration.zero, whole: false);
     s.keyDown(at(1000));
     s.shown(at(4000), Duration.zero, whole: false); // too late: dropped
-    final line = s.summary(at(6000))!;
+    expect(s.summary(at(4500)), isNull);
+    final line = s.summary(at(4500), early: true)!;
     expect(line, contains('key to screen avg 120 ms (max 120 ms) (1 keys)'));
   });
 }

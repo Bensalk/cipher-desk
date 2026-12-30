@@ -1404,7 +1404,7 @@ enum Handover {
 type ScreenParts = Vec<(Region, ScreenPixels)>;
 
 /// Timing of the screen pictures the helper thread hands to the app, logged
-/// about every 5 seconds while pictures are handed over (measurement only).
+/// about every minute while pictures are handed over (measurement only).
 struct HandoverTiming {
     since: std::time::Instant,
     count: u32,
@@ -1417,7 +1417,7 @@ struct HandoverTiming {
 }
 
 impl HandoverTiming {
-    const EVERY: Duration = Duration::from_secs(5);
+    const EVERY: Duration = Duration::from_secs(60);
 
     fn new() -> Self {
         Self {
@@ -1460,8 +1460,8 @@ impl HandoverTiming {
     }
 }
 
-/// How long input waited here before it was sent, logged about every 5
-/// seconds while there is some (counts and times only).
+/// How long input waited here before it was sent, logged about every
+/// minute while there is some (counts and times only).
 struct InputTiming {
     since: std::time::Instant,
     count: u32,

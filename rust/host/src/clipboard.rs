@@ -249,7 +249,7 @@ impl Inner {
                 }
                 match winclip::write_files(&done) {
                     Ok(()) => {
-                        tracing::info!(
+                        tracing::debug!(
                             count = done.len(),
                             "host clip: wrote CF_HDROP to clipboard"
                         );
@@ -466,17 +466,17 @@ fn offer_copied_files(inner: &Inner, refresh: bool) -> bool {
         files
     };
     let Some(paths) = winclip::read_files().or_else(from_helper) else {
-        tracing::info!("host clip: clipboard changed but no CF_HDROP files found");
+        tracing::debug!("host clip: clipboard changed but no CF_HDROP files found");
         return false;
     };
-    tracing::info!(
+    tracing::debug!(
         count = paths.len(),
         "host clip: CF_HDROP files found on clipboard"
     );
     // Files we received from the viewer and put there ourselves: not a new
     // copy (sending them back would duplicate them on the viewer).
     if paths.iter().all(|p| p.starts_with(&inner.receive_dir)) {
-        tracing::info!("host clip: all clipboard files are own-received, skipping echo");
+        tracing::debug!("host clip: all clipboard files are own-received, skipping echo");
         return true;
     }
     // Same files as the last thing we offered, seconds ago: Explorer
@@ -486,14 +486,14 @@ fn offer_copied_files(inner: &Inner, refresh: bool) -> bool {
     if let Ok(mut last) = inner.last_offered.lock() {
         let now = now_ms();
         if refresh && last.0 == paths {
-            tracing::info!(
+            tracing::debug!(
                 count = paths.len(),
                 "host clip: same files as already sent; not sending again on reconnect"
             );
             return true;
         }
         if last.0 == paths && now.saturating_sub(last.1) < REOFFER_WINDOW_MS {
-            tracing::info!(
+            tracing::debug!(
                 count = paths.len(),
                 "host clip: same files offered moments ago, not sending again"
             );
@@ -520,7 +520,7 @@ fn offer_copied_files(inner: &Inner, refresh: bool) -> bool {
 /// another program replaces the clipboard before the viewer asks for it.
 fn advertise(inner: &Inner) {
     let has_text = winclip::has_text();
-    tracing::info!(has_text, "host clip: advertising clipboard state to viewer");
+    tracing::debug!(has_text, "host clip: advertising clipboard state to viewer");
     if has_text {
         if let Ok(mut cache) = inner.last_text.lock() {
             *cache = winclip::read_text(inner.max_bytes);
@@ -574,7 +574,7 @@ fn spawn_poller(inner: Arc<Inner>) -> Poller {
                         .as_millis() as u64;
                     let in_quiet_window = write_ms > 0 && now_ms.saturating_sub(write_ms) < 5_000;
                     if is_own_echo {
-                        tracing::info!(
+                        tracing::debug!(
                             is_own_echo,
                             "host clip: clipboard change is our own echo, skipping"
                         );
@@ -586,7 +586,7 @@ fn spawn_poller(inner: Arc<Inner>) -> Poller {
                         // now copied TEXT, still advertise it — text is a
                         // genuine new copy, not an echo of our CF_HDROP write.
                         if winclip::has_text() {
-                            tracing::info!(
+                            tracing::debug!(
                                 "host clip: in quiet window but text found — advertising text"
                             );
                             if inner.hdrop_pending.swap(false, Ordering::Relaxed) {
@@ -594,7 +594,7 @@ fn spawn_poller(inner: Arc<Inner>) -> Poller {
                             }
                             advertise(&inner);
                         } else {
-                            tracing::info!(
+                            tracing::debug!(
                                 in_quiet_window,
                                 "host clip: clipboard change suppressed by quiet window"
                             );
@@ -606,7 +606,7 @@ fn spawn_poller(inner: Arc<Inner>) -> Poller {
                     if inner.hdrop_pending.swap(false, Ordering::Relaxed) {
                         forget_received_if_gone(&inner);
                     }
-                    tracing::info!(seq, "host clip: clipboard changed — checking format");
+                    tracing::debug!(seq, "host clip: clipboard changed — checking format");
                     // Files copied here go to the viewer; otherwise text (or
                     // nothing). Files already on the clipboard when the viewer
                     // connected are not sent: only a new copy is.
@@ -626,17 +626,17 @@ fn spawn_poller(inner: Arc<Inner>) -> Poller {
                             && inner.last_text.lock().ok().is_some_and(|g| g.is_some());
                         if cache_ok && age_ms < 2_000 {
                             // Already captured and announced for this copy.
-                            tracing::info!(age_ms, "host clip: text already captured");
+                            tracing::debug!(age_ms, "host clip: text already captured");
                             continue;
                         }
                         if !winclip::has_text() {
                             // Record what replaced the text, and which program.
-                            tracing::info!(
+                            tracing::debug!(
                                 "host clip: no text on clipboard; {}",
                                 winclip::describe()
                             );
                             if cache_ok && age_ms < 300_000 {
-                                tracing::info!(
+                                tracing::debug!(
                                     age_ms,
                                     "host clip: keeping captured text for the viewer"
                                 );
@@ -686,7 +686,7 @@ fn capture_text_now(inner: &Inner) -> bool {
         *cache = Some(text);
     }
     inner.text_cached_ms.store(epoch_ms(), Ordering::Relaxed);
-    tracing::info!(units, "host clip: captured copied text");
+    tracing::debug!(units, "host clip: captured copied text");
     inner.send(ClipboardMessage::SendInitiateCopy(vec![
         ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT),
     ]));
@@ -717,7 +717,7 @@ fn spawn_fast_text_poller(inner: Arc<Inner>) -> Poller {
                     continue;
                 }
                 if winclip::has_text() && capture_text_now(&inner) {
-                    tracing::info!(seq, "host clip: text captured by fast watcher");
+                    tracing::debug!(seq, "host clip: text captured by fast watcher");
                 }
             }
         })
@@ -903,7 +903,7 @@ impl CliprdrBackend for Backend {
     }
 
     fn on_ready(&mut self) {
-        tracing::info!("host clip: clipboard channel ready, starting poller");
+        tracing::debug!("host clip: clipboard channel ready, starting poller");
         // Clean up leftover files from previous sessions so the Received
         // folder doesn't accumulate duplicates across connections.
         // (An unfinished copy stays: its viewer may be back to go on.)
@@ -1574,7 +1574,7 @@ mod winclip {
         }
         let files = ole_read_files();
         if let Some(f) = &files {
-            tracing::info!(
+            tracing::debug!(
                 count = f.len(),
                 "host clip: files found through OLE clipboard"
             );
@@ -1642,7 +1642,7 @@ mod winclip {
             }
             v
         };
-        tracing::info!(
+        tracing::debug!(
             "host clip: CF_HDROP absent; formats on clipboard: {:?}",
             present
         );

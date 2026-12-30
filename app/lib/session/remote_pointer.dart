@@ -236,7 +236,7 @@ class PointerGlide {
 
 /// How evenly the places come, for the Report Problem log.
 class PlaceTimes {
-  static const _every = Duration(seconds: 5);
+  static const _every = Duration(minutes: 1);
 
   /// A longer gap is a rest of the hand, not of the line.
   static const _rest = Duration(milliseconds: 400);
@@ -250,7 +250,7 @@ class PlaceTimes {
   double _behind = 0;
 
   /// A place came at [now]; the drawn pointer is [behind] ms away from it.
-  /// Returns a line for the log every 5 seconds of movement.
+  /// Returns a line for the log every minute of movement.
   String? came(Duration now, double behind) {
     final since = _since ??= now;
     final last = _last;
@@ -267,7 +267,7 @@ class PlaceTimes {
     }
     final took = now - since;
     if (took < _every) return null;
-    final line = _places > 50
+    final line = _places > 300
         ? 'the mouse of the other computer: ${(_places * 1000 / took.inMilliseconds).round()} '
             'places a second came, $_together of $_places together with the one before, '
             '$_gaps gaps over 32 ms (longest $_longest ms), '

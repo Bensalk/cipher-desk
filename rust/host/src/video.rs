@@ -689,7 +689,96 @@ const BEHIND_STEP: Duration = Duration::from_millis(2);
 /// How often the video timing summary is written to the log.
 const SUMMARY_EVERY: Duration = Duration::from_secs(5);
 
-/// Counts for the video timing summary (one line every [`SUMMARY_EVERY`]).
+/// How often one short line about the picture goes into the usual log.
+const MINUTE: Duration = Duration::from_secs(60);
+
+/// What that line says, from the summaries of one minute.
+#[derive(Default)]
+struct Minute {
+    since: Option<Instant>,
+    pictures: u32,
+    /// Changes so small that they went out exact, not as video.
+    small: u32,
+    round_trip: Option<f32>,
+    skipped: u32,
+    /// Waiting on the way (ms): the average, summed, and the longest.
+    waiting: f32,
+    waiting_most: f32,
+    summaries: u32,
+    /// Bits per second that got through, at best.
+    delivered: f64,
+    /// Part of the time at 60 pictures a second.
+    fast: u32,
+    cpu: rdpv_media::cpu::CpuMeter,
+}
+
+impl Minute {
+    fn add(&mut self, s: &Stats, fast: bool) {
+        if self.since.is_none() {
+            self.cpu.take();
+        }
+        let since = *self.since.get_or_insert_with(Instant::now);
+        self.pictures += s.sent;
+        self.small += s.direct;
+        self.round_trip = s.round_trip.or(self.round_trip);
+        self.skipped += s.waits;
+        let waiting = s.queue_sum / s.queue_checks.max(1) as f32;
+        self.waiting += waiting;
+        self.waiting_most = self.waiting_most.max(waiting);
+        self.summaries += 1;
+        self.fast += u32::from(fast);
+        self.delivered =
+            (self.delivered).max(s.delivered_sum / f64::from(s.delivered_checks.max(1)));
+        if since.elapsed() < MINUTE {
+            return;
+        }
+        self.write();
+        self.since = Some(Instant::now());
+        self.pictures = 0;
+        self.small = 0;
+        self.skipped = 0;
+        self.waiting = 0.0;
+        self.waiting_most = 0.0;
+        self.summaries = 0;
+        self.delivered = 0.0;
+        self.fast = 0;
+    }
+
+    /// Not for a time in which hardly anything moved.
+    fn write(&mut self) {
+        if let Some(since) = self.since.filter(|_| self.pictures > 60) {
+            tracing::info!("{}", self.line(since.elapsed()));
+        }
+    }
+
+    fn line(&mut self, took: Duration) -> String {
+        let n = self.summaries.max(1);
+        format!(
+            "video, last {:.0} s: {:.0} pictures/s ({}% of the time up to 60) and {} small changes, {} skipped, round trip {} ms, waited on the way {:.0} ms (worst 5 s: {:.0} ms), up to {:.0} Mbit/s got through, processor: {}",
+            took.as_secs_f64(),
+            f64::from(self.pictures) / took.as_secs_f64().max(1.0),
+            self.fast * 100 / n,
+            self.small,
+            self.skipped,
+            self.round_trip
+                .map_or_else(|| "?".to_owned(), |ms| format!("{ms:.0}")),
+            self.waiting / n as f32,
+            self.waiting_most,
+            self.delivered / 1e6,
+            self.cpu.take(),
+        )
+    }
+}
+
+/// The last part of a session that ends within the minute.
+impl Drop for Minute {
+    fn drop(&mut self) {
+        self.write();
+    }
+}
+
+/// Counts for the video timing summary (one line every [`SUMMARY_EVERY`], in
+/// the detailed log only).
 #[derive(Default)]
 struct Stats {
     since: Option<Instant>,
@@ -742,13 +831,12 @@ struct Stats {
     rest: Duration,
     /// The screen's own picture count when this period began.
     screen: u32,
-    cpu: rdpv_media::cpu::CpuMeter,
+    minute: Minute,
 }
 
 impl Stats {
     fn note(&mut self, width: u16, height: u16, fast: bool) {
         if self.since.is_none() {
-            self.cpu.take();
             self.screen = SCREEN_PICTURES.load(Relaxed);
         }
         let since = *self.since.get_or_insert_with(Instant::now);
@@ -758,8 +846,8 @@ impl Stats {
         if self.pictures > 0 || self.waits > 0 || self.sharp > 0 || self.direct > 0 {
             let secs = since.elapsed().as_secs_f64();
             let whole = u64::from(width) * u64::from(height);
-            tracing::info!(
-                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%, pictures waited on the way avg {} ms, {} kbit/s got through, comparing avg {} ms, sending avg {} ms, exact copies: {} batches ({} squares, {} KB) and {} small changes, colours made ahead for {} pictures, {} pictures stayed on the graphics chip, the screen showed {:.1} new pictures/s, same picture again {} times, per second: {} ms waiting for a new picture, {} ms for the viewer, {} ms resting, up to {} pictures/s, processor: {}",
+            tracing::debug!(
+                "video host: {:.1} pictures/s encoded, {:.1}/s sent, screen read avg {} ms (max {} ms), encode avg {} ms (max {} ms, colours avg {} ms), round trip avg {} ms, {} KB/s, aiming for {} kbit/s ({} changes), skipped {} pictures waiting for the viewer, changed area avg {}%, pictures waited on the way avg {} ms, {} kbit/s got through, comparing avg {} ms, sending avg {} ms, exact copies: {} batches ({} squares, {} KB) and {} small changes, colours made ahead for {} pictures, {} pictures stayed on the graphics chip, the screen showed {:.1} new pictures/s, same picture again {} times, per second: {} ms waiting for a new picture, {} ms for the viewer, {} ms resting, up to {} pictures/s",
                 f64::from(self.pictures) / secs,
                 f64::from(self.sent) / secs,
                 self.grab.as_millis() / u128::from(self.grabs.max(1)),
@@ -800,14 +888,16 @@ impl Stats {
                 (self.wait_viewer.as_secs_f64() * 1000.0 / secs).round(),
                 (self.rest.as_secs_f64() * 1000.0 / secs).round(),
                 if fast { 60 } else { 30 },
-                self.cpu.take(),
             );
+            let mut minute = std::mem::take(&mut self.minute);
+            minute.add(self, fast);
+            self.minute = minute;
         }
         *self = Self {
             since: Some(Instant::now()),
             screen: SCREEN_PICTURES.load(Relaxed),
             kbps: self.kbps,
-            cpu: std::mem::take(&mut self.cpu),
+            minute: std::mem::take(&mut self.minute),
             ..Self::default()
         };
     }
@@ -987,6 +1077,7 @@ impl VideoSender {
     /// How long the capture thread rested before the next round.
     pub(crate) fn note_rest(&mut self, rest: Duration) {
         self.stats.rest += rest;
+        self.beat.note_idle(rest);
     }
 
     /// True once after video stopped: the viewer needs the whole screen again.

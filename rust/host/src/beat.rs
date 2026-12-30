@@ -54,6 +54,12 @@ const WAITING_BOLD_MS: f32 = 45.0;
 const BOLD_LOOKS: u32 = 10;
 /// Pictures skipped in a look that don't speak against such a try.
 const SKIPPED_TO_TRY: u32 = 1;
+/// This much of the time resting between two pictures means that the host is not the one that is too slow. Fewer pictures
+/// go out then because less of the screen moves: small changes are sent in
+/// another way, and are no pictures here.
+const IDLE: f64 = 0.25;
+/// The same at 30, before 60 is tried: it must leave room for twice the work.
+const IDLE_TO_TRY: f64 = 0.5;
 /// Share of the screen's pictures that must go out at 60.
 const KEEPS_UP: f64 = 0.8;
 /// Pictures skipped in one look (of about 30), and waiting on the way, that
@@ -152,6 +158,7 @@ pub(crate) struct Beat {
     /// skipped because the viewer was behind, and waiting on the way.
     pictures: u32,
     work: Duration,
+    idle: Duration,
     skipped: u32,
     waiting_ms: Option<f32>,
     /// The last wait known.
@@ -221,6 +228,7 @@ impl Beat {
             screen,
             pictures: 0,
             work: Duration::ZERO,
+            idle: Duration::ZERO,
             skipped: 0,
             waiting_ms: None,
             last_waiting_ms: None,
@@ -271,6 +279,11 @@ impl Beat {
         self.work += work;
     }
 
+    /// The host was done early and rested this long before the next picture.
+    pub(crate) fn note_idle(&mut self, idle: Duration) {
+        self.idle += idle;
+    }
+
     /// A picture was skipped: the viewer was behind.
     pub(crate) fn note_skipped(&mut self) {
         self.skipped += 1;
@@ -296,6 +309,7 @@ impl Beat {
         let sent = f64::from(pictures) / secs;
         let work_ms =
             std::mem::take(&mut self.work).as_secs_f64() * 1000.0 / f64::from(pictures.max(1));
+        let idle = std::mem::take(&mut self.idle).as_secs_f64() / secs;
         let skipped = std::mem::take(&mut self.skipped);
         let waited = self.waiting_ms.take();
         let waiting = waited.is_some_and(|ms| ms > WAITING_MS);
@@ -307,7 +321,7 @@ impl Beat {
                 self.usual_waiting = (usual + (ms - usual) / looks as f32, looks);
             }
             let good = shown >= SCREEN_FAST && {
-                let obstacle = self.in_the_way(now, sent, work_ms, skipped);
+                let obstacle = self.in_the_way(now, sent, work_ms, idle, skipped);
                 self.obstacle = obstacle.map(|o| match self.obstacle {
                     Some((before, looks)) if before.is_like(o) => (o, looks + 1),
                     _ => (o, 1),
@@ -344,7 +358,7 @@ impl Beat {
             return Some(Change::ScreenSlower);
         }
         let viewer_behind = skipped >= SKIPPED || waiting;
-        let host_behind = shown >= SCREEN_USUAL && sent < shown.min(60.0) * KEEPS_UP;
+        let host_behind = shown >= SCREEN_USUAL && sent < shown.min(60.0) * KEEPS_UP && idle < IDLE;
         if !viewer_behind && !host_behind {
             self.bad = self.bad.saturating_sub(1);
             return None;
@@ -383,7 +397,14 @@ impl Beat {
 
     /// What speaks against trying 60 now; `None`: nothing.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn in_the_way(&self, now: Instant, sent: f64, work_ms: f64, skipped: u32) -> Option<Obstacle> {
+    fn in_the_way(
+        &self,
+        now: Instant,
+        sent: f64,
+        work_ms: f64,
+        idle: f64,
+        skipped: u32,
+    ) -> Option<Obstacle> {
         if self.not_before.is_some_and(|t| now < t) {
             return Some(Obstacle::Tried);
         }
@@ -395,7 +416,7 @@ impl Beat {
         if skipped > u32::from(self.proven || easy) * SKIPPED_TO_TRY {
             return Some(Obstacle::Behind);
         }
-        if sent < FULL_USUAL {
+        if sent < FULL_USUAL && idle < IDLE_TO_TRY {
             return Some(Obstacle::Host(work_ms.round() as u32));
         }
         match self.last_waiting_ms {
@@ -549,6 +570,29 @@ mod tests {
         // That was no failure: 60 may come back at once.
         b.run(4, 60.0, 8.0, 200.0);
         assert!(b.beat.fast());
+    }
+
+    #[test]
+    fn a_page_where_only_a_part_moves_does_not_end_60() {
+        // 30 December: 12 to 20 pictures a second went out as video, the
+        // rest as small changes, on a computer with nothing to do.
+        let mut b = Bench::new();
+        // (Such a page may go up to 60 in the first place, too.)
+        for (busy, fast) in [(true, false), (false, true), (true, false)] {
+            for _ in 0..20 {
+                for _ in 0..8 {
+                    b.beat.note_picture(Duration::from_millis(5));
+                }
+                b.beat.note_waiting(8.0);
+                if !busy {
+                    b.beat.note_idle(Duration::from_millis(300));
+                }
+                b.now += LOOK_EVERY;
+                b.screen = b.screen.wrapping_add(50);
+                b.beat.look(b.now, b.screen);
+            }
+            assert_eq!(b.beat.fast(), fast);
+        }
     }
 
     #[test]

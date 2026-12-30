@@ -50,6 +50,8 @@ struct State {
     /// pictures.
     before: f32,
     since: (u32, u32, f32),
+    /// When a watcher last wanted to know: is there one?
+    watched: Option<Instant>,
     useless: Duration,
     not_before: Option<Instant>,
 }
@@ -80,6 +82,12 @@ impl GiveWay {
     /// The one in control got `pictures` a second, and was that `trouble`?
     fn judged(&self, now: Instant, pictures: f32, trouble: bool) {
         let Ok(mut s) = self.0.lock() else { return };
+        if (s.watched).is_none_or(|t| now.saturating_duration_since(t) > LOOK_EVERY * 2) {
+            // Nobody watches.
+            s.until = None;
+            s.bad = (0, 0.0);
+            return;
+        }
         if s.until.is_none_or(|t| now >= t) {
             s.bad = if trouble {
                 (s.bad.0 + 1, s.bad.1 + pictures)
@@ -127,6 +135,7 @@ impl GiveWay {
         let Ok(mut s) = self.0.lock() else {
             return false;
         };
+        s.watched = Some(now);
         match s.until {
             Some(t) if now < t => true,
             Some(t) => {
@@ -258,9 +267,20 @@ mod tests {
             (0..pictures).for_each(|_| judge.picture(Duration::from_millis(5)));
             (0..skipped).for_each(|_| judge.skipped());
             let now = start + LOOK_EVERY * (second as u32 + 1);
+            assert!(!way.now(now));
             judge.look(now);
             assert!(!way.now(now), "{second}");
         }
+    }
+
+    #[test]
+    fn without_a_watcher_there_is_nothing_to_judge() {
+        let start = Instant::now();
+        let way = GiveWay::default();
+        for second in 1..20 {
+            way.judged(start + LOOK_EVERY * second, 10.0, true);
+        }
+        assert!(!way.now(start + LOOK_EVERY * 20));
     }
 
     #[test]

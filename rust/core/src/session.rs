@@ -421,7 +421,7 @@ impl LineAwake {
 }
 
 /// Where the viewer's time goes while video plays, for a summary line in
-/// the log every 5 seconds: waiting for data from the network, working
+/// the log every minute: waiting for data from the network, working
 /// through what arrived (unpacking and colour conversion included), and
 /// handing the changed area to the screen. Times and counts only.
 #[derive(Default)]
@@ -438,13 +438,13 @@ struct LoopStats {
 }
 
 impl LoopStats {
-    /// Writes the summary once 5 seconds have passed with video pictures.
+    /// Writes the summary once a minute has passed with video pictures.
     fn maybe_log(&mut self) {
         let Some(since) = self.since else {
             return;
         };
         let elapsed = since.elapsed();
-        if elapsed < std::time::Duration::from_secs(5) {
+        if elapsed < std::time::Duration::from_secs(60) {
             return;
         }
         if self.pictures > 0 {
@@ -1322,7 +1322,7 @@ impl Session {
             _ => self.slow_notes = (Some(now), 1),
         }
         if self.slow_notes.1 <= 5 {
-            tracing::info!(
+            tracing::debug!(
                 "timing viewer: decoding and drawing took {} ms for {} KB",
                 took.as_millis(),
                 bytes / 1024

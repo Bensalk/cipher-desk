@@ -33,7 +33,8 @@ Changes from 0.13.0:
   follows the viewer's quality setting (`RfxQuality`): sharpest values for a
   32-bit colour viewer, the usual (default) values for a viewer that asks for
   16-bit colour ("Speed").
-  Upstream always uses the default values.
+  Upstream always uses the default values. The log warns about a slow bitmap
+  from 250 ms on (upstream: 10 ms).
 - `server.rs`: `set_honor_client_desktop_size` takes an optional size in
   acceptor 0.12 and later; `serve()` added so the caller binds the port itself; CredSSP
   uses a network client that refuses all requests (no Kerberos, so no HTTP

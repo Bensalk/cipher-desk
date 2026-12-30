@@ -2,6 +2,14 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
+## v1.2.75 (30 Dec 2026) — test build
+
+### Fixed
+- Smooth: when only a part of the screen moved, the shared computer sometimes thought it was too slow for 60 pictures a second and stayed at 30 for a while. It now looks at how busy it really is.
+
+### Changed
+- Shorter logs: one line a minute about the picture instead of one every 5 seconds, and only what matters about copy and paste. A log covers a much longer time now.
+
 ## v1.2.74 (30 Dec 2026) — test build
 
 ### Added

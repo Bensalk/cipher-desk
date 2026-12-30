@@ -182,7 +182,7 @@ void main() {
     test('the log line tells gaps and bunches', () {
       final times = PlaceTimes();
       String? line;
-      for (var t = 0; t <= 5000 && line == null; t += 50) {
+      for (var t = 0; t <= 60000 && line == null; t += 50) {
         line = times.came(ms(t), 10) ?? times.came(ms(t + 1), 40);
       }
       expect(line, contains('longest 49 ms'));
@@ -191,7 +191,7 @@ void main() {
       // Hardly any movement: nothing to tell.
       final still = PlaceTimes();
       expect(still.came(ms(0), 0), isNull);
-      expect(still.came(ms(6000), 0), isNull);
+      expect(still.came(ms(61000), 0), isNull);
     });
   });
 }

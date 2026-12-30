@@ -169,7 +169,7 @@ pub(crate) fn run(
         drop(tx);
         std::thread::sleep(LOOK_EVERY);
     }
-    tracing::info!("pointer: {shapes} shapes sent");
+    tracing::debug!("pointer: {shapes} shapes sent");
 }
 
 fn update(p: &PointerPicture) -> DisplayUpdate {

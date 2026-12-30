@@ -345,7 +345,7 @@ impl UpdateEncoder {
         let mut updater = self.bitmap_updater.take().expect("bitmap updater always Some");
 
         let (result, updater) = tokio::task::spawn_blocking(move || {
-            let result = time_warn!("Encoding bitmap", 10, updater.handle(&bitmap));
+            let result = time_warn!("Encoding bitmap", 250, updater.handle(&bitmap));
             (result, updater)
         })
         .await?;

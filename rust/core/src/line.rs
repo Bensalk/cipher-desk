@@ -45,6 +45,7 @@ pub fn watch(other: Option<IpAddr>) -> Watch {
             // The private network may start relayed and find the direct way a
             // little later.
             let mut wait = Duration::from_secs(5);
+            let mut first = true;
             loop {
                 let now = rdpv_media::device::connection();
                 if let Some(c) = &now {
@@ -52,10 +53,14 @@ pub fn watch(other: Option<IpAddr>) -> Watch {
                         .as_ref()
                         .is_none_or(|l: &rdpv_media::device::Connection| c.differs_from(l));
                     if changed {
-                        tracing::info!("connection: {}", c.text());
+                        // (The first one is in the lines of `about` already.)
+                        if !first {
+                            tracing::info!("connection: {}", c.text());
+                        }
                         last = now;
                     }
                 }
+                first = false;
                 let route = other.and_then(route);
                 if route.is_some() && route != last_route {
                     if let Some(r) = &route {

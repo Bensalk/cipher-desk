@@ -6,7 +6,7 @@
 // Pure logic here, so it can be tested without a screen.
 
 class ScreenStats {
-  ScreenStats({this.every = const Duration(seconds: 5)});
+  ScreenStats({this.every = const Duration(minutes: 1)});
 
   /// How often a summary line is made (while something happens).
   final Duration every;
@@ -61,12 +61,13 @@ class ScreenStats {
   }
 
   /// A summary of the last period once [every] has passed, else null.
+  /// [early]: also of a shorter one, for a report that is made now.
   /// Starts a new period after a summary.
-  String? summary(DateTime now) {
+  String? summary(DateTime now, {bool early = false}) {
     final since = _since;
     if (since == null) return null;
     final secs = now.difference(since).inMilliseconds / 1000;
-    if (secs < every.inMilliseconds / 1000) return null;
+    if (secs < (early ? 1 : every.inMilliseconds / 1000)) return null;
     String rate(int n) => (n / secs).toStringAsFixed(1);
     final parts = <String>[
       '${rate(_arrived)} pictures/s arrived',

@@ -451,7 +451,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   /// it isn't needed or this device can't (then Rust does it).
   VideoColours? _colours;
 
-  /// What reaches this device's screen, summed up every 5 s for Report
+  /// What reaches this device's screen, summed up every minute for Report
   /// Problem (numbers only).
   final ScreenStats _screenStats = ScreenStats();
   final List<String> _screenLines = [];
@@ -463,9 +463,9 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   Future<void> _noteConnection() async =>
       _connection.note(DateTime.now(), await ConnectionInfo.read());
 
-  void _noteScreen() {
+  void _noteScreen({bool early = false}) {
     final now = DateTime.now();
-    final line = _screenStats.summary(now);
+    final line = _screenStats.summary(now, early: early);
     if (line == null) return;
     // In UTC, like the session log above it.
     final t = now.toUtc();
@@ -1322,11 +1322,11 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
       content += '\nTouch, mouse and lock keys on this device (newest last):\n';
       content += '${_diagLines.join('\n')}\n';
     }
-    _noteScreen();
+    _noteScreen(early: true);
     if (_screenLines.isNotEmpty) {
       if (!content.endsWith('\n')) content += '\n';
       content += '\nVideo colours are made by: ${VideoColours.note}\n';
-      content += '\nScreen on this device (UTC, every 5 s while pictures change):\n';
+      content += '\nScreen on this device (UTC, every minute while pictures change):\n';
       content += '${_screenLines.join('\n')}\n';
     }
     final fileName = 'cipher-desk-log-${DateTime.now().millisecondsSinceEpoch}.txt';

@@ -1034,7 +1034,7 @@ fn capture_pictures<S: FrameSource + Send>(
                     .map(|u| u64::from(u.width.get()) * u64::from(u.height.get()))
                     .sum();
                 if timing::is_slow(waited + grabbed + compared) && slow_log.allow() {
-                    tracing::info!(
+                    tracing::debug!(
                         "timing host: waited for previous send {} ms, screen read {} ms, compare {} ms, changed {} px of {}x{}",
                         waited.as_millis(),
                         grabbed.as_millis(),
