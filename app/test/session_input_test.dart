@@ -642,6 +642,8 @@ void main() {
         ),
       ),
     )));
+    await t.pump();
+    await t.pump(const Duration(seconds: 1)); // the page has slid in
     await settle(t);
     final s = api.session;
     s.updates
@@ -658,6 +660,8 @@ void main() {
       );
       for (final e in buttons.evaluate()) {
         final icon = find.byElementPredicate((x) => x == e);
+        // (The back arrow is a button itself.)
+        if (e.widget is BackButton) continue;
         if (find.ancestor(of: icon, matching: find.byType(BackButton)).evaluate().isNotEmpty) continue;
         final rect = t.getRect(icon);
         expect(rect.left, greaterThanOrEqualTo(back.right - 8), reason: '${e.widget}');
@@ -684,7 +688,12 @@ void main() {
       calls.add('${call.method} ${call.arguments}');
       return null;
     });
-    addTearDown(() => messenger.setMockMethodCallHandler(const MethodChannel('rdpv/window'), null));
+    // The mode for both bars goes through Flutter's own channel.
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (_) async => null);
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(const MethodChannel('rdpv/window'), null);
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
     await AppWindow.setFullScreen(true);
     await AppWindow.setFullScreen(false);
     expect(calls, isEmpty, reason: 'the status bar is wanted');
