@@ -705,11 +705,19 @@ fn picture_error_and_path(quality: Quality) -> (f64, bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut last = f64::MAX;
     let mut steady = 0;
+    // (On a busy machine the first picture can take a while: a screen that is
+    // still empty doesn't count as steady.)
+    let mut any = false;
     while Instant::now() < deadline && steady < 5 {
         for e in s.poll().0 {
-            if let SessionEvent::Ended(err) = e {
-                panic!("session ended ({quality:?}): {err:?}");
+            match e {
+                SessionEvent::Ended(err) => panic!("session ended ({quality:?}): {err:?}"),
+                SessionEvent::Updated(_) => any = true,
+                _ => {}
             }
+        }
+        if !any && !s.showing_video() {
+            continue;
         }
         let got = s.frame();
         let total: u64 = expected
