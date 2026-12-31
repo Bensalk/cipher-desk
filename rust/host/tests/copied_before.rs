@@ -95,6 +95,8 @@ fn only_what_is_copied_from_the_first_connection_on_is_sent() {
             sound: None,
         })
         .unwrap_or_else(|f| panic!("connect failed: {f:?}"));
+        // (As the app does: it then knows what it already has.)
+        s.host_is_cipher_desk();
         let end = Instant::now() + Duration::from_secs(long);
         while Instant::now() < end {
             for e in s.poll().0 {
