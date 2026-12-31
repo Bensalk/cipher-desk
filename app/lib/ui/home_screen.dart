@@ -155,6 +155,7 @@ class _HomeScreenState extends State<HomeScreen> {
           pinsPath: paths.pins,
           idleMinutes: widget.settings.idleMinutes,
           touchPointer: widget.settings.touchPointer,
+          playSound: widget.settings.playSound,
           onOutcome: (outcome) => widget.store.addHistory(p.id, outcome, DateTime.now()),
           authCode: _authCodes.remove(p.id) ?? '',
           onAuthCode: (code) => _authCodes[p.id] = code,
@@ -200,6 +201,7 @@ class _HomeScreenState extends State<HomeScreen> {
           pinsPath: paths.pins,
           idleMinutes: widget.settings.idleMinutes,
           touchPointer: widget.settings.touchPointer,
+          playSound: widget.settings.playSound,
           onOutcome: (outcome) => widget.store.addHistory(p.id, outcome, DateTime.now()),
         ),
       ),
@@ -250,7 +252,6 @@ class _HomeScreenState extends State<HomeScreen> {
     await PasswordVault.delete(p.id);
     final paths = await _appPaths();
     ViewMemory(paths.views).forget(p.id);
-    ViewMemory(paths.sound).forget(p.id);
     if (!shared) {
       forgetCertificate(pinsPath: paths.pins, host: p.host, port: p.port);
     }

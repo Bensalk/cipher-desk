@@ -91,6 +91,8 @@ struct Inner {
     /// clipboard-changed notification more than once for a single Ctrl+C) is
     /// not sent to the viewer a second time.
     last_offered: Mutex<(Vec<PathBuf>, u64)>,
+    /// The last connection that ended.
+    left: Mutex<Option<crate::hands::Left>>,
     /// When `last_text` was captured (ms since the UNIX epoch; 0 = never).
     /// While recent, the poller keeps telling the viewer text is available
     /// even if the clipboard itself no longer holds it.
@@ -146,6 +148,7 @@ impl HostClipboard {
                 last_text: Mutex::new(None),
                 text_cached_ms: AtomicU64::new(0),
                 last_offered: Mutex::new((last_sent, 0)),
+                left: Mutex::new(None),
             }),
         }
     }
@@ -219,6 +222,15 @@ impl Inner {
         };
         tracing::info!("host clip: offering the files of the broken copy again");
         self.offer(paths, Some(before))
+    }
+
+    /// Whether the clipboard was filled while this viewer was only cut off.
+    fn copied_in_a_break(&self) -> bool {
+        let now = winclip::sequence_number();
+        self.left.lock().is_ok_and(|left| {
+            left.as_ref()
+                .is_some_and(|l| l.copied_since(&self.viewer.peer.ip(), now))
+        })
     }
 
     /// The copy `rx` is over.
@@ -502,6 +514,15 @@ fn offer_copied_files(inner: &Inner, why: Why) -> bool {
                 count = paths.len(),
                 "host clip: same files as already sent; not sending again on reconnect"
             );
+            return true;
+        }
+        if why == Why::Connected && !inner.copied_in_a_break() {
+            tracing::info!(
+                count = paths.len(),
+                "host clip: files copied before the viewer connected; not sent by themselves"
+            );
+            // Known from now on: sent once somebody copies them again.
+            *last = (paths, 0);
             return true;
         }
         if why == Why::Touched && last.0 == paths {
@@ -883,6 +904,13 @@ ironrdp_core::impl_as_any!(Backend);
 impl Drop for Backend {
     fn drop(&mut self) {
         self.reader = None;
+        if let (Some(_), Ok(mut left)) = (self.connected, self.inner.left.lock()) {
+            *left = Some(crate::hands::Left {
+                at: std::time::Instant::now(),
+                viewer: self.inner.viewer.peer.ip(),
+                clipboard: winclip::sequence_number(),
+            });
+        }
         // A copy still arriving when the viewer leaves is kept for a while, if
         // that viewer can go on with it. Else it is dropped, which deletes its
         // half-written file (see xfer::Receiver).
@@ -946,11 +974,8 @@ impl CliprdrBackend for Backend {
         if self.text_poller.is_none() {
             self.text_poller = Some(spawn_fast_text_poller(Arc::clone(&self.inner)));
         }
-        // Offer files if the host clipboard already has them; otherwise
-        // advertise text. Without this, files copied before the viewer
-        // connects are invisible to the viewer (the poller only detects
-        // changes, so a pre-existing CF_HDROP is never sent).
-        // First of all the files of a copy that broke off.
+        // First of all the files of a copy that broke off. Then those copied
+        // while the connection was only cut off for a moment, else the text.
         if self.inner.offer_the_rest() {
             return;
         }

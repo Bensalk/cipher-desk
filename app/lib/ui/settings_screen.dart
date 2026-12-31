@@ -193,6 +193,16 @@ class SettingsScreen extends StatelessWidget {
               subtitle: const Text('Hides the time and battery while Cipher Desk is open. '
                   'Swipe down from the top edge to see them for a moment.'),
             ),
+          const _Header('Sound'),
+          SwitchListTile(
+            key: const Key('setting-play-sound'),
+            value: settings.playSound,
+            onChanged: (v) => settings.playSound = v,
+            title: const Text('Play sound from the other computer'),
+            subtitle: const Text('Share screen only, and only if the other computer allows it on its '
+                'Share screen page. A speaker button in the session silences it. '
+                'Used from the next connection on.'),
+          ),
           const _Header('Touch pointer'),
           const ListTile(
             title: Text('Size of the arrow that shows where you touch'),

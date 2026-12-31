@@ -76,6 +76,10 @@ On Android, files arrive in **Download/Cipher Desk**. On Windows they wait in Ci
 Desk's **Received** folder until you paste them, and are deleted there after one hour. If
 the connection breaks during a copy, it goes on after connecting again.
 
+A file that was copied on the shared computer **before** you connected isn't sent by
+itself: copy it again. (One copied while the connection was gone for less than a minute
+still arrives.)
+
 ## Several devices
 
 If another device is connected with the password, you are asked what to do: **Watch**
@@ -139,6 +143,8 @@ screen** — turn on **sign-in screen access** on the Share screen page.
    background service ("Cipher Desk Host") that starts with Windows.
 3. The page then shows the username, port and a **separate password** for sign-in
    screen sharing. Use those on the other device (method **Share screen**).
+   Sharing started by hand has another password; its part of the page is folded away
+   while this is on.
 
 With this on, you can connect to the computer even at the lock screen or just
 after it restarts, type the Windows password, and keep working with the screen

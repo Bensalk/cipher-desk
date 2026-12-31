@@ -182,11 +182,18 @@ impl Sound {
         })
     }
 
+    /// The recording ends although it is still wanted: whoever switches it on
+    /// next, or connects next, starts it again.
+    fn gave_up(&self) {
+        self.state().runs = false;
+    }
+
     fn record(&self, open: &OpenRecorder) {
         let mut pieces = match Pieces::new() {
             Ok(pieces) => pieces,
             Err(e) => {
                 tracing::warn!(error = %e, "sound: can't be packed");
+                self.gave_up();
                 return;
             }
         };
@@ -232,6 +239,7 @@ impl Sound {
                 Ok(ready) => ready,
                 Err(e) => {
                     tracing::warn!(error = %e, "sound: can't be packed");
+                    self.gave_up();
                     break;
                 }
             };
@@ -243,6 +251,7 @@ impl Sound {
                 sent.1 += 1;
                 let wave = ServerEvent::Rdpsnd(RdpsndServerMessage::Wave(piece, at));
                 if events.send(wave).is_err() {
+                    self.gave_up();
                     return;
                 }
             }

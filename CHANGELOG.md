@@ -2,10 +2,14 @@
 
 Download any version from the [Releases page](https://github.com/Bensalk/cipher-desk/releases).
 
-## v1.4.0-t3 (test build)
+## v1.4.0-t4 (test build)
 
 ### Added
-- **Sound of the shared computer** (Share screen; Windows and Android viewers): off until it is allowed on the shared computer's Share screen page *and* turned on with the speaker button during the session. Never a microphone. Works with always-on sharing and with sharing started by hand. Both sides need this version.
+- **Sound of the shared computer** (Share screen; Windows and Android viewers): off until it is allowed on the shared computer's Share screen page *and* turned on in *Settings → Sound* on the other device; a speaker button in the session silences it. Never a microphone. Works with always-on sharing and with sharing started by hand. Both sides need this version.
+
+### Changed
+- While always-on sharing is on, the Share screen page shows only its own address, port, password and identity code. Sharing started by hand, which has another password, is folded away.
+- A file copied on the shared computer before you connect is no longer sent by itself; copy it again once connected. Copies that broke off still go on, and a file copied while the line was gone for a moment still arrives.
 
 ### Fixed
 - A new sharing password works at once, and the old one stops at once. Before, sharing that was already on went on with the old one until it was started again. A new username, port or *Ask me before each connection* is used at once too.

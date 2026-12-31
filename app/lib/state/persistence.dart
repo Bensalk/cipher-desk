@@ -8,6 +8,7 @@ import '../src/rust/api/store.dart';
 import 'ask_again_setting.dart';
 import 'profiles.dart';
 import 'settings.dart';
+import 'play_sound_setting.dart';
 import 'status_bar_setting.dart';
 import 'touch_pointer_setting.dart';
 
@@ -31,7 +32,7 @@ class AppPaths {
   String get views => '$dir${Platform.pathSeparator}views.json';
 
   /// Connections whose computer is heard here (see `view_memory.dart`).
-  String get sound => '$dir${Platform.pathSeparator}sound.json';
+  String get playSound => '$dir${Platform.pathSeparator}play_sound.json';
   String get received => '$dir${Platform.pathSeparator}received.json';
 
   static Future<AppPaths> resolve() async {
@@ -183,6 +184,8 @@ class SettingsPersistence {
     _savedTouchPointer = settings.touchPointer;
     settings.loadHideStatusBar(loadHideStatusBar(paths.statusBar));
     _savedHideStatusBar = settings.hideStatusBar;
+    settings.loadPlaySound(loadPlaySound(paths.playSound));
+    _savedPlaySound = settings.playSound;
     settings.loadAskAgain(loadAskAgainSeconds(paths.askAgain));
     PasswordVault.rememberConfirmedIn(paths.lastConfirmed);
     _savedAskAgain = settings.askAgainSeconds;
@@ -197,13 +200,27 @@ class SettingsPersistence {
 
   bool _savedHideStatusBar = false;
 
-  bool save() => _saveTouchPointer() && _saveStatusBar() && _saveAskAgain() && _saveMain();
+  bool _savedPlaySound = false;
+
+  bool save() =>
+      _saveTouchPointer() &&
+      _saveStatusBar() &&
+      _savePlaySound() &&
+      _saveAskAgain() && _saveMain();
 
   /// Writes its file only when that setting changed.
   bool _saveStatusBar() {
     if (settings.hideStatusBar == _savedHideStatusBar) return true;
     if (!saveHideStatusBar(paths.statusBar, hide: settings.hideStatusBar)) return false;
     _savedHideStatusBar = settings.hideStatusBar;
+    return true;
+  }
+
+  /// Writes its file only when that setting changed.
+  bool _savePlaySound() {
+    if (settings.playSound == _savedPlaySound) return true;
+    if (!savePlaySound(paths.playSound, play: settings.playSound)) return false;
+    _savedPlaySound = settings.playSound;
     return true;
   }
 

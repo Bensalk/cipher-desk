@@ -56,6 +56,26 @@ impl Hands {
     }
 }
 
+/// A viewer that is back within this time was only cut off.
+const BREAK: Duration = Duration::from_secs(60);
+
+/// When a viewer's connection ended, and what the clipboard was then.
+pub(crate) struct Left {
+    pub at: Instant,
+    pub viewer: String,
+    /// Windows' number for the clipboard's contents.
+    pub clipboard: u32,
+}
+
+impl Left {
+    /// Whether what is on the clipboard now was put there during a short break
+    /// of this viewer's connection. Else it was copied before the viewer
+    /// connected, for something else, and isn't sent by itself.
+    pub(crate) fn copied_since(&self, viewer: &str, clipboard: u32) -> bool {
+        self.at.elapsed() <= BREAK && self.viewer == viewer && self.clipboard != clipboard
+    }
+}
+
 fn may_have_copied(
     pressed: Option<Duration>,
     viewer: Option<Duration>,
@@ -96,6 +116,21 @@ mod tests {
         assert!(may_have_copied(ms(30_000), ms(20_000), ms(600)));
         // Not known: as before.
         assert!(may_have_copied(None, None, None));
+    }
+
+    #[test]
+    fn only_a_short_break_counts_as_still_connected() {
+        let left = |secs| Left {
+            at: Instant::now()
+                .checked_sub(Duration::from_secs(secs))
+                .unwrap_or_else(Instant::now),
+            viewer: "100.64.0.1".into(),
+            clipboard: 7,
+        };
+        assert!(left(5).copied_since("100.64.0.1", 8));
+        assert!(!left(5).copied_since("100.64.0.1", 7), "nothing new");
+        assert!(!left(5).copied_since("100.64.0.2", 8), "another device");
+        assert!(!left(61).copied_since("100.64.0.1", 8), "too long ago");
     }
 
     #[test]

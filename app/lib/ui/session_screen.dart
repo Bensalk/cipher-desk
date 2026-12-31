@@ -84,6 +84,7 @@ class SessionScreen extends StatefulWidget {
     this.useSavedPassword = false,
     this.idleMinutes = 30,
     this.touchPointer = TouchPointerSize.normal,
+    this.playSound = false,
     this.onOutcome,
     this.onQualityChanged,
     this.onClipboardModeChanged,
@@ -101,6 +102,9 @@ class SessionScreen extends StatefulWidget {
 
   /// Whether to draw the touch pointer, and how big (Settings).
   final TouchPointerSize touchPointer;
+
+  /// Settings: play the sound of a shared computer that offers it.
+  final bool playSound;
 
   /// Called once when the session ends, with "connected" (it was used and
   /// then closed), "cancelled" (closed before connecting) or an error id.
@@ -408,14 +412,15 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
   _ViewMode? _rememberedView() =>
       _ViewMode.values.asNameMap()[ViewMemory(_paths.views).of(widget.profile.id)];
 
-  /// Share screen: the computer lets this device play its sound, and whether
-  /// the user wants that (kept for each connection; off at first).
+  /// Share screen: the computer lets this device play its sound. Only then,
+  /// and only if the user wants sound at all (Settings), there is a button to
+  /// silence it for this session.
   bool _soundOffered = false;
-  late bool _soundOn = ViewMemory(_paths.sound).of(widget.profile.id) == 'on';
+  late bool _soundOn = widget.playSound;
+  bool get _soundButtonShown => widget.playSound && _soundOffered;
 
   void _setSound(bool on) {
     setState(() => _soundOn = on);
-    ViewMemory(_paths.sound).keep(widget.profile.id, on ? 'on' : 'off');
     _session.setSound(play: on);
   }
 
@@ -2496,7 +2501,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                 icon: const Icon(Icons.zoom_out_map),
                 onPressed: _resetZoom,
               ),
-            if (_soundOffered && _narrow) _soundButton(),
+            if (_soundButtonShown && _narrow) _soundButton(),
             if (_isAndroid && _sendsClipboard)
               IconButton(
                 tooltip: 'Send clipboard to the remote computer',
@@ -2589,7 +2594,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
               _qualityMenu(),
             if (!_watching) _softKeyboardButton(),
             // Phones have no room in the top bar; there these are in the keys panel.
-            if (_soundOffered && !_narrow) _soundButton(),
+            if (_soundButtonShown && !_narrow) _soundButton(),
             if (!_isAndroid)
               IconButton(
                 key: const Key('button-report-problem-live'),
@@ -2750,7 +2755,7 @@ class _SessionScreenState extends State<SessionScreen> with WidgetsBindingObserv
                                     if (_watching) _takeControlButton(context),
                                     _viewMenu(),
                                     if (!_watching) _softKeyboardButton(),
-                                    if (_soundOffered) _soundButton(),
+                                    if (_soundButtonShown) _soundButton(),
                                     IconButton(
                                       key: const Key('button-exit-fullscreen'),
                                       tooltip: 'Exit full screen',

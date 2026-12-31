@@ -3,8 +3,7 @@ import 'dart:io';
 
 /// Which view ("Fit to screen", "Original size", ...) was last chosen for each
 /// connection, kept in its own small file in the app's data folder. Holds the
-/// connections' internal ids and the names of views, nothing else. The switch
-/// for the sound is kept the same way, in a file of its own ("on" or "off").
+/// connections' internal ids and the names of views, nothing else.
 class ViewMemory {
   const ViewMemory(this.path);
 

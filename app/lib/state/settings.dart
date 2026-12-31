@@ -41,6 +41,20 @@ class AppSettings extends ChangeNotifier {
   /// disk; it is kept in its own file, see `touch_pointer_setting.dart`).
   void loadTouchPointer(TouchPointerSize size) => _touchPointer = size;
 
+  /// Whether this device plays the sound of a shared computer that offers it.
+  bool get playSound => _playSound;
+  bool _playSound = false;
+
+  /// Sets it without notifying (used when loading from disk; it is kept in
+  /// its own file, see `play_sound_setting.dart`).
+  void loadPlaySound(bool play) => _playSound = play;
+
+  set playSound(bool value) {
+    if (value == _playSound) return;
+    _playSound = value;
+    notifyListeners();
+  }
+
   /// Android: whether the status bar is hidden while the app is open.
   bool get hideStatusBar => _hideStatusBar;
   bool _hideStatusBar = false;

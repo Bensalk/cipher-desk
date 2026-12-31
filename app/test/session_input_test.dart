@@ -124,7 +124,8 @@ void main() {
 
   /// A connected session with a 640x400 screen. [pointer]: the computer sends
   /// its pointer's shape (8x8, tip at 2,3) beside the picture.
-  Future<FakeSession> open(WidgetTester t, {bool pointer = true, String dir = '/nowhere'}) async {
+  Future<FakeSession> open(WidgetTester t,
+      {bool pointer = true, bool playSound = false, String dir = '/nowhere'}) async {
     t.view.physicalSize = const Size(1280, 800);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -132,6 +133,7 @@ void main() {
       home: SessionScreen(
         pinsPath: '$dir/pins.json',
         password: 'x',
+        playSound: playSound,
         profile: const ConnectionProfile(
           id: 'test',
           name: 'Test computer',
@@ -267,33 +269,31 @@ void main() {
     await close(t);
   });
 
-  testWidgets('the speaker button: only when offered, and remembered', (t) async {
-    final dir = Directory.systemTemp.createTempSync('sound');
-    addTearDown(() => dir.deleteSync(recursive: true));
+  testWidgets('sound: only if wanted in the settings, then a button to silence it', (t) async {
     final button = find.byKey(const Key('button-sound'));
-    var s = await open(t, dir: dir.path);
-    expect(button, findsNothing);
+    var s = await open(t);
     s.updates.add(update(UpdateKind.soundOffered, connected: true));
     await settle(t);
-    expect(s.sent, isEmpty, reason: 'off until the user wants it');
-    await t.tap(button);
-    await t.pump();
-    expect(s.sent, ['sound true']);
-    // No longer allowed at the computer.
-    s.updates.add(update(UpdateKind.soundOffered));
-    await settle(t);
-    expect(button, findsNothing);
+    expect(button, findsNothing, reason: 'off in the settings');
+    expect(s.sent, isEmpty);
     await close(t);
 
-    // The next time it is on by itself, and can be switched off.
     api.session = FakeSession();
-    s = await open(t, dir: dir.path);
+    s = await open(t, playSound: true);
     expect(s.sent, ['sound true']);
+    expect(button, findsNothing, reason: 'not offered yet');
     s.updates.add(update(UpdateKind.soundOffered, connected: true));
     await settle(t);
     await t.tap(button);
     await t.pump();
     expect(s.sent, ['sound true', 'sound false']);
+    await t.tap(button);
+    await t.pump();
+    expect(s.sent, ['sound true', 'sound false', 'sound true']);
+    // No longer allowed at the computer.
+    s.updates.add(update(UpdateKind.soundOffered));
+    await settle(t);
+    expect(button, findsNothing);
     await close(t);
   });
 

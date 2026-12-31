@@ -193,9 +193,10 @@ computer itself.
   left connected. The shared computer and all devices need version 1.2.74.
 - **Sound of the shared computer** (Share screen; Windows and Android viewers, off at first):
   on the shared computer turn on *Let the other device hear this PC* on its Share screen page,
-  then tap the **speaker button** at the top of the session (on phones in the panel of the
-  small floating button; in full screen in the controls button). Your choice is remembered for
-  each connection. The shared computer's own speakers stay on, and no microphone is ever used.
+  and on the device you connect from *Settings → Sound → Play sound from the other computer*.
+  A **speaker button** in the session (on phones in the panel of the small floating button; in
+  full screen in the controls button) silences it until you tap it again or connect anew. The
+  shared computer's own speakers stay on, and no microphone is ever used.
   On a slow line the sound gives way to the picture and the mouse. A device that only watches
   hears nothing. Always-on sharing and sharing started by hand each have their own switch.
   Both sides need version 1.4 or newer.

@@ -492,6 +492,20 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
           title: Text(_service.running
               ? 'On — the sign-in screen can be reached'
               : 'Installed, starting…'),
+          subtitle: const Text('On the other device: New connection, method Share, with these:'),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.lan_outlined),
+          title: const Text('Computer address'),
+          subtitle: Text(_addresses.isEmpty ? 'Not connected to a network' : _addresses.join('\n')),
+          isThreeLine: _addresses.length > 1,
+        ),
+        ListTile(
+          key: const Key('service-user-port'),
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.person_outline),
+          title: const Text('Username and port'),
           subtitle: Text('Username ${_service.username ?? 'cipher'} · port ${_service.port ?? 3395}'),
         ),
         ListTile(
@@ -534,6 +548,22 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
             ),
           ]),
         ),
+        if (_serviceFingerprint case final code?)
+          ListTile(
+            key: const Key('service-fingerprint'),
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.verified_user_outlined),
+            title: const Text('Identity code (certificate fingerprint)'),
+            subtitle: Text(
+              '$code\nThe first time, connect only if the other device shows the same one.',
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            ),
+            trailing: IconButton(
+              tooltip: 'Copy identity code',
+              icon: const Icon(Icons.copy),
+              onPressed: () => _copy('Identity code', code),
+            ),
+          ),
         SwitchListTile(
           key: const Key('service-two-step'),
           contentPadding: EdgeInsets.zero,
@@ -581,7 +611,7 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
           title: const Text('Let the other device hear this PC'),
           subtitle: Text(_service.sound
               ? 'On — the device in control can play what this PC plays (never a microphone), once '
-                  'its user turns on the speaker button there. This PC\'s own speakers stay on.'
+                  'its user turned on the sound in the settings there. This PC\'s own speakers stay on.'
               : 'Off — no sound leaves this PC.'),
           value: _service.sound,
           onChanged: (on) => _runService(() => HostService.setSound(on),
@@ -640,14 +670,6 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
               : null,
         ),
         _videoEncoderTile(),
-        if (_serviceFingerprint != null)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.verified_user_outlined),
-            title: const Text('Identity code'),
-            subtitle: Text(_serviceFingerprint!,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
-          ),
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
@@ -658,8 +680,7 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
           ),
         ),
         Text(
-          'While this is on, connect with the username, port and password above '
-          '(not the ones below). Keep this computer plugged in and not sleeping.',
+          'Keep this computer plugged in and not sleeping.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ]);
@@ -674,249 +695,279 @@ class _ShareScreenPageState extends State<ShareScreenPage> {
     );
   }
 
+  /// What belongs to sharing started by hand.
+  List<Widget> _byHand(ShareController s, ColorScheme scheme) => [
+        Text('To connect, enter these in Cipher Desk on the other device',
+            style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 4),
+        const Text('New connection → method "Share screen".'),
+        const SizedBox(height: 8),
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.lan_outlined),
+                title: const Text('Computer address'),
+                subtitle: Text(_addresses.isEmpty
+                    ? 'Not connected to a network'
+                    : _addresses.join('\n')),
+                isThreeLine: _addresses.length > 1,
+              ),
+              ListTile(
+                leading: const Icon(Icons.numbers),
+                title: const Text('Port'),
+                subtitle: Text('${s.port}'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.person_outline),
+                title: const Text('Username'),
+                subtitle: Text(s.username),
+                trailing: IconButton(
+                  tooltip: 'Copy username',
+                  icon: const Icon(Icons.copy),
+                  onPressed: () => _copy('Username', s.username),
+                ),
+              ),
+              ListTile(
+                key: const Key('share-password'),
+                leading: const Icon(Icons.password),
+                title: const Text('Password'),
+                // Masked while someone is viewing: they can see this window.
+                subtitle: Text(!s.hasPassword
+                    ? 'No password yet'
+                    : (s.status == ShareStatus.viewing
+                        ? '•••• •••• •••• •••• (hidden while someone is viewing)'
+                        : (_shownPassword ?? '•••• •••• •••• ••••'))),
+                trailing: Wrap(
+                  children: [
+                    IconButton(
+                      key: const Key('share-password-show'),
+                      tooltip: _shownPassword == null ? 'Show password' : 'Hide password',
+                      icon: Icon(_shownPassword == null ? Icons.visibility : Icons.visibility_off),
+                      onPressed: !s.hasPassword || s.status == ShareStatus.viewing
+                          ? null
+                          : () => setState(() =>
+                              _shownPassword = _shownPassword == null ? s.revealPassword() : null),
+                    ),
+                    IconButton(
+                      key: const Key('share-set-password'),
+                      tooltip: 'Set your own password',
+                      icon: const Icon(Icons.edit_outlined),
+                      onPressed: _setOwnInSessionPassword,
+                    ),
+                    IconButton(
+                      key: const Key('share-new-password'),
+                      tooltip: 'Make a random password',
+                      icon: const Icon(Icons.refresh),
+                      onPressed: _confirmNewPassword,
+                    ),
+                  ],
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.verified_user_outlined),
+                title: const Text('Identity code (certificate fingerprint)'),
+                subtitle: Text(
+                  s.fingerprint ?? 'Not available',
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                ),
+                trailing: s.fingerprint == null
+                    ? null
+                    : IconButton(
+                        tooltip: 'Copy identity code',
+                        icon: const Icon(Icons.copy),
+                        onPressed: () => _copy('Identity code', s.fingerprint!),
+                      ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Text(
+                  'The first time, the other device shows an identity code. '
+                  'Connect only if it matches the one above.',
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text('Settings', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        TextField(
+          key: const Key('share-username'),
+          controller: _user,
+          decoration: const InputDecoration(
+            labelText: 'Username for viewers',
+            helperText: 'Any name. It is not your Windows account.',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('share-port'),
+          controller: _port,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: 'Port',
+            helperText: 'Usually 3395.',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerRight,
+          child: FilledButton.tonal(onPressed: _saveSettings, child: const Text('Save')),
+        ),
+        SwitchListTile(
+          key: const Key('share-auto-start'),
+          title: const Text('Start sharing when Cipher Desk opens'),
+          value: s.startWhenAppOpens,
+          onChanged: (v) => s.update(startWhenAppOpens: v),
+        ),
+        SwitchListTile(
+          key: const Key('share-sign-in'),
+          title: const Text('Open Cipher Desk when I sign in to Windows'),
+          subtitle: const Text('Together with the switch above, sharing is ready after a restart.'),
+          value: s.openAtSignIn,
+          onChanged: (v) async {
+            if (!await s.setOpenAtSignIn(v) && mounted) {
+              _snack('Windows did not allow this change.');
+            }
+          },
+        ),
+        SwitchListTile(
+          key: const Key('share-ask-before'),
+          title: const Text('Ask me before each connection'),
+          subtitle: const Text(
+              'Someone with the password still has to be allowed from this PC. '
+              'Leave off if you connect while away from home.'),
+          value: s.askBeforeConnecting,
+          onChanged: (v) => s.update(askBeforeConnecting: v),
+        ),
+        if (s.askBeforeConnecting)
+          ListTile(
+            key: const Key('share-trusted'),
+            leading: const Icon(Icons.devices_outlined),
+            title: const Text('Trusted devices'),
+            subtitle: const Text('Devices always allowed without asking. Look at them, or remove one.'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _ownTrustedDevices,
+          ),
+        SwitchListTile(
+          key: const Key('share-sound'),
+          title: const Text('Let the other device hear this PC'),
+          subtitle: const Text(
+              'Plays what this PC plays (never a microphone) on the device in control, once its '
+              'user turned on the sound in the settings there. This PC\'s own speakers stay on. '
+              'Always-on sharing has its own switch above.'),
+          value: s.allowSound,
+          onChanged: (v) => s.update(allowSound: v),
+        ),
+        const SizedBox(height: 8),
+        if (Platform.isWindows)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const Key('share-copy-log'),
+              onPressed: () async {
+                final log = await widget.share.diagnosticLog();
+                if (!mounted) return;
+                if (log.isEmpty) {
+                  _snack('No diagnostic log yet — start sharing first.');
+                  return;
+                }
+                await Clipboard.setData(ClipboardData(text: log));
+                _snack('Diagnostic log copied to clipboard.');
+              },
+              icon: const Icon(Icons.bug_report_outlined),
+              label: const Text('Copy diagnostic log'),
+            ),
+          ),
+        const SizedBox(height: 8),
+        Card(
+          color: scheme.secondaryContainer,
+          child: const Padding(
+            padding: EdgeInsets.all(12),
+            child: Text(
+              'Good to know\n'
+              '• Keep this computer signed in and unlocked. Windows hides the lock '
+              'screen, password prompts and admin windows from sharing apps.\n'
+              '• The viewer can see and use the Cipher Desk window too. The '
+              'password stays hidden while someone is viewing.\n'
+              '• Use it on your own network or through Tailscale. Do not open the '
+              'port on your router.',
+            ),
+          ),
+        ),
+      ];
+
   @override
   Widget build(BuildContext context) {
     final s = widget.share;
     final scheme = Theme.of(context).colorScheme;
     return ListenableBuilder(
       listenable: s,
-      builder: (context, _) => ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Text('Share this screen', style: Theme.of(context).textTheme.headlineSmall),
-          const SizedBox(height: 4),
-          const Text(
-            'Lets your phone or another computer see and control this screen. '
-            'The screen stays on and usable here, so people at this computer see everything.',
-          ),
-          const SizedBox(height: 16),
-          _StatusCard(share: s),
-          const SizedBox(height: 16),
-          if (s.status == ShareStatus.viewing) ...[
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                key: const Key('share-send-file'),
-                onPressed: _sendFiles,
-                icon: const Icon(Icons.upload_file_outlined),
-                label: const Text('Send a file to the viewer'),
-              ),
+      builder: (context, _) {
+        final alwaysOn = _service.installed && !widget.share.portable && !s.isOn;
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text('Share this screen', style: Theme.of(context).textTheme.headlineSmall),
+            const SizedBox(height: 4),
+            const Text(
+              'Lets your phone or another computer see and control this screen. '
+              'The screen stays on and usable here, so people at this computer see everything.',
             ),
-            const Padding(
-              padding: EdgeInsets.only(top: 4, bottom: 16),
-              child: Text(
-                'Files the viewer sends you arrive in the Received folder '
-                'inside Cipher Desk’s data folder.',
-              ),
-            ),
-          ],
-          if (HostService.supported) ...[
-            _signInScreenCard(scheme),
             const SizedBox(height: 16),
-          ],
-          Text('To connect, enter these in Cipher Desk on the other device',
-              style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 4),
-          const Text('New connection → method "Share screen".'),
-          const SizedBox(height: 8),
-          Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.lan_outlined),
-                  title: const Text('Computer address'),
-                  subtitle: Text(_addresses.isEmpty
-                      ? 'Not connected to a network'
-                      : _addresses.join('\n')),
-                  isThreeLine: _addresses.length > 1,
+            // Always-on sharing has its own password: the ones for sharing by hand
+            // would only be mixed up with it.
+            if (alwaysOn) ...[
+              _signInScreenCard(scheme),
+              const SizedBox(height: 16),
+              Card(
+                child: ExpansionTile(
+                  key: const Key('share-by-hand'),
+                  leading: const Icon(Icons.pan_tool_alt_outlined),
+                  title: const Text('Sharing started by hand'),
+                  subtitle: const Text('Not in use while always-on sharing is on. It has a password of its own.'),
+                  childrenPadding: const EdgeInsets.all(16),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _StatusCard(share: s),
+                    const SizedBox(height: 16),
+                    ..._byHand(s, scheme),
+                  ],
                 ),
-                ListTile(
-                  leading: const Icon(Icons.numbers),
-                  title: const Text('Port'),
-                  subtitle: Text('${s.port}'),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.person_outline),
-                  title: const Text('Username'),
-                  subtitle: Text(s.username),
-                  trailing: IconButton(
-                    tooltip: 'Copy username',
-                    icon: const Icon(Icons.copy),
-                    onPressed: () => _copy('Username', s.username),
+              ),
+            ] else ...[
+              _StatusCard(share: s),
+              const SizedBox(height: 16),
+              if (s.status == ShareStatus.viewing) ...[
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    key: const Key('share-send-file'),
+                    onPressed: _sendFiles,
+                    icon: const Icon(Icons.upload_file_outlined),
+                    label: const Text('Send a file to the viewer'),
                   ),
-                ),
-                ListTile(
-                  key: const Key('share-password'),
-                  leading: const Icon(Icons.password),
-                  title: const Text('Password'),
-                  // Masked while someone is viewing: they can see this window.
-                  subtitle: Text(!s.hasPassword
-                      ? 'No password yet'
-                      : (s.status == ShareStatus.viewing
-                          ? '•••• •••• •••• •••• (hidden while someone is viewing)'
-                          : (_shownPassword ?? '•••• •••• •••• ••••'))),
-                  trailing: Wrap(
-                    children: [
-                      IconButton(
-                        key: const Key('share-password-show'),
-                        tooltip: _shownPassword == null ? 'Show password' : 'Hide password',
-                        icon: Icon(_shownPassword == null ? Icons.visibility : Icons.visibility_off),
-                        onPressed: !s.hasPassword || s.status == ShareStatus.viewing
-                            ? null
-                            : () => setState(() =>
-                                _shownPassword = _shownPassword == null ? s.revealPassword() : null),
-                      ),
-                      IconButton(
-                        key: const Key('share-set-password'),
-                        tooltip: 'Set your own password',
-                        icon: const Icon(Icons.edit_outlined),
-                        onPressed: _setOwnInSessionPassword,
-                      ),
-                      IconButton(
-                        key: const Key('share-new-password'),
-                        tooltip: 'Make a random password',
-                        icon: const Icon(Icons.refresh),
-                        onPressed: _confirmNewPassword,
-                      ),
-                    ],
-                  ),
-                ),
-                ListTile(
-                  leading: const Icon(Icons.verified_user_outlined),
-                  title: const Text('Identity code (certificate fingerprint)'),
-                  subtitle: Text(
-                    s.fingerprint ?? 'Not available',
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                  ),
-                  trailing: s.fingerprint == null
-                      ? null
-                      : IconButton(
-                          tooltip: 'Copy identity code',
-                          icon: const Icon(Icons.copy),
-                          onPressed: () => _copy('Identity code', s.fingerprint!),
-                        ),
                 ),
                 const Padding(
-                  padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  padding: EdgeInsets.only(top: 4, bottom: 16),
                   child: Text(
-                    'The first time, the other device shows an identity code. '
-                    'Connect only if it matches the one above.',
+                    'Files the viewer sends you arrive in the Received folder '
+                    'inside Cipher Desk’s data folder.',
                   ),
                 ),
               ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          Text('Settings', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          TextField(
-            key: const Key('share-username'),
-            controller: _user,
-            decoration: const InputDecoration(
-              labelText: 'Username for viewers',
-              helperText: 'Any name. It is not your Windows account.',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            key: const Key('share-port'),
-            controller: _port,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Port',
-              helperText: 'Usually 3395.',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton.tonal(onPressed: _saveSettings, child: const Text('Save')),
-          ),
-          SwitchListTile(
-            key: const Key('share-auto-start'),
-            title: const Text('Start sharing when Cipher Desk opens'),
-            value: s.startWhenAppOpens,
-            onChanged: (v) => s.update(startWhenAppOpens: v),
-          ),
-          SwitchListTile(
-            key: const Key('share-sign-in'),
-            title: const Text('Open Cipher Desk when I sign in to Windows'),
-            subtitle: const Text('Together with the switch above, sharing is ready after a restart.'),
-            value: s.openAtSignIn,
-            onChanged: (v) async {
-              if (!await s.setOpenAtSignIn(v) && mounted) {
-                _snack('Windows did not allow this change.');
-              }
-            },
-          ),
-          SwitchListTile(
-            key: const Key('share-ask-before'),
-            title: const Text('Ask me before each connection'),
-            subtitle: const Text(
-                'Someone with the password still has to be allowed from this PC. '
-                'Leave off if you connect while away from home.'),
-            value: s.askBeforeConnecting,
-            onChanged: (v) => s.update(askBeforeConnecting: v),
-          ),
-          if (s.askBeforeConnecting)
-            ListTile(
-              key: const Key('share-trusted'),
-              leading: const Icon(Icons.devices_outlined),
-              title: const Text('Trusted devices'),
-              subtitle: const Text('Devices always allowed without asking. Look at them, or remove one.'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: _ownTrustedDevices,
-            ),
-          SwitchListTile(
-            key: const Key('share-sound'),
-            title: const Text('Let the other device hear this PC'),
-            subtitle: const Text(
-                'Plays what this PC plays (never a microphone) on the device in control, once its '
-                'user turns on the speaker button there. This PC\'s own speakers stay on. '
-                'Always-on sharing has its own switch above.'),
-            value: s.allowSound,
-            onChanged: (v) => s.update(allowSound: v),
-          ),
-          const SizedBox(height: 8),
-          if (Platform.isWindows)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                key: const Key('share-copy-log'),
-                onPressed: () async {
-                  final log = await widget.share.diagnosticLog();
-                  if (!mounted) return;
-                  if (log.isEmpty) {
-                    _snack('No diagnostic log yet — start sharing first.');
-                    return;
-                  }
-                  await Clipboard.setData(ClipboardData(text: log));
-                  _snack('Diagnostic log copied to clipboard.');
-                },
-                icon: const Icon(Icons.bug_report_outlined),
-                label: const Text('Copy diagnostic log'),
-              ),
-            ),
-          const SizedBox(height: 8),
-          Card(
-            color: scheme.secondaryContainer,
-            child: const Padding(
-              padding: EdgeInsets.all(12),
-              child: Text(
-                'Good to know\n'
-                '• Keep this computer signed in and unlocked. Windows hides the lock '
-                'screen, password prompts and admin windows from sharing apps.\n'
-                '• The viewer can see and use the Cipher Desk window too. The '
-                'password stays hidden while someone is viewing.\n'
-                '• Use it on your own network or through Tailscale. Do not open the '
-                'port on your router.',
-              ),
-            ),
-          ),
-        ],
-      ),
+              if (HostService.supported) ...[
+                _signInScreenCard(scheme),
+                const SizedBox(height: 16),
+              ],
+              ..._byHand(s, scheme),
+            ],
+          ],
+        );
+      },
     );
   }
 }
