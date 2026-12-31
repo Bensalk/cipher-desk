@@ -8,7 +8,7 @@
 <h4 align="center">A security-focused, open-source remote desktop app for Windows, Linux and Android: screen sharing, Remote Desktop (RDP) and VNC.</h4>
 
 <p align="center">
-  <a href="https://github.com/Bensalk/cipher-desk/releases"><img src="https://img.shields.io/badge/release-v1.3.2-00796B?style=flat-square" alt="Release v1.3.2"></a>
+  <a href="https://github.com/Bensalk/cipher-desk/releases"><img src="https://img.shields.io/badge/release-v1.4.0-00796B?style=flat-square" alt="Release v1.4.0"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20Android%2010%2B-00796B?style=flat-square" alt="Windows, Linux, Android 10+">
   <img src="https://img.shields.io/badge/Rust-1.97-B7410E?style=flat-square&logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/Flutter-stable-02569B?style=flat-square&logo=flutter&logoColor=white" alt="Flutter">
@@ -44,6 +44,7 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 - **Saved passwords, safely** – optional, and only in Windows Credential Manager, the Linux keyring or the Android Keystore, confirmed with Windows Hello or your screen lock. Never in the app's files, exports or logs.
 - **Copy and paste files** (Share screen) – copy files in File Explorer with Ctrl+C on either computer, Ctrl+V in a folder on the other. Works both ways with the window minimised; folders and files of any size included. A progress bar (with a cancel button) shows while a file is arriving; received files are also saved to a *Received* folder (on Android: *Download/Cipher Desk*) and listed in the app.
 - **Send a file to the computer** (Private Remote Desktop) – drag a file onto the session or use the **Send file** button in the toolbar. One-way only, up to 256 MB, one file at a time, to a Windows host.
+- **Sound of the shared computer** (Share screen; Windows and Android viewers, off by default) – allow it on the shared computer's Share screen page and turn it on in *Settings → Sound* on the device you connect from. A speaker button in the session silences it. Never a microphone.
 - **Ask to connect** (Share screen, off by default) – connect without a password: a popup on the other computer shows who's asking, and the screen appears only after they click *Yes*. Tick *Always allow this device* to skip the popup next time; *Trusted devices* shows these devices and removes them. Connecting with the password still goes straight in. The always-on service accepts connections over Tailscale only unless you change it.
 - **Two-step verification** (Share screen) – add Google Authenticator to the shared computer's password door. Scan the QR code, enter a 6-digit code once, and the device is remembered for 30 days, or until you remove it under *Trusted devices*.
 - **Wrong-password protection that doesn't punish typos** (Share screen) – five wrong passwords in a row from one device locks out *that device* for 15 minutes; everyone else can still connect. A flood of wrong passwords from many different devices at once locks out everyone, as a separate safety net against a real attack.
@@ -115,15 +116,15 @@ Cipher Desk connects to your own computers from a PC, a Linux machine or an Andr
 
 ## Download
 
-Latest: **v1.3.2** – all files and checksums are on the [Releases page](https://github.com/Bensalk/cipher-desk/releases). Release notes are in [CHANGELOG.md](CHANGELOG.md).
+Latest: **v1.4.0** – all files and checksums are on the [Releases page](https://github.com/Bensalk/cipher-desk/releases). Release notes are in [CHANGELOG.md](CHANGELOG.md).
 
 | System | Download | |
 |---|---|---|
-| **Android 10+** | [cipher-desk-1.3.2-android.apk](https://github.com/Bensalk/cipher-desk/releases/download/v1.3.2/cipher-desk-1.3.2-android.apk) | Allow installing from your browser or file manager when asked |
-| **Windows 10/11** (installer) | [cipher-desk-1.3.2-windows-x64.msi](https://github.com/Bensalk/cipher-desk/releases/download/v1.3.2/cipher-desk-1.3.2-windows-x64.msi) | Installs for your user only; no administrator rights needed |
-| **Windows** (portable) | [cipher-desk-1.3.2-windows-x64-portable.zip](https://github.com/Bensalk/cipher-desk/releases/download/v1.3.2/cipher-desk-1.3.2-windows-x64-portable.zip) | Unzip anywhere and run `cipher_desk.exe` |
-| **Debian / Ubuntu** | [cipher-desk_1.3.2_amd64.deb](https://github.com/Bensalk/cipher-desk/releases/download/v1.3.2/cipher-desk_1.3.2_amd64.deb) | `sudo apt install ./cipher-desk_1.3.2_amd64.deb` |
-| **Other Linux** | [cipher-desk-1.3.2-x86_64.AppImage](https://github.com/Bensalk/cipher-desk/releases/download/v1.3.2/cipher-desk-1.3.2-x86_64.AppImage) | Make it executable and run it |
+| **Android 10+** | [cipher-desk-1.4.0-android.apk](https://github.com/Bensalk/cipher-desk/releases/download/v1.4.0/cipher-desk-1.4.0-android.apk) | Allow installing from your browser or file manager when asked |
+| **Windows 10/11** (installer) | [cipher-desk-1.4.0-windows-x64.msi](https://github.com/Bensalk/cipher-desk/releases/download/v1.4.0/cipher-desk-1.4.0-windows-x64.msi) | Installs for your user only; no administrator rights needed |
+| **Windows** (portable) | [cipher-desk-1.4.0-windows-x64-portable.zip](https://github.com/Bensalk/cipher-desk/releases/download/v1.4.0/cipher-desk-1.4.0-windows-x64-portable.zip) | Unzip anywhere and run `cipher_desk.exe` |
+| **Debian / Ubuntu** | [cipher-desk_1.4.0_amd64.deb](https://github.com/Bensalk/cipher-desk/releases/download/v1.4.0/cipher-desk_1.4.0_amd64.deb) | `sudo apt install ./cipher-desk_1.4.0_amd64.deb` |
+| **Other Linux** | [cipher-desk-1.4.0-x86_64.AppImage](https://github.com/Bensalk/cipher-desk/releases/download/v1.4.0/cipher-desk-1.4.0-x86_64.AppImage) | Make it executable and run it |
 
 - Check a download with `SHA256SUMS.txt` from the same release (`sha256sum -c --ignore-missing SHA256SUMS.txt`, or `Get-FileHash` on Windows).
 - Updates install over the existing app and keep your connections. On a computer that shares its screen, press **Update** on the *Share screen* page afterwards.
@@ -135,7 +136,7 @@ Windows may show *Windows protected your PC* or *Unknown publisher* when you ope
 1. Download only from this repository's [Releases page](https://github.com/Bensalk/cipher-desk/releases), and open `SHA256SUMS.txt` from the same release.
 2. In the folder with the download, open PowerShell and run:
    ```powershell
-   Get-FileHash .\cipher-desk-1.3.2-windows-x64.msi
+   Get-FileHash .\cipher-desk-1.4.0-windows-x64.msi
    ```
 3. Compare the long number with the one beside the same file name in `SHA256SUMS.txt`. Capital or small letters don't matter.
 4. If they are the same, open the file and choose **More info → Run anyway**. If they differ, delete the file and download it again.
