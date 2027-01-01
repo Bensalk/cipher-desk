@@ -3,7 +3,7 @@
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2023-0089"
-ignoreUntil = 2027-01-31
+ignoreUntil = 2027-04-30
 reason = "atomic-polyfill is unmaintained (no vulnerability); via sspi -> winscard. Test-only host; same review as the app (osv-scanner.toml at the root)."
 
 
@@ -14,45 +14,45 @@ reason = "pin-utils is unmaintained (upstream archived 2026-10-01, no vulnerabil
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0574"
-ignoreUntil = 2027-01-31
+ignoreUntil = 2027-04-30
 reason = "Same as RUSTSEC-2023-0089 path (sspi -> winscard -> iso7816 -> heapless 0.7.17); test-only host, never shipped. Same review as the app (osv-scanner.toml at the root)."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0575"
-ignoreUntil = 2027-01-31
+ignoreUntil = 2027-04-30
 reason = "Same as RUSTSEC-2023-0089 path (sspi -> winscard -> iso7816 -> heapless 0.7.17); test-only host, never shipped. Same review as the app (osv-scanner.toml at the root)."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0576"
-ignoreUntil = 2027-01-31
+ignoreUntil = 2027-04-30
 reason = "Same as RUSTSEC-2023-0089 path (sspi -> winscard -> iso7816 -> heapless 0.7.17); test-only host, never shipped. Same review as the app (osv-scanner.toml at the root)."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0577"
-ignoreUntil = 2027-01-31
+ignoreUntil = 2027-04-30
 reason = "Same as RUSTSEC-2023-0089 path (sspi -> winscard -> iso7816 -> heapless 0.7.17); test-only host, never shipped. Same review as the app (osv-scanner.toml at the root)."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0578"
-ignoreUntil = 2027-01-31
+ignoreUntil = 2027-04-30
 reason = "Same as RUSTSEC-2023-0089 path (sspi -> winscard -> iso7816 -> heapless 0.7.17); test-only host, never shipped. Same review as the app (osv-scanner.toml at the root)."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0579"
-ignoreUntil = 2027-01-31
+ignoreUntil = 2027-04-30
 reason = "Same as RUSTSEC-2023-0089 path (sspi -> winscard -> iso7816 -> heapless 0.7.17); test-only host, never shipped. Same review as the app (osv-scanner.toml at the root)."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0580"
-ignoreUntil = 2027-01-31
+ignoreUntil = 2027-04-30
 reason = "Same as RUSTSEC-2023-0089 path (sspi -> winscard -> iso7816 -> heapless 0.7.17); test-only host, never shipped. Same review as the app (osv-scanner.toml at the root)."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0581"
-ignoreUntil = 2027-01-31
+ignoreUntil = 2027-04-30
 reason = "Same as RUSTSEC-2023-0089 path (sspi -> winscard -> iso7816 -> heapless 0.7.17); test-only host, never shipped. Same review as the app (osv-scanner.toml at the root)."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0582"
-ignoreUntil = 2027-01-31
+ignoreUntil = 2027-04-30
 reason = "Same as RUSTSEC-2023-0089 path (sspi -> winscard -> iso7816 -> heapless 0.7.17); test-only host, never shipped. Same review as the app (osv-scanner.toml at the root)."

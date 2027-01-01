@@ -4,23 +4,8 @@
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2023-0089"
-ignoreUntil = 2027-01-31
-reason = "atomic-polyfill is unmaintained (no vulnerability). Pulled in by sspi -> winscard (smart-card emulation, never used by this app); sspi 0.23.1 is the latest release. Re-review 2027-01-31."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0370"
-ignoreUntil = 2027-01-31
-reason = "zvariant is unmaintained because it was merged into zbus 6 (no vulnerability). Pulled in by the Linux keyring store (zbus-secret-service-keyring-store 1.0.1, latest), which still uses zbus 5. Re-review 2027-01-31."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0371"
-ignoreUntil = 2027-01-31
-reason = "zbus_names is unmaintained (merged into zbus 6); same path and review as RUSTSEC-2026-0370."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2026-0372"
-ignoreUntil = 2027-01-31
-reason = "zvariant_derive is unmaintained (merged into zbus 6); same path and review as RUSTSEC-2026-0370."
+ignoreUntil = 2027-04-30
+reason = "atomic-polyfill is unmaintained (no vulnerability). Pulled in by sspi -> winscard (smart-card emulation, never used by this app); sspi 0.24.0 is the latest release, checked 2027-01-01. Re-review 2027-04-30."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0441"
@@ -29,45 +14,45 @@ reason = "pin-utils is unmaintained (upstream archived 2026-10-01, no vulnerabil
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0574"
-ignoreUntil = 2027-01-31
-reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-01-31."
+ignoreUntil = 2027-04-30
+reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-04-30."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0575"
-ignoreUntil = 2027-01-31
-reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-01-31."
+ignoreUntil = 2027-04-30
+reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-04-30."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0576"
-ignoreUntil = 2027-01-31
-reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-01-31."
+ignoreUntil = 2027-04-30
+reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-04-30."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0577"
-ignoreUntil = 2027-01-31
-reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-01-31."
+ignoreUntil = 2027-04-30
+reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-04-30."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0578"
-ignoreUntil = 2027-01-31
-reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-01-31."
+ignoreUntil = 2027-04-30
+reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-04-30."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0579"
-ignoreUntil = 2027-01-31
-reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-01-31."
+ignoreUntil = 2027-04-30
+reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-04-30."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0580"
-ignoreUntil = 2027-01-31
-reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-01-31."
+ignoreUntil = 2027-04-30
+reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-04-30."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0581"
-ignoreUntil = 2027-01-31
-reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-01-31."
+ignoreUntil = 2027-04-30
+reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-04-30."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0582"
-ignoreUntil = 2027-01-31
-reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-01-31."
+ignoreUntil = 2027-04-30
+reason = "heapless 0.7.17 heap-inspection / incomplete zeroization. Pulled in by sspi -> winscard -> iso7816 (smart-card emulation, never used by this app; no code in rust/core, rust/host, rust/bridge or rust/host-service calls winscard/smart_card/iso7816). iso7816 0.1.4 pins heapless ^0.7; the fix is heapless 0.9.2+, a breaking bump iso7816 has not taken. Re-review 2027-04-30."
