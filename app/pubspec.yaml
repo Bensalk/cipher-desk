@@ -12,7 +12,7 @@ dependencies:
   rust_lib_cipher_desk:
     path: rust_builder
   flutter_rust_bridge: 2.13.0
-  path_provider: ^2.1.5
+  path_provider: ^2.1.7
   # Windows Hello confirmation before a saved password is used (S5).
   local_auth: ^3.0.2
   # Choosing where to export and which file to import (Windows and Linux; F7).
